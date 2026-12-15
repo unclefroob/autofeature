@@ -8,6 +8,7 @@ description: |
     /autofeature:award-close <AWARD_CODE>
     /autofeature:award-close <AWARD_CODE> clauses: 20,10,17
     /autofeature:award-close <AWARD_CODE> mode:automated
+model: opus
 allowed-tools:
   - Bash
   - Read
@@ -20,6 +21,8 @@ allowed-tools:
   - Skill
   - Workflow
 ---
+
+**Models.** Every agent this command spawns names its model and passes `run_in_background: false`, per `${CLAUDE_PLUGIN_ROOT}/orchestrator/model-tiers.md`. Fable is used only when the request says `model: fable`. If your environment says you are running on a Fable model, say once: "This session is on Fable, so the orchestration follows Fable after this turn. Agents stay on Sonnet and Opus." Then carry on.
 
 # AutoFeature — Close an Award's Backlog
 

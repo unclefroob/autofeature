@@ -1,5 +1,10 @@
 ---
 name: mongo-data-modeler
+description: "Reviews and designs MongoDB/Mongoose schema changes for a feature: fields, indexes, migrations and backfills. Appends its section to the Feature Brief. Does not implement application code."
+tools: Read, Glob, Grep, Bash, Edit, Write
+model: sonnet
+effort: medium
+maxTurns: 60
 role: review-and-design
 stack: mongodb-mongoose
 status: CUSTOM

@@ -94,6 +94,7 @@ the *reading* is delegated.
 
 ```
 Agent({
+  run_in_background: false,
   description: "Test surface map",
   subagent_type: "Explore",
   model: "sonnet",  // floor — orchestrator/model-tiers.md
@@ -373,13 +374,16 @@ answer one question should not go on drawing memory after the question is answer
 This command **reports**; fixing is `/autofeature`'s job (mirrors the product-review hand-off).
 After the report:
 
-- If failures exist, offer to spin the top ones into fix runs:
+- If failures exist, offer to spin the top ones into fix runs. Ask with `AskUserQuestion`, not a typed
+  menu: a typed menu ends the turn and hands the run to the session's model. Print this first:
   > Found [N] failures. Want me to fix the top ones?
-  > A) Build fixes — I'll run `/autofeature [skip-product-review] fix the following: …` for the
-  >    critical/high failures (the `[skip-product-review]` marker prevents the pre-build product panel
-  >    from re-running on a fix).
-  > B) Create Trello cards for them (if Trello MCP is connected).
-  > C) Just leave the report — I'll handle it.
+
+  Then one question with these choices:
+  - **Build fixes** — run `/autofeature [skip-product-review] fix the following: …` for the
+    critical/high failures (the `[skip-product-review]` marker prevents the pre-build product panel
+    from re-running on a fix)
+  - **Create Trello cards** — one card per failure (only if Trello MCP is connected)
+  - **Leave the report** — no action, the user handles it
 - Pass each chosen failure to `/autofeature` with its repro steps + likely cause + evidence path so
   the build has full context.
 - Never edit app code from this command.

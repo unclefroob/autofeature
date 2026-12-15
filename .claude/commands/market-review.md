@@ -7,6 +7,7 @@ description: |
     /autofeature:market-review <product or idea>
     /autofeature:market-review            → reviews the product/idea under discussion (or the current repo)
     /autofeature:market-review offline: <idea>  → skip web research (numbers flagged unsourced)
+model: sonnet
 allowed-tools:
   - Bash
   - Read
@@ -19,6 +20,8 @@ allowed-tools:
   - Agent
   - Workflow
 ---
+
+**Models.** Every agent this command spawns names its model and passes `run_in_background: false`, per `${CLAUDE_PLUGIN_ROOT}/orchestrator/model-tiers.md`. Fable is used only when the request says `model: fable`. If your environment says you are running on a Fable model, say once: "This session is on Fable, so the orchestration follows Fable after this turn. Agents stay on Sonnet and Opus." Then carry on.
 
 # AutoFeature Market Review — Useful? Market Gap? Fundable?
 
@@ -103,18 +106,16 @@ loud tag rather than dropping them.
 Always keep the closing caveat: estimates are decision-support, not verified fact — validate before
 betting on them; not financial advice or a guarantee of funding.
 
-Then offer:
+Then ask with `AskUserQuestion`, not a typed menu: a typed menu ends the turn and hands the run to the session's model. One question, three choices:
 
-```
-A) Pressure-test a specific number / claim   ← re-run one analyst on that dimension
-B) Turn the gaps into a build plan           ← hand off to /autofeature:feature-review or /autofeature
-C) Save & done
-```
+- **Pressure-test one claim**: re-run one analyst on that number or claim.
+- **Turn gaps into a build plan**: hand off to `/autofeature:feature-review` or `/autofeature`.
+- **Save and finish**: print the saved memo path and stop.
 
-- **A:** re-invoke the workflow's relevant analyst (or a focused web check) on the one claim.
-- **B:** distill the most promising direction into a feature request and hand to
+- **Pressure-test one claim:** re-invoke the workflow's relevant analyst (or a focused web check) on the one claim.
+- **Turn gaps into a build plan:** distill the most promising direction into a feature request and hand to
   `/autofeature:feature-review` (should we / how) or `/autofeature` (build it).
-- **C:** print the saved memo path and exit.
+- **Save and finish:** print the saved memo path and exit.
 
 This command never branches, writes product code, contacts investors, or ships — it researches and advises.
 

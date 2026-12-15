@@ -70,6 +70,10 @@ than an ordinary test run. For every slow command do one of these.
 - Expected under 9 minutes: pass `timeout: 600000` on the Bash call.
 - Anything longer, or unknown: pass `run_in_background: true`, carry on with other work or end the
   turn, and act when the finished notice arrives. Do not poll it.
+- In a command's own main loop, hand a slow test or build to the `test-runner` agent instead of
+  ending the turn on it. A finished notice starts a new turn, and a new turn runs on the session's
+  model, not the command's (`orchestrator/model-tiers.md`). An agent keeps its model however long
+  it waits.
 
 **The memory queue is not a hang.** Some machines hold a test or build until there is memory for
 it and print `[heavy-slot] Waiting`. That is waiting to start. Do not stop it, do not start a

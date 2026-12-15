@@ -11,6 +11,7 @@ description: |
     /autofeature:copy fix                      → audit, then apply the rewrites
     /autofeature:copy fix: <scope>             → fix a specific surface/finding
     /autofeature:copy write: <what>            → draft new copy (e.g. "hero copy for pricing page")
+model: sonnet
 allowed-tools:
   - Bash
   - Read
@@ -23,6 +24,8 @@ allowed-tools:
   - mcp__trello__add_card_to_list
   - mcp__trello__get_lists
 ---
+
+**Models.** Every agent this command spawns names its model and passes `run_in_background: false`, per `${CLAUDE_PLUGIN_ROOT}/orchestrator/model-tiers.md`. Fable is used only when the request says `model: fable`. If your environment says you are running on a Fable model, say once: "This session is on Fable, so the orchestration follows Fable after this turn. Agents stay on Sonnet and Opus." Then carry on.
 
 # AutoFeature Copy — Audit, Fix, Write
 
@@ -63,6 +66,7 @@ Spawn a lightweight scan to enumerate where copy lives — do **not** grep in ma
 
 ```
 Agent({
+  run_in_background: false,
   description: "Copy surface map",
   subagent_type: "Explore",
   model: "sonnet",  // floor — orchestrator/model-tiers.md
@@ -91,6 +95,7 @@ auditor per bucket in a **single parallel message**:
 [single message — one Agent call per bucket]
 
 Agent({
+  run_in_background: false,
   description: "Copy audit — [bucket name]",
   subagent_type: "general-purpose",
   model: "sonnet",   // audit judgment — orchestrator/model-tiers.md
@@ -127,20 +132,24 @@ suggested side by side, and the "patterns across the codebase" paragraph.
 
 Skip this step if `AUTO_FIX=true` — go straight to Step 3 with `FIX_SCOPE = all 🔴 + 🟡 findings`.
 
+Print this lead-in first:
+
 ```
 Found [N] AI-sounding strings (🔴 [n] high, 🟡 [n] medium, 🟢 [n] low).
-
-A) Rewrite all high + medium now        ← recommended
-B) Rewrite a specific surface           ← pick from list
-C) Create a Trello card for this work
-D) Audit only — no changes
 ```
 
-**A** → `FIX_SCOPE = all 🔴 + 🟡 findings`, proceed to Step 3.
-**B** → show surfaces with finding counts; user picks; proceed to Step 3.
-**C** → call `mcp__trello__get_lists`, ask which list, create a card titled
+Then ask with `AskUserQuestion`, not a typed menu: a typed menu ends the turn and hands the run to the session's model. One question, four choices:
+
+- **Rewrite high + medium now** (recommended): rewrite every 🔴 and 🟡 finding.
+- **Rewrite one surface**: pick a surface from the list, then rewrite it.
+- **Create a Trello card**: file this work as a card.
+- **Audit only**: no changes.
+
+**Rewrite high + medium now** → `FIX_SCOPE = all 🔴 + 🟡 findings`, proceed to Step 3.
+**Rewrite one surface** → show surfaces with finding counts; user picks; proceed to Step 3.
+**Create a Trello card** → call `mcp__trello__get_lists`, ask which list, create a card titled
 `Copy de-AI pass — [project]` with the severity summary + `COPY_AUDIT_PATH`. Exit.
-**D** → print `COPY_AUDIT_PATH` and exit.
+**Audit only** → print `COPY_AUDIT_PATH` and exit.
 
 ---
 
@@ -162,6 +171,7 @@ One agent per surface bucket from the findings, **single parallel message**:
 
 ```
 Agent({
+  run_in_background: false,
   description: "Copy rewrite — [bucket name]",
   subagent_type: "general-purpose",
   model: "opus",   // writing quality is the whole point — orchestrator/model-tiers.md (borderline: drop to sonnet for in-app/low-visibility buckets)

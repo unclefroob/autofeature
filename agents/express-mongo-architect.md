@@ -1,5 +1,9 @@
 ---
 name: express-mongo-architect
+description: "Designs and implements the Node/Express and MongoDB slice of a feature for the autofeature pipeline: routes, controllers, services, models, validation and their tests. Modes: design, implement."
+model: sonnet
+effort: medium
+maxTurns: 200
 role: design-and-implement
 stack: node-express-mongoose
 status: CUSTOM

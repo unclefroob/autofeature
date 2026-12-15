@@ -1,5 +1,9 @@
 ---
 name: react-native-architect
+description: "Designs and implements the React Native slice of a feature for the autofeature pipeline: screens, navigation, state, device APIs and their tests. Modes: design, implement."
+model: sonnet
+effort: medium
+maxTurns: 200
 role: design-and-implement
 stack: react-native
 status: CUSTOM

@@ -355,13 +355,11 @@ Sources ([N])
   betting on them. This is not financial advice or a guarantee of funding.
 ```
 
-After the memo, offer:
+After the memo, offer the next step. Ask with `AskUserQuestion`, not a typed menu: a typed menu ends the turn and hands the run to the session's model. One question with these choices:
 
-```
-A) Pressure-test a specific number / claim   → re-run research on one dimension
-B) Turn the gaps into a build plan           → /autofeature:feature-review or /autofeature
-C) Save & done
-```
+- **Pressure-test a claim** — re-run research on one dimension
+- **Build plan from gaps** — hand the gaps to `/autofeature:feature-review` or `/autofeature`
+- **Save and finish** — keep the memo as written and stop
 
 ---
 

@@ -4,11 +4,12 @@ description: |
   Hand autofeature any task in plain words and let it triage — which kind of work it is, which repo it
   means, which command / skill / specialist should do it, and on which model.
   Builds go to the pipeline; questions like "have a look into the iOS app and see how the styles are"
-  go to a read-only survey by that stack's architect on Sonnet; audits, tests, reviews and award work
+  go to a read-only survey of that stack on Sonnet (it cannot edit or run anything); audits, tests, reviews and award work
   go to their own commands.
   Invoke as:
     /autofeature:do <task>
     /autofeature:do route-only <task>   → show the Route Card, run nothing
+model: sonnet
 allowed-tools:
   - Bash
   - Read
@@ -30,6 +31,8 @@ allowed-tools:
   - mcp__trello__get_checklist_items
   - mcp__trello__add_comment
 ---
+
+**Models.** Every agent this command spawns names its model and passes `run_in_background: false`, per `${CLAUDE_PLUGIN_ROOT}/orchestrator/model-tiers.md`. Fable is used only when the request says `model: fable`. If your environment says you are running on a Fable model, say once: "This session is on Fable, so the orchestration follows Fable after this turn. Agents stay on Sonnet and Opus." Then carry on.
 
 # AutoFeature Do — triage any task
 
@@ -57,6 +60,8 @@ Read and follow `${CLAUDE_PLUGIN_ROOT}/orchestrator/task-router.md` with `TASK` 
 the Route Card.
 
 `ROUTE_ONLY` → stop after the card. Also list the runner-up route when intent confidence was `low`.
+The card goes in your **final** message, whole. If the request also asked something (which model,
+why this route), answer it under the card in that same message, not in a message of its own.
 
 ## Step 3: Dispatch
 

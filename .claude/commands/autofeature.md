@@ -6,6 +6,7 @@ description: |
   Supports automated (fire-and-forget) and checkpoint (pause-and-approve) modes.
   Stack: Node.js + Express + Mongoose + MongoDB, React, React Native (Expo or bare), Swift (iOS), Kotlin (Android). Cross-repo coordination for paired *-api / *-mobile / *-desktop projects.
   Invoke as: /autofeature [mode:] <feature description>
+model: opus
 allowed-tools:
   - Bash
   - Read
@@ -16,6 +17,7 @@ allowed-tools:
   - AskUserQuestion
   - WebSearch
   - Agent
+  - SendMessage
   - Workflow
   - Skill
   - TaskCreate
@@ -47,15 +49,28 @@ The one legitimate stop is a fact that cannot exist for anyone — a judgement, 
 
 ## Model Efficiency (always active)
 
-Spawned agents and Workflow phases inherit the session model unless given an explicit `model:` — so on
-Opus the whole fan-out is Opus, the main cost driver. **Every spawn in this pipeline carries a
-`model:` per `${CLAUDE_PLUGIN_ROOT}/orchestrator/model-tiers.md`**. Floor is Sonnet. After the scope gate
-the orchestrator writes a **Model Plan** into the Feature Brief (Step 3b): base tiers, raised to Opus
+Anything that does not name a model takes the session's model, so **every spawn in this pipeline
+carries a `model:` per `${CLAUDE_PLUGIN_ROOT}/orchestrator/model-tiers.md`**, and the specialists are
+registered agents whose headers name one too. Sonnet is the workhorse. After the scope gate the
+orchestrator writes a **Model Plan** into the Feature Brief (Step 3b): base tiers, raised to Opus
 only where an escalation rule fires (cross-repo, high-risk surface, destructive data change, unclear
-design) or an agent fails twice. Spawns read `model:` from that plan.
-Skills and this orchestrator loop follow the session model, so for the cheapest runs invoke
-`/autofeature` on Sonnet; escalated steps still self-elevate to Opus. A run may pass
-`model: economy|balanced|quality` (or `model: opus|sonnet`) to shift the whole fleet.
+design) or an agent fails twice. Spawns read `model:` and `effort:` from that plan.
+
+**Fable is used only when the request says `model: fable`**, and then only for the judgement steps
+(Plan, raised design rows, the critical review pass). Being launched from a Fable session is not
+asking. If your environment says you are running on a Fable model, say once: "This session is on Fable, so the orchestration follows Fable after this turn. Agents stay on Sonnet and
+Opus." Then carry on.
+
+This command's header puts its main loop on Opus for the turn it was typed in. After the user's next
+message the main loop follows the session's model, so choices in the middle of a run are asked with
+`AskUserQuestion` (which keeps the turn open), never as a typed menu. A finished notice from
+background work starts a new turn in the same way, so **spawn every agent in the foreground**
+(several `Agent` calls in one message run side by side) by passing `run_in_background: false` on
+every `Agent` call. Leaving it out is not enough. A run may pass
+`model: economy|balanced|quality|fable` (or `model: opus|sonnet`) to shift the fleet.
+
+**Specialists are spawned by name** (`subagent_type: "autofeature:<agent>"`). Never read a file from
+`agents/` into this conversation and never paste one into a prompt: the agent already has it.
 
 ---
 
@@ -68,7 +83,7 @@ variable, so write the path out in any shell command that needs it.
 
 Layout:
 - `${CLAUDE_PLUGIN_ROOT}/adapted/` — methodology files (interrogation, plan, investigate, review, ship, design check, devex check)
-- `${CLAUDE_PLUGIN_ROOT}/agents/` — specialist subagent prompts
+- `${CLAUDE_PLUGIN_ROOT}/agents/` — the registered specialist agents (spawned as `autofeature:<name>`, never read into this conversation)
 - `${CLAUDE_PLUGIN_ROOT}/orchestrator/` — scope-gate, cross-repo-detect, skill-wiring
 - `${CLAUDE_PLUGIN_ROOT}/source/` — gstack reference (do not edit)
 
@@ -97,10 +112,10 @@ If checkpoints exist from a previous autofeature run on this branch, show them:
 > Found previous autofeature checkpoint(s) for this branch:
 > - [timestamp] [title] ([status])
 >
-> A) Resume from most recent checkpoint
-> B) Start fresh
 
-If resuming: read `.autofeature/checkpoints/[latest].md`, reconstruct context, and jump to the phase indicated in the checkpoint's `next_step` field. Also read `.autofeature/coordination.md` if present (for cross-repo runs) — siblings, branch names, ship order.
+Then ask with `AskUserQuestion`: **Resume** (carry on from the most recent checkpoint) or **Start fresh** (ignore the checkpoints). Ask with `AskUserQuestion`, not a typed menu: a typed menu ends the turn and hands the run to the session's model.
+
+If resuming: read `.autofeature/checkpoints/[latest].md`, reconstruct context, and jump to the phase indicated in the checkpoint's `next_step` field. Agents from before the resume are gone: spawn fresh ones and pass them the brief and checkpoint paths. Do not message an agent id recorded in an old checkpoint. Also read `.autofeature/coordination.md` if present (for cross-repo runs) — siblings, branch names, ship order.
 
 **Read the counts back.** If the checkpoint has a `## Limits` block, read it and carry on from those numbers (fix attempts, review rounds, simplify rounds, fix rounds, agents started, last failure). Do not restart them at zero and do not trust any count remembered from before the resume or summary. A limit already reached stays reached: report it and wait (`orchestrator/run-limits.md` sections 3 and 4). This holds in AUTOMATED mode too.
 
@@ -173,7 +188,7 @@ Feature request = everything after `/autofeature` in the user's message.
 
 Only interrupt for a **User Challenge**: when implementation would need to fundamentally contradict the stated feature request.
 
-**Model tier:** scan the request for a `model:` override (`economy|balanced|quality` or `opus|sonnet`; `haiku` → `sonnet`); absent → BALANCED. Until the Model Plan exists (Step 3b), spawns use base tiers from `${CLAUDE_PLUGIN_ROOT}/orchestrator/model-tiers.md` (or the forced tier); after it, every spawn takes its `model:` from the plan.
+**Model tier:** scan the request for a `model:` override (`economy|balanced|quality|fable` or `opus|sonnet`; `haiku` → `sonnet`); absent → BALANCED. Only the request's own text can select `fable`. Until the Model Plan exists (Step 3b), spawns use base tiers from `${CLAUDE_PLUGIN_ROOT}/orchestrator/model-tiers.md` (or the forced tier); after it, every spawn takes its `model:` from the plan.
 
 **Create pipeline tasks via TaskCreate (optional):**
 
@@ -216,6 +231,7 @@ Don't grep + glob in main context. Spawn Explore:
 
 ```
 Agent({
+  run_in_background: false,
   description: "Autofeature context scan",
   subagent_type: "Explore",
   model: "sonnet",            // build-context — orchestrator/model-tiers.md
@@ -260,9 +276,8 @@ From the Explore result, record:
 > Feature Brief:
 > [content]
 >
-> A) Approve — proceed to scope classification
-> B) Revise — [tell me what to change]
-> C) Abort
+
+Then ask with `AskUserQuestion`: **Approve** (go on to scope classification), **Revise** (the user says what to change, then the brief is shown again) or **Abort**.
 
 ---
 
@@ -344,7 +359,7 @@ Workflow({
 The workflow maps the existing product + the proposed feature, fans out the three lenses, verifies
 high-severity gap/flow claims against the real code, and returns a synthesis. Append it to the
 Feature Brief under `## Product Review` (summary, prioritized findings, recommended next features) —
-the Plan subagent in Step 5 reads this section.
+the planner in Step 5 reads this section.
 
 ### Mode handling
 
@@ -359,10 +374,8 @@ in-scope gaps.
 >
 > [summary + top findings]
 >
-> A) Proceed as planned — log the rest as fast-follows
-> B) Expand this feature's scope to close the 🔴/🟡 in-scope gaps before building
-> C) Revise the feature request — [tell me what to change]
-> D) Abort
+
+Then ask with `AskUserQuestion`: **Proceed as planned** (log the rest as fast-follows), **Expand scope** (close the 🔴/🟡 in-scope gaps before building), **Revise the request** (the user says what to change) or **Abort**.
 
 **Model Plan:** if a 🔴 broken-flow finding was folded into scope, rule **E4** fires — set the
 architects' `design` rows in the `## Model Plan` to `opus` (reason: `E4 — [finding]`).
@@ -371,56 +384,59 @@ architects' `design` rows in the `## Model Plan` to `opus` (reason: `E4 — [fin
 
 ## Step 5: Technical Planning
 
-### 5a. Delegate the plan to the Plan subagent
+### 5a. Delegate the plan to the planner agent
 
 ```
 Agent({
+  run_in_background: false,
   description: "Autofeature technical plan",
-  subagent_type: "Plan",
-  model: "[Model Plan: Plan]", // opus if E1/E2/E3 fired, else sonnet — orchestrator/model-tiers.md
-  prompt: "Read the Feature Brief at .autofeature/designs/[slug]-[date].md.
-  Also read ${CLAUDE_PLUGIN_ROOT}/adapted/feature-plan.md for methodology.
-
-  If the brief has a '## Product Review' section (pre-build gaps & flow issues), fold its in-scope
-  🔴/🟡 gaps into the plan and note any deferred to fast-follow. These are product gaps to close,
-  not engineering nits.
-
-  You cannot write files or ask the user anything. Return everything as text to the orchestrator.
-
-  Produce the Implementation Plan section including:
-  - Step 0: Scope Challenge
-  - Step 1: Architecture Review (stack-specific based on STACK in brief)
-  - Step 2: Code Quality Review
-  - Step 3: Unit Test Plan with shadow paths (happy/nil/empty/error)
-  - Step 3b: Error & Rescue Map
-  - Step 3c: Shadow Path Testing
-  - Step 3d: Observability Checklist
-  - Step 4: Performance Review
-
-  Return the full plan as text, laid out as the '## Implementation Plan' section. Then a 5-line
-  summary of decisions made and any User Challenges surfaced, then a list headed 'Open questions' with
-  every question you would have asked the user (one per item, each with your recommended answer)."
+  subagent_type: "autofeature:planner",
+  model: "[Model Plan: Plan]", // opus if E1/E2/E3 fired, else sonnet; fable only under `model: fable` — orchestrator/model-tiers.md
+  effort: "high",              // ONLY when the Model Plan raised the Plan row; otherwise leave it out
+  prompt: "Feature brief: .autofeature/designs/[slug]-[date].md
+  Repo: [repo path]            (one line per repo for cross-repo work)
+  Mode: [automated | checkpoint]
+  Write the plan into the brief and return your summary of 300 words or less."
 })
 ```
 
-The Plan agent can only read and reply. The orchestrator writes what it returns into the Feature Brief
-under `## Implementation Plan`, and puts the open questions to the user: in CHECKPOINT mode with
-AskUserQuestion, one per call; in AUTOMATED mode it answers each with the recommended answer and
-records it under the plan's assumptions, raising only a User Challenge to the user.
+The planner follows `adapted/feature-plan.md`, **writes `## Implementation Plan` into the Feature
+Brief itself** and replies with a short summary. Do not ask it for the plan as text and do not
+copy the plan into this conversation: read a part of the brief only when a later step needs it.
+The planner cannot ask the user anything, so its reply lists the open questions. Put them to the
+user in CHECKPOINT mode with AskUserQuestion, one per call. In AUTOMATED mode take each recommended
+answer, raise only a User Challenge to the user, and add any answer that differs from the planner's
+recommendation to the brief under the plan's `### Assumptions` (a few lines, not the plan again).
 
 **Model Plan:** if the summary reports a User Challenge that was resolved by changing the approach,
 rule **E4** fires — set the architects' `design` rows to `opus` before 5b.
 
 ### 5b. Parallel stack-specialist designs (skip for `micro` tier)
 
-After the Plan subagent returns, fan out the architects in parallel based on STACK and scope tier:
+After the planner returns, fan out the architects in parallel based on STACK and scope tier, all
+in one message and in the foreground:
 
-For each applicable architect, compose a spawn prompt:
-1. Read `${CLAUDE_PLUGIN_ROOT}/agents/<agent-name>.md`
-2. Append: feature brief path, mode=`design`, repo path
-3. If `PATTERNS_FILE` is set, append: `Patterns file: [path] ([status]) — its Canonical/Banned
-   decisions override repo sampling; delegate to its canonical-helper registry; where silent, match the repo.`
-4. Spawn via `Agent` (subagent_type=`general-purpose`, **`model:` = that agent's `design` row in the Model Plan** — `opus` where E2/E4 fired (or E3 for `mongo-data-modeler`), else `sonnet`)
+Spawn each applicable architect **by name**. The agent already holds its own instructions, so the
+prompt carries only the job:
+
+```
+Agent({
+  run_in_background: false,
+  description: "[Backend | Web | Mobile | iOS | Android] design",
+  subagent_type: "autofeature:<agent-name>",   // e.g. autofeature:express-mongo-architect
+  model: "[Model Plan: <agent-name> (design)]", // opus where E2/E4 fired (E3 for mongo-data-modeler), else sonnet
+  effort: "high",                               // ONLY on a row the Model Plan raised; otherwise leave it out
+  prompt: "Mode: design
+  Feature brief: .autofeature/designs/[slug]-[date].md
+  Repo: [repo path]
+  api-contract-broker active: [yes | no]
+  Patterns file: [path] ([status]) — its Canonical/Banned decisions override repo sampling; delegate to its canonical-helper registry; where silent, match the repo.   (only when PATTERNS_FILE is set)
+  Append your plan section to the Feature Brief and return a summary of 300 words or less."
+})
+```
+
+**Keep each agent's id** against its row in the Model Plan (add an `Agent` column). Step 7 continues
+the same agent, so it keeps its scan of the repo.
 
 **Send all applicable Agent calls in a SINGLE message for true parallelism.**
 
@@ -444,14 +460,12 @@ For `cross-stack` (single repo): orchestrator reads each architect's section, id
 For `cross-repo`: spawn `api-contract-broker`:
 
 ```
-Read ${CLAUDE_PLUGIN_ROOT}/agents/api-contract-broker.md
 Agent({
+  run_in_background: false,
   description: "API contract reconciliation",
-  subagent_type: "general-purpose",
+  subagent_type: "autofeature:api-contract-broker",
   model: "[Model Plan: api-contract-broker]", // opus when E1 (cross-repo) fired — orchestrator/model-tiers.md
-  prompt: "[api-contract-broker.md content]
-
-  Job: Reconcile contracts across the architects' plans in .autofeature/designs/[slug]-[date].md.
+  prompt: "Job: Reconcile contracts across the architects' plans in .autofeature/designs/[slug]-[date].md.
   Repos involved: [list from coordination.md]
   Return a Contract Distribution block per repo."
 })
@@ -467,9 +481,8 @@ The broker output is added to the Feature Brief and used to brief the implemente
 > Implementation Plan + Specialist Designs:
 > [summary of architect outputs]
 >
-> A) Approve — proceed to branch creation and implementation
-> B) Revise — [tell me what to change]
-> C) Abort
+
+Then ask with `AskUserQuestion`: **Approve** (go on to branch creation and implementation), **Revise** (the user says what to change) or **Abort**.
 
 ---
 
@@ -512,18 +525,46 @@ Skip for: data-display tweaks, admin-only screens, single-component edits.
 
 ### 7b. Specialist implementers (parallel where possible)
 
-For each architect that produced a design, spawn the same agent in `implement` mode. Send all in a single message for parallelism:
+**Continue, don't respawn.** Each architect that produced a design in Step 5b already holds its scan
+of the repo. Where its `implement` row in the Model Plan names the **same model** its design ran on,
+continue that agent. Send all of them in a single message for parallelism:
 
 ```
-[single message] — implementers at model: "sonnet" (base; raised only via failure escalation — orchestrator/model-tiers.md)
-Agent({ description: "Backend impl", model: "sonnet", prompt: "[express-mongo-architect.md] + mode=implement + brief path + branch + PATTERNS_FILE line (if set)" })
-Agent({ description: "Web impl",     model: "sonnet", prompt: "[react-architect.md] + mode=implement + brief path + branch + PATTERNS_FILE line (if set)" })
-Agent({ description: "Mobile impl",  model: "sonnet", prompt: "[react-native-architect.md] + mode=implement + brief path + branch + PATTERNS_FILE line (if set)" })
-Agent({ description: "iOS impl",     model: "sonnet", prompt: "[swift-architect.md] + mode=implement + brief path + branch + PATTERNS_FILE line (if set)" })
-Agent({ description: "Android impl", model: "sonnet", prompt: "[kotlin-compose-architect.md] + mode=implement + brief path + branch + PATTERNS_FILE line (if set)" })
+SendMessage({
+  to: "[agent id kept in Step 5b]",
+  summary: "Implement the approved design",
+  message: "Mode: implement
+  Branch: [branch]
+  The design in the Feature Brief is approved[, with these changes: ...].
+  Contract Distribution for this repo: [from the broker, cross-repo only]
+  Follow ${CLAUDE_PLUGIN_ROOT}/orchestrator/run-limits.md for test, build and server commands."
+})
 ```
 
-Every implementer prompt also ends with: "Follow `${CLAUDE_PLUGIN_ROOT}/orchestrator/run-limits.md` for test, build and server commands."
+Spawn a **new** agent by name instead when the model changes (the design ran on Opus under a rule and
+implementation is Sonnet), when there was no design step for that layer, when the run was resumed
+in a new session, or when your environment says the session is on a Fable model and the request did
+not say `model: fable` (a continued agent answers through a finished notice, which would move this
+main loop onto Fable):
+
+```
+Agent({
+  run_in_background: false,
+  description: "[Backend | Web | Mobile | iOS | Android] impl",
+  subagent_type: "autofeature:<agent-name>",
+  model: "sonnet",   // base; raised only via failure escalation — orchestrator/model-tiers.md
+  prompt: "Mode: implement
+  Feature brief: .autofeature/designs/[slug]-[date].md   (your design section is in it)
+  Repo: [repo path]
+  Branch: [branch]
+  Patterns file: [path] ([status])   (only when PATTERNS_FILE is set)
+  Follow ${CLAUDE_PLUGIN_ROOT}/orchestrator/run-limits.md for test, build and server commands."
+})
+```
+
+An agent that comes back empty has hit its turn limit. Message it once ("Stop working. Report what
+you have done, what is left and what blocked you.") and treat the answer as a failed attempt on the
+ladder in `orchestrator/model-tiers.md`. Do not tell it to carry on.
 
 Each implementer works test-first where the repo has tests: write the failing test, run it and see it
 fail for the right reason (RED), write the least code that passes, run it and see it pass (GREEN),
@@ -593,8 +634,8 @@ is first needed, create one with this block.
 >
 > [per-architect summary]
 >
-> A) Proceed to verification
-> B) Revise — [tell me what to change]
+
+Then ask with `AskUserQuestion`: **Proceed to verification** or **Revise** (the user says what to change).
 
 ---
 
@@ -605,14 +646,12 @@ is first needed, create one with this block.
 ### 8a. Unit + integration tests via test-runner agent
 
 ```
-Read ${CLAUDE_PLUGIN_ROOT}/agents/test-runner.md
 Agent({
+  run_in_background: false,
   description: "Run unit/integration suite",
-  subagent_type: "general-purpose",
-  model: "sonnet",            // floor — orchestrator/model-tiers.md
-  prompt: "[test-runner.md content]
-
-  Job: Run the unit and integration test suite for repo at [pwd].
+  subagent_type: "autofeature:test-runner",
+  model: "sonnet",            // mechanical — orchestrator/model-tiers.md
+  prompt: "Job: Run the unit and integration test suite for repo at [pwd].
   Mode: unit (auto-detect command).
   Follow ${CLAUDE_PLUGIN_ROOT}/orchestrator/run-limits.md for time limits, waits and retries.
   Return a structured summary."
@@ -625,12 +664,11 @@ The test-runner returns a <2KB summary. The orchestrator NEVER ingests full test
 
 ```
 Agent({
+  run_in_background: false,
   description: "Run Playwright suite",
-  subagent_type: "general-purpose",
-  model: "sonnet",            // floor — orchestrator/model-tiers.md
-  prompt: "[test-runner.md content]
-
-  Job: Run the Playwright E2E suite for repo at [pwd].
+  subagent_type: "autofeature:test-runner",
+  model: "sonnet",            // mechanical — orchestrator/model-tiers.md
+  prompt: "Job: Run the Playwright E2E suite for repo at [pwd].
   Mode: e2e.
   Follow ${CLAUDE_PLUGIN_ROOT}/orchestrator/run-limits.md for time limits, waits and retries.
   Return a structured summary."
@@ -664,9 +702,12 @@ Before EVERY fix attempt, in this order:
 Never skip, delete or loosen a test that existed before this run to get to green, unless changing that
 test was the request.
 
-**Failure escalation:** when a fix is handed back to a specialist (re-spawning the owning architect in
-`implement` mode with the failure evidence), follow the retry ladder in `orchestrator/model-tiers.md`
-(it matches run-limits section 3): 1st retry `sonnet`, 2nd retry `opus`, then Emergency Stop. Append
+**Failure escalation:** when a fix is handed back to a specialist, follow the retry ladder in
+`orchestrator/model-tiers.md` (it matches run-limits section 3). 1st retry: **continue the same
+agent** with `SendMessage` and the failure evidence, so it keeps what it knows (on a Fable session
+that did not ask for Fable, a new agent on the same model in its place). 2nd retry: a **new**
+`autofeature:<agent>` spawn on `opus` with `effort: "high"` and both failures. Then Emergency Stop:
+ask with `AskUserQuestion`, where "Try once on Fable" may be one of the options. Append
 each escalation to the Model Plan's **Escalations during run**. Any brief that hands a fix to an agent
 that will run tests includes the line "follow `${CLAUDE_PLUGIN_ROOT}/orchestrator/run-limits.md`".
 
@@ -676,9 +717,8 @@ that will run tests includes the line "follow `${CLAUDE_PLUGIN_ROOT}/orchestrato
 > Unit:  [test-runner summary]
 > E2E:   [test-runner summary or "n/a"]
 >
-> A) Proceed to review
-> B) Add more tests for [scenario]
-> C) Stop here — I'll review manually
+
+Then ask with `AskUserQuestion`: **Proceed to review**, **Add more tests** (for [scenario]) or **Stop here** (the user reviews by hand).
 
 ---
 
@@ -960,7 +1000,7 @@ This orchestrator reads these at runtime. Edit them to change behavior.
 | `feature-test-manifest.md` | Test Manifest format — emitted at Step 10.5 to document what was built (consumed by `/autofeature:test`) |
 | `feature-patterns-audit.md` | Repo coding canon — census methodology + patterns.md format; the pipeline reads `.autofeature/patterns.md` (Step 2a), passes it to specialists (5b/7b), checks the diff (9b2), writes back at ship (10a) |
 
-### Agents (`${CLAUDE_PLUGIN_ROOT}/agents/`)
+### Agents (`${CLAUDE_PLUGIN_ROOT}/agents/`, spawned as `autofeature:<name>`)
 | File | Purpose |
 |------|---------|
 | `express-mongo-architect.md` | Backend (Express + Mongoose) design + impl |
@@ -972,6 +1012,8 @@ This orchestrator reads these at runtime. Edit them to change behavior.
 | `api-contract-broker.md` | Cross-repo contract reconciliation |
 | `product-strategist.md` | CEO / PM / flow-walker product reviewer — pre-build gaps & broken flows |
 | `test-runner.md` | Test execution + summary |
+| `stack-surveyor.md` | Read-only survey of one codebase (used by the task router) |
+| `planner.md` | Engineering plan, written into the Feature Brief (Step 5a) |
 
 ### Orchestrator helpers (`${CLAUDE_PLUGIN_ROOT}/orchestrator/`)
 | File | Purpose |

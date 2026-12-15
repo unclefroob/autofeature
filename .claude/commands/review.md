@@ -7,6 +7,7 @@ description: |
     /autofeature:review market <idea>    → market demand, competitive gap & VC fundability
     /autofeature:review scope <desc>     → scope-tier classification (micro|single-layer|cross-stack|cross-repo)
   With no mode, it asks which lens. Each mode runs the exact same workflow as the matching standalone command.
+model: sonnet
 allowed-tools:
   - Bash
   - Read
@@ -25,6 +26,8 @@ allowed-tools:
   - mcp__trello__get_lists
   - mcp__trello__add_card_to_list
 ---
+
+**Models.** Every agent this command spawns names its model and passes `run_in_background: false`, per `${CLAUDE_PLUGIN_ROOT}/orchestrator/model-tiers.md`. Fable is used only when the request says `model: fable`. If your environment says you are running on a Fable model, say once: "This session is on Fable, so the orchestration follows Fable after this turn. Agents stay on Sonnet and Opus." Then carry on.
 
 # AutoFeature Review — unified entry point
 

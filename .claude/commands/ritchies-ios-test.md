@@ -10,6 +10,7 @@ description: |
   Ends with an honest verdict — "built and simulator-verified", "compiled only", or "never compiled" —
   and never inflates one into another.
   Invoke as: /autofeature:ritchies-ios-test [<what changed / Trello #>]
+model: sonnet
 allowed-tools:
   - Bash
   - Read
@@ -20,6 +21,8 @@ allowed-tools:
   - AskUserQuestion
   - Skill
 ---
+
+**Models.** Every agent this command spawns names its model and passes `run_in_background: false`, per `${CLAUDE_PLUGIN_ROOT}/orchestrator/model-tiers.md`. Fable is used only when the request says `model: fable`. If your environment says you are running on a Fable model, say once: "This session is on Fable, so the orchestration follows Fable after this turn. Agents stay on Sonnet and Opus." Then carry on.
 
 # Ritchies — iOS build & simulator test
 

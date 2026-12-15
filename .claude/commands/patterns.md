@@ -12,6 +12,7 @@ description: |
     /autofeature:patterns establish           → resolve decisions, activate canon, wire enforcement
     /autofeature:patterns check               → check current branch diff against the canon
     /autofeature:patterns fix: <drift area>   → converge one drift area (hands off to /autofeature)
+model: sonnet
 allowed-tools:
   - Bash
   - Read
@@ -25,6 +26,8 @@ allowed-tools:
   - mcp__trello__add_card_to_list
   - mcp__trello__get_lists
 ---
+
+**Models.** Every agent this command spawns names its model and passes `run_in_background: false`, per `${CLAUDE_PLUGIN_ROOT}/orchestrator/model-tiers.md`. Fable is used only when the request says `model: fable`. If your environment says you are running on a Fable model, say once: "This session is on Fable, so the orchestration follows Fable after this turn. Agents stay on Sonnet and Opus." Then carry on.
 
 # AutoFeature Patterns — Audit, Establish, Check, Fix
 
@@ -65,6 +68,7 @@ Spawn one lightweight agent — do **not** grep in main context:
 
 ```
 Agent({
+  run_in_background: false,
   description: "Patterns surface map",
   subagent_type: "Explore",
   model: "sonnet",  // floor — orchestrator/model-tiers.md
@@ -91,6 +95,7 @@ D: data access/dates + perf) in a **single parallel message**:
 [single message — four Agent calls]
 
 Agent({
+  run_in_background: false,
   description: "Patterns census — [group]",
   subagent_type: "general-purpose",
   model: "sonnet",   // census judgment — orchestrator/model-tiers.md
@@ -130,18 +135,22 @@ Show the user: the verdict paragraph, drift areas ranked by severity with counts
 
 ### 2d. Offer next steps
 
+Print this lead-in first:
+
 ```
 Pattern census done: [N] dimensions with a clear canon, [M] ⚖ decisions open, [K] drift findings (🔴 [a] / 🟡 [b] / 🟢 [c]).
-
-A) Establish now — resolve the ⚖ decisions and activate the canon     ← recommended
-B) Converge a drift area — pick one to fix via /autofeature
-C) Create a Trello card for this work
-D) Audit only — stop here
 ```
 
-**A** → proceed to Step 3. **B** → show drift areas; user picks; proceed to Step 5 with it as
-`FIX_SCOPE`. **C** → `mcp__trello__get_lists`, ask which list, card titled
-`Patterns establish — [repo]` with the decisions list + `AUDIT_PATH`. Exit. **D** → print paths, exit.
+Then ask with `AskUserQuestion`, not a typed menu: a typed menu ends the turn and hands the run to the session's model. One question, four choices:
+
+- **Establish now** (recommended): resolve the ⚖ decisions and activate the canon.
+- **Converge a drift area**: pick one area to fix via `/autofeature`.
+- **Create a Trello card**: file this work as a card.
+- **Audit only**: stop here.
+
+**Establish now** → proceed to Step 3. **Converge a drift area** → show drift areas; user picks; proceed to Step 5 with it as
+`FIX_SCOPE`. **Create a Trello card** → `mcp__trello__get_lists`, ask which list, card titled
+`Patterns establish — [repo]` with the decisions list + `AUDIT_PATH`. Exit. **Audit only** → print paths, exit.
 
 ---
 
@@ -178,6 +187,7 @@ Spawn one agent (read-only):
 
 ```
 Agent({
+  run_in_background: false,
   description: "Patterns check — branch diff",
   subagent_type: "general-purpose",
   model: "sonnet",   // orchestrator/model-tiers.md

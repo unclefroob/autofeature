@@ -7,6 +7,7 @@ description: |
   Closure proves coverage, not correctness — Step 7.5 runs /autofeature:award-verify to independently re-derive every predicate-bearing row from its clause text and adversarially check it against what shipped, closing the one gap closure can't: a rule that's reachable and cites the right clause but got the day, the time or the priority wrong.
   A PR merging is not the award going live — Step 9.5 gates promotion to the one deployed database (no staging tier exists today) behind a re-run of verify, award-verify and closure against it, and explicit user sign-off.
   Invoke as: /autofeature:award-map <AWARD_CODE> [mode:checkpoint|automated] [resume]
+model: opus
 allowed-tools:
   - Bash
   - Read
@@ -25,6 +26,8 @@ allowed-tools:
   - TaskList
   - Monitor
 ---
+
+**Models.** Every agent this command spawns names its model and passes `run_in_background: false`, per `${CLAUDE_PLUGIN_ROOT}/orchestrator/model-tiers.md`. Fable is used only when the request says `model: fable`. If your environment says you are running on a Fable model, say once: "This session is on Fable, so the orchestration follows Fable after this turn. Agents stay on Sonnet and Opus." Then carry on.
 
 # AutoFeature — Award Mapping
 

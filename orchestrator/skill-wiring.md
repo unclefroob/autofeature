@@ -29,6 +29,7 @@ Replaces manual grep/glob in the orchestrator's main context.
 
 ```
 Agent({
+  run_in_background: false,
   description: "Autofeature context scan",
   subagent_type: "Explore",
   model: "sonnet",   // build context — orchestrator/model-tiers.md
@@ -43,33 +44,24 @@ Agent({
 })
 ```
 
-## Step 5a: Plan subagent for technical planning
+## Step 5a: planner agent for technical planning
 
-Replaces the orchestrator drafting the plan inline. The `Plan` agent is read-only: it cannot write
-files or ask the user anything. It returns the plan and its open questions as text. The orchestrator
-writes the plan into the Feature Brief under `## Implementation Plan` and puts the questions to the
-user (CHECKPOINT) or answers them with the recommended answer (AUTOMATED).
+Replaces the orchestrator drafting the plan inline. The registered `planner` agent follows
+`adapted/feature-plan.md`, writes `## Implementation Plan` into the Feature Brief itself and returns
+a summary of 300 words or less with its open questions. It cannot ask the user anything: the
+orchestrator puts the questions to the user (CHECKPOINT) or takes the recommended answers
+(AUTOMATED). The plan is never returned as text, so it is not typed out a second time.
 
 ```
 Agent({
+  run_in_background: false,
   description: "Autofeature technical plan",
-  subagent_type: "Plan",
-  model: "sonnet",   // cross-repo → "opus" (orchestrator/model-tiers.md)
-  prompt: "Read the Feature Brief at .autofeature/designs/[slug]-[date].md.
-    Read these methodology files:
-    - $AUTOFEATURE_HOME/adapted/feature-plan.md
-    Produce the Implementation Plan section with:
-    - Step 0: Scope Challenge
-    - Step 1: Architecture Review (stack-specific)
-    - Step 2: Code Quality Review
-    - Step 3: Unit Test Plan with shadow paths
-    - Step 3b: Error & Rescue Map
-    - Step 3c: Shadow Path Testing
-    - Step 3d: Observability Checklist
-    - Step 4: Performance Review
-    You cannot write files or ask the user anything. Return the full Implementation Plan as text,
-    then a 5-line summary of decisions made, then an 'Open questions' list (each with your
-    recommended answer)."
+  subagent_type: "autofeature:planner",
+  model: "sonnet",   // cross-repo or a raised row → "opus" with effort "high" (orchestrator/model-tiers.md)
+  prompt: "Feature brief: .autofeature/designs/[slug]-[date].md
+    Repo: [repo path]
+    Mode: [automated | checkpoint]
+    Write the plan into the brief and return your summary of 300 words or less."
 })
 ```
 

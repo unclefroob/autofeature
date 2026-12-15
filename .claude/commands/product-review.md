@@ -9,6 +9,7 @@ description: |
     /autofeature:product-review url: https://app.com → audit + note the live deployment
     /autofeature:product-review feature: <desc>      → evaluate a proposed feature in product context
     /autofeature:product-review fix: <gap>           → build a fix for a specific gap
+model: sonnet
 allowed-tools:
   - Bash
   - Read
@@ -27,6 +28,8 @@ allowed-tools:
   - mcp__trello__get_lists
   - mcp__trello__add_card_to_list
 ---
+
+**Models.** Every agent this command spawns names its model and passes `run_in_background: false`, per `${CLAUDE_PLUGIN_ROOT}/orchestrator/model-tiers.md`. Fable is used only when the request says `model: fable`. If your environment says you are running on a Fable model, say once: "This session is on Fable, so the orchestration follows Fable after this turn. Agents stay on Sonnet and Opus." Then carry on.
 
 # AutoFeature Product Review — Find Gaps & Broken Flows
 
@@ -66,6 +69,7 @@ Spawn a single **Explore** agent to gather just enough signal — do not grep/gl
 
 ```
 Agent({
+  run_in_background: false,
   description: "Product-review context scan",
   subagent_type: "Explore",
   model: "sonnet",  // floor — orchestrator/model-tiers.md
@@ -115,21 +119,23 @@ analysis yourself — relay what it returns.
 Format the returned synthesis using the **Report output** block in `feature-product-review.md`.
 In `product` mode, save the full report to `.autofeature/product-review-[YYYY-MM-DD].md`.
 
-Then offer next steps:
+Then offer next steps. Print this lead-in first:
 
 ```
 Found [N] product issues ([C] critical, [H] high).
-
-A) Build the top fixes now      ← recommended if C > 0
-B) Fix a specific gap            ← pick from the numbered list
-C) Create Trello cards           ← one card per significant gap
-D) Report only — no changes
 ```
 
-- **A / B:** set `FIX_REQUEST` from the chosen finding(s)' `recommendation` and proceed to Step 5.
-- **C:** ask which list (`mcp__trello__get_lists`), then `mcp__trello__add_card_to_list` per gap
+Then ask with `AskUserQuestion`, not a typed menu: a typed menu ends the turn and hands the run to the session's model. One question, four choices:
+
+- **Build the top fixes** (recommended if C > 0): build the top fixes now.
+- **Fix one gap**: pick a gap from the numbered list.
+- **Create Trello cards**: one card per significant gap.
+- **Report only**: no changes.
+
+- **Build the top fixes / Fix one gap:** set `FIX_REQUEST` from the chosen finding(s)' `recommendation` and proceed to Step 5.
+- **Create Trello cards:** ask which list (`mcp__trello__get_lists`), then `mcp__trello__add_card_to_list` per gap
   (title = gap, body = where + recommendation + severity, footer links the saved report). Exit.
-- **D:** print the report path and exit.
+- **Report only:** print the report path and exit.
 
 ---
 

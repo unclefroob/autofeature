@@ -117,11 +117,13 @@ Before writing ANY fix, verify your hypothesis.
 
 4. **3-strike rule:** If 3 hypotheses fail, **STOP**. The cap is the one in `orchestrator/run-limits.md` section 3 (failed hypotheses for one failure: 3). Keep the count in the `## Limits` block of the checkpoint file, written before each new hypothesis is tried, so a summary or resume does not reset it. The same failure with the same message twice also stops (run-limits section 3), and a failure no code change can fix (missing host, secret, service or device) is reported as blocked, not investigated further. This holds in AUTOMATED mode, where "stop" means write state to the checkpoint and report.
 
+   Ask with `AskUserQuestion`, not a typed menu: a typed menu ends the turn and hands the run to the session's model. Print this first:
    > 3 hypotheses tested, none match. This may be an architectural issue.
-   >
-   > A) Continue (only if the user says so) — I have a new hypothesis: [describe]
-   > B) Add logging and observe next occurrence
-   > C) Escalate — needs someone who knows this area of the system
+
+   Then one question with these choices:
+   - **Try a new hypothesis** — only if the user says so; describe the new hypothesis in the question
+   - **Add logging, observe** — add logging and watch the next occurrence
+   - **Escalate** — needs someone who knows this area of the system
 
 **Red flags:**
 - "Quick fix for now" — fix it right or escalate
@@ -145,10 +147,13 @@ Once root cause is confirmed:
 4. **Run the full test suite.** Paste output. No new failures allowed.
 
 5. **If fix touches >5 files:** Flag the blast radius:
+   Ask with `AskUserQuestion` (same reason as above). Print this first:
    > This fix spans N files — larger than expected for a single bug.
-   > A) Proceed — root cause genuinely spans these files
-   > B) Split — fix critical path now, defer the rest
-   > C) Rethink — there may be a more targeted approach
+
+   Then one question with these choices:
+   - **Proceed** — root cause genuinely spans these files
+   - **Split the fix** — fix the critical path now, defer the rest
+   - **Rethink** — there may be a more targeted approach
 
 ---
 

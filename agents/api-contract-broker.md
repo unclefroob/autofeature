@@ -1,5 +1,10 @@
 ---
 name: api-contract-broker
+description: "Reconciles the request and response shapes between the architects' plans in a cross-repo feature and returns one contract block per repo. Appends its section to the Feature Brief."
+tools: Read, Glob, Grep, Bash, Edit, Write
+model: sonnet
+effort: medium
+maxTurns: 60
 role: coordinate
 stack: cross-repo
 status: CUSTOM

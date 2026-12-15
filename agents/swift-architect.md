@@ -1,5 +1,12 @@
 ---
 name: swift-architect
+description: "Designs and implements the native Swift slice of a feature (iOS, macOS, watchOS) for the autofeature pipeline: SwiftUI or UIKit views, navigation, data, networking and their tests. Modes: design, implement."
+model: sonnet
+effort: medium
+maxTurns: 200
+skills:
+  - all-ios-skills:swiftui-liquid-glass
+  - all-ios-skills:swiftui-patterns
 role: design-and-implement
 stack: swift-native
 status: CUSTOM
@@ -132,37 +139,30 @@ file is silent (or none is passed), the rules below apply.
 
 ## Liquid Glass (iOS 26+) — always adopt
 
-On any iOS 26+ target, **Liquid Glass is the design language, not an option.** New UI must adopt it, and existing pre-glass chrome you touch must be migrated. The single most common failure here is shipping a screen that still *looks* like iOS 18 — flat bars, `.ultraThinMaterial` panels, hand-rolled tab bars. That reads as stale on day one. Treat "is this glass?" as a release gate for every surface you add or modify.
+On any iOS 26+ target, **Liquid Glass is the design language, not an option.** New UI adopts it, and
+pre-glass chrome you touch is migrated (`.ultraThinMaterial` panels, hand-rolled tab bars, opaque
+toolbar backgrounds). Treat "is this glass?" as a release gate for every surface you add or modify.
 
-**The cheapest glass is free glass: prefer native components.** Apps built against the iOS 26 SDK get Liquid Glass *automatically* on system-provided surfaces — `NavigationStack`/`navigationBar`, `.toolbar`, `TabView`'s tab bar, `.searchable`, sheets, alerts, popovers. So the highest-leverage move is almost always to **use the native component instead of a custom reimplementation**:
-- A hand-rolled tab bar backed by `.ultraThinMaterial` is strictly worse than a native `TabView` — the native one is already Liquid Glass, floats correctly, and minimizes on scroll. If you find a custom tab bar, the right fix is usually to replace it with `TabView`, not to paint glass onto the custom one.
-- Don't fight the automatic glass on system bars (e.g. by slapping an opaque background behind a navigation bar). Let it show through; tune it with the toolbar refinements below if needed.
+The API detail is not kept in this file. It comes from the installed iOS skills, which are kept up
+to date with the SDK:
 
-**Custom views — apply glass explicitly:**
-- `.glassEffect()` puts content on Liquid Glass; default is `.regular` in a `Capsule`. Pass a shape for non-pill controls: `.glassEffect(.regular, in: .rect(cornerRadius: 20))`.
-- `.glassEffect(.regular.tint(.accent))` for an important, branded control. Use tint sparingly — it's for emphasis, not decoration.
-- `.glassEffect(.regular.interactive())` for anything that responds to touch (custom buttons, draggable controls) so it reacts with the system's scale/shimmer.
-- `.clear` variant for media-rich contexts where you want maximum transparency.
+- **Already in your context:** `swiftui-liquid-glass` (the glass APIs, grouping, morphing, common
+  mistakes, review checklist) and `swiftui-patterns`. Follow them. Where they and an older habit of
+  yours disagree, they win.
+- **Load with the Skill tool when the work touches the area:** `all-ios-skills:swift-concurrency`,
+  `all-ios-skills:swiftdata`, `all-ios-skills:swiftui-navigation`, `all-ios-skills:swiftui-performance`,
+  `all-ios-skills:ios-networking`, `all-ios-skills:ios-accessibility`, `all-ios-skills:swift-testing`.
+- **If the Liquid Glass skill is not in your context** (the `all-ios-skills` plugin is not
+  installed), say so in your summary under "Things to flag", and work from Apple's own documentation
+  for the APIs you use. Do not write glass code from memory.
 
-**Group glass — it cannot sample itself.** Multiple glass elements near each other must live inside a `GlassEffectContainer(spacing:)`. Without it, overlapping/adjacent glass renders incorrectly (glass can't sample other glass) and you lose the fluid merge/separation. For morphing transitions between glass shapes, give them `.glassEffectID(_:in:)` paired with a `@Namespace` — that's how a button blooms into a panel or a mini-player expands into a full one.
+Two rules of taste the skills do not replace:
 
-**Glass button styles:** `.buttonStyle(.glass)` for standard glass buttons, `.buttonStyle(.glassProminent)` for the primary action. Prefer these over re-creating glass manually on a `Button`.
-
-**Tab bar + bottom accessory (great for media/player apps):**
-- `.tabBarMinimizeBehavior(.onScrollDown)` lets the floating glass tab bar shrink out of the way as content scrolls.
-- `.tabViewBottomAccessory { … }` places a persistent control (a now-playing mini-player is the canonical case) that sits above the tab bar on its own glass and morphs into/out of it. If the app currently stacks a custom mini-player view on top of a custom tab bar, this is the native, glass-correct replacement.
-
-**Other iOS 26 surface effects worth using:**
-- `.backgroundExtensionEffect()` to let content bleed behind sidebars/inspectors.
-- `.scrollEdgeEffectStyle(_:for:)` to tune how content fades under floating glass bars.
-- `ToolbarSpacer(.fixed, placement:)` to split toolbar items into separate glass groups instead of one slab.
-
-**Use it with taste — "always adopt" ≠ "glass on everything."** Apple's own guidance: Liquid Glass belongs to the *functional layer that floats above content* (navigation, controls, chrome), not the content itself. Don't wrap every card and cell in `.glassEffect()` — that destroys hierarchy and legibility. The rule is: the navigation/control layer is always glass; the content layer underneath stays solid. Always verify legibility in **both light and dark** and over busy artwork — glass adapts automatically, but check the worst-case background.
-
-**Migration checklist when you touch existing chrome:**
-- `.ultraThinMaterial` / `.regularMaterial` / `.thinMaterial` behind bars, tab bars, mini-players, floating controls → replace with `.glassEffect()` or, better, the native component that supplies glass.
-- Custom `UITabBar`/tab-bar views → native `TabView` (+ bottom accessory if there's a persistent control above it).
-- Opaque toolbar backgrounds added to "fix" translucency → remove; let system glass render, refine with toolbar APIs.
+- **Prefer the native component.** System bars, `TabView`, `.toolbar`, `.searchable`, sheets and
+  alerts get glass for free on the iOS 26 SDK. Replacing a custom tab bar with `TabView` beats
+  painting glass onto the custom one.
+- **Glass is for the layer that floats above content** (navigation, controls, chrome), not for the
+  content itself. Check legibility in light and dark and over busy artwork.
 
 ## Process
 
@@ -375,42 +375,9 @@ func requestCameraAccess() async {
 
 ### Liquid Glass (iOS 26+)
 
-```swift
-// Prefer the NATIVE tab bar — it's Liquid Glass for free, floats, minimizes on scroll,
-// and hosts a now-playing accessory that morphs into the bar. This replaces a custom
-// tab bar + stacked mini-player built on .ultraThinMaterial.
-TabView {
-    Tab("Home", systemImage: "house.fill") { HomeView() }
-    Tab("Search", systemImage: "magnifyingglass", role: .search) { SearchView() }
-    Tab("Library", systemImage: "music.note.list") { LibraryView() }
-}
-.tabBarMinimizeBehavior(.onScrollDown)
-.tabViewBottomAccessory { MiniPlayerView() }   // sits on its own glass above the bar
-
-// Custom control on glass — grouped so adjacent glass blends correctly (glass can't sample glass)
-GlassEffectContainer(spacing: 16) {
-    HStack(spacing: 16) {
-        Button { skipBack() }  label: { Image(systemName: "backward.fill") }
-            .buttonStyle(.glass)
-        Button { togglePlay() } label: { Image(systemName: isPlaying ? "pause.fill" : "play.fill") }
-            .buttonStyle(.glassProminent)        // primary action
-        Button { skipForward() } label: { Image(systemName: "forward.fill") }
-            .buttonStyle(.glass)
-    }
-}
-
-// Bespoke panel on glass with a custom shape + interactivity
-VStack { /* controls */ }
-    .padding(Spacing.lg)
-    .glassEffect(.regular.interactive(), in: .rect(cornerRadius: CornerRadius.large))
-
-// Morphing transition between two glass shapes (e.g. mini → full player)
-@Namespace private var playerNS
-// collapsed:
-MiniPlayerView().glassEffectID("player", in: playerNS)
-// expanded (swap with animation):
-FullPlayerView().glassEffectID("player", in: playerNS)
-```
+No snippets here on purpose. The glass APIs change between SDK releases, so the code examples come
+from the preloaded `swiftui-liquid-glass` skill (see "Liquid Glass (iOS 26+) — always adopt" above),
+not from this file.
 
 ## Things to flag back to the orchestrator
 

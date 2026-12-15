@@ -311,39 +311,41 @@ medium/low). In `product` mode, save the full report to `.autofeature/product-re
 
 ### Pre-build (`feature` mode, inside /autofeature — Step 4.5)
 
-- **AUTOMATED:** Fold 🔴/🟡 in-scope gaps into the work (the Plan subagent in Step 5 reads the
+- **AUTOMATED:** Fold 🔴/🟡 in-scope gaps into the work (the planner in Step 5 reads the
   `## Product Review` section). Surface **only a User Challenge** when a finding means the feature
   as requested ships a broken core flow or a half-capability — i.e. building it as-asked would
   contradict the user's actual goal. Otherwise proceed; never silently expand scope.
-- **CHECKPOINT:** Show the report, then:
+- **CHECKPOINT:** Show the report, then print:
   > Product review found [C critical, H high] gaps/flow issues for this feature.
-  >
-  > A) Proceed as planned — log gaps as fast-follows
-  > B) Expand this feature's scope to close the 🔴/🟡 in-scope gaps before building
-  > C) Revise the feature request — [tell me what to change]
-  > D) Abort
+
+  Ask with `AskUserQuestion`, not a typed menu: a typed menu ends the turn and hands the run to the session's model. One question with these choices (the free-text "Other" answer is how the user revises the feature request):
+  - **Proceed as planned** — log the gaps as fast-follows
+  - **Expand the scope** — close the 🔴/🟡 in-scope gaps before building
+  - **Abort** — stop the run here
 
 ### Standalone (`product` mode) — Report + offer to fix
 
-After the report, offer (mirrors `/autofeature:seo`):
+After the report, offer (mirrors `/autofeature:seo`). Print this first:
 
 ```
-Found [N] product issues ([C] critical, [H] high). 
-
-A) Build the top fixes now      → spin the highest-value gaps into /autofeature runs
-B) Fix a specific gap            → pick from the numbered list
-C) Create Trello cards           → one card per significant gap
-D) Report only — no changes
+Found [N] product issues ([C] critical, [H] high).
 ```
 
-- **A / B:** For each chosen gap, hand its `recommendation` (and `recommendedNextFeatures` entry)
+Then ask with `AskUserQuestion` (same reason as above), one question with these choices:
+
+- **Build the top fixes** — spin the highest-value gaps into `/autofeature` runs
+- **Fix one gap** — pick from the numbered list
+- **Create Trello cards** — one card per significant gap
+- **Report only** — no changes
+
+- **Build the top fixes / Fix one gap:** For each chosen gap, hand its `recommendation` (and `recommendedNextFeatures` entry)
   to the autofeature pipeline as a feature request. **Append `[skip-product-review]`** to that
   request so the pre-build review (Step 4.5) doesn't recurse on a fix it just generated. Run
   sequentially (one feature at a time) unless the user asks to batch.
-- **C:** Ask which list (`mcp__trello__get_lists`), then one `mcp__trello__add_card_to_list` per
+- **Create Trello cards:** Ask which list (`mcp__trello__get_lists`), then one `mcp__trello__add_card_to_list` per
   gap — title = the gap, description = where + recommendation + severity, footer links the saved
   report.
-- **D:** Print the report path and exit.
+- **Report only:** Print the report path and exit.
 
 ---
 

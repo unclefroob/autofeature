@@ -7,8 +7,11 @@ description: |
     /autofeature:award-ui <AWARD_CODE>
     /autofeature:award-ui <AWARD_CODE> seed: 4821
     /autofeature:award-ui <AWARD_CODE> count: 20 kinds: min_engagement,max_daily_hours
+model: sonnet
 argument-hint: "<AWARD_CODE> [seed: <n>] [count: <n>] [kinds: <rule,rule>]"
 ---
+
+**Models.** Every agent this command spawns names its model and passes `run_in_background: false`, per `${CLAUDE_PLUGIN_ROOT}/orchestrator/model-tiers.md`. Fable is used only when the request says `model: fable`. If your environment says you are running on a Fable model, say once: "This session is on Fable, so the orchestration follows Fable after this turn. Agents stay on Sonnet and Opus." Then carry on.
 
 # AutoFeature — Award UI Verification
 

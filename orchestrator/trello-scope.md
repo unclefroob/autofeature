@@ -143,17 +143,20 @@ Technical Scope Comment (preview):
 [scope comment]
 ──────────────────────────────────────
 
-A) Post comment to Trello + use card as feature request  ← default
-B) Post comment to Trello + use original prompt instead
-C) Skip posting + use card as feature request
-D) Skip Trello entirely — use original prompt
 ```
 
-Wait for selection before continuing.
+Ask with `AskUserQuestion`, not a typed menu: a typed menu ends the turn and hands the run to the session's model. One question with these choices (the default first):
+
+- **Post, use card** — post the comment to Trello and use the card as the feature request (default)
+- **Post, use my prompt** — post the comment to Trello and use the original prompt instead
+- **Skip post, use card** — do not post, use the card as the feature request
+- **Skip Trello** — use the original prompt, nothing posted
+
+Wait for the answer before continuing.
 
 ---
 
-## Step 8: Post Comment (if A or B selected)
+## Step 8: Post Comment (if a "Post" choice was selected)
 
 Call `mcp__trello__add_comment` with:
 - `cardId`: card ID from Step 3
@@ -172,10 +175,10 @@ Set the following for use in all downstream steps:
 |----------|-------|
 | `TRELLO_ACTIVE` | `true` |
 | `TRELLO_CARD_URL` | card URL |
-| `FEATURE_REQUEST` | If A or C: card `name` + `desc` + checklist items formatted as acceptance criteria. If B or D: original prompt. |
+| `FEATURE_REQUEST` | If "Post, use card" or "Skip post, use card": card `name` + `desc` + checklist items formatted as acceptance criteria. If "Post, use my prompt" or "Skip Trello": original prompt. |
 | `TRELLO_SCOPE_TIER` | Scope tier from Step 5 (pre-fills Step 3 of main pipeline) |
 
-**Feature request format (options A and C):**
+**Feature request format (the two "use card" choices):**
 
 ```
 [Card name]

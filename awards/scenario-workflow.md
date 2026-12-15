@@ -220,8 +220,8 @@ const results = await pipeline(
   // Stage 1: two blind readers. Neither is handed `engine`.
   (s) =>
     parallel([
-      () => agent(derivePrompt(s, 'A'), { label: `derive:${s.id}:A`, phase: 'Derive', schema: DERIVE_SCHEMA }),
-      () => agent(derivePrompt(s, 'B'), { label: `derive:${s.id}:B`, phase: 'Derive', schema: DERIVE_SCHEMA }),
+      () => agent(derivePrompt(s, 'A'), { label: `derive:${s.id}:A`, phase: 'Derive', schema: DERIVE_SCHEMA, model: 'sonnet' }),
+      () => agent(derivePrompt(s, 'B'), { label: `derive:${s.id}:B`, phase: 'Derive', schema: DERIVE_SCHEMA, model: 'sonnet' }),
     ]).then((readings) => ({ s, readerA: readings[0], readerB: readings[1] })),
 
   // Stage 2: adjudicate. Sees both readings AND the engine output — the first
@@ -232,7 +232,7 @@ const results = await pipeline(
                explanation: 'Both readers failed to return; re-run this scenario before trusting it.' }
     }
     const ruling = await agent(adjudicatePrompt(s, readerA, readerB), {
-      label: `adjudicate:${s.id}`, phase: 'Adjudicate', schema: ADJUDICATE_SCHEMA,
+      label: `adjudicate:${s.id}`, phase: 'Adjudicate', schema: ADJUDICATE_SCHEMA, model: 'sonnet',
     })
     return { id: s.id, title: s.title, ...(ruling || { verdict: 'ambiguous', severity: 'none',
              explanation: 'The adjudicator did not return; re-run this scenario before trusting it.' }) }

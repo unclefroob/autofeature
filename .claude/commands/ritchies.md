@@ -8,6 +8,7 @@ description: |
   Pipeline: design-ingest → interrogate → scope-gate → plan → branch → API (contract) → pick clients → implement (parallel architects) → test → review → ship → design-parity.
   iOS verification hands off to a Mac session via /autofeature:ritchies-ios-test, and iOS is deliberately NOT merged to main on ship — that merge starts an App Store Connect build, so it is a release decision.
   Invoke as: /autofeature:ritchies [mode:] <feature description>
+model: opus
 allowed-tools:
   - Bash
   - Read
@@ -18,6 +19,7 @@ allowed-tools:
   - AskUserQuestion
   - WebSearch
   - Agent
+  - SendMessage
   - Workflow
   - Skill
   - TaskCreate
@@ -38,6 +40,8 @@ allowed-tools:
   - mcp__chrome-devtools__list_pages
   - mcp__chrome-devtools__close_page
 ---
+
+**Models.** Every agent this command spawns names its model and passes `run_in_background: false`, per `${CLAUDE_PLUGIN_ROOT}/orchestrator/model-tiers.md`. Fable is used only when the request says `model: fable`. If your environment says you are running on a Fable model, say once: "This session is on Fable, so the orchestration follows Fable after this turn. Agents stay on Sonnet and Opus." Then carry on.
 
 # AutoFeature — Ritchies Platform Orchestrator
 
@@ -115,7 +119,7 @@ A recruitment feature that also needs a new capability key, a dashboard tile, or
 
 ## Override — Step 5b: which architects, and the API-first + client-picker flow
 
-**The API is always in scope and is scaffolded first** so its contract is the single source of truth. After the Plan subagent returns:
+**The API is always in scope and is scaffolded first** so its contract is the single source of truth. After the planner returns:
 
 1. **Design the API slice first.** Spawn `express-mongo-architect` (+ `mongo-data-modeler` if there's real schema work) against `ritchies-platform-api`, in `design` mode. Feed it the Brief, the Plan, and the API section of `ritchies/conventions.md`. It appends its plan (models, **services**, controllers, routes, `/api/<domain>` endpoint shapes, capabilities) to the Feature Brief. **Enforce the required layering** from the conventions doc, overriding the architect's default "mirror the nearest controller" (several older controllers inline their logic and must not be copied):
    - **route → controller → service → model**, where the **service** (`src/services/<domain>Service.ts`) holds ALL business logic as an HTTP-agnostic function module (matching the `chat/service.ts` / `auth/resolver.ts` style — exported `async function`s, not a class), and the **controller** is thin (zod parse → resolve access → call service → shape response → `next`).
@@ -132,12 +136,12 @@ A recruitment feature that also needs a new capability key, a dashboard tile, or
    |---|---|---|
    | Web | `react-architect` | `ritchies-platform-web` |
    | iOS | `swift-architect` | `ritchies-mobile` |
-   | Android | `kotlin-compose-architect` (`${CLAUDE_PLUGIN_ROOT}/agents/kotlin-compose-architect.md`) | `ritchies-android` |
+   | Android | `kotlin-compose-architect` | `ritchies-android` |
    | Careers (public) | `react-architect` | `ritchies-careers-web` |
 
    **For a recruitment feature the client picker is Web and/or Careers only** — do not offer iOS or Android, and say why if asked. "Web" there means the Recruitment module inside `ritchies-platform-web` (the CRM and Administration), and "Careers" means the public careers site and applicant portal. They consume DIFFERENT surfaces of the same API (`internalApp` and `publicApp`) and must not share an axios instance or a token store: one carries a platform employee token, the other an applicant token issued by the recruitment API.
 
-   Dispatch exactly like the base command: read the architect `.md`, inline it into an `Agent` spawn (`subagent_type: "general-purpose"`, `model:` per `orchestrator/model-tiers.md`), pass Brief path + Plan + repo root + "`api-contract-broker` active" + the conventions doc + **the Design Flow Map path + screenshots dir** (from Step 1.5, when a design was ingested). Send all chosen-client spawns in **one message** for parallelism. The `kotlin-compose-architect` serves every Kotlin repo and carries no Ritchies rules of its own, so for Android always give it the path to `${CLAUDE_PLUGIN_ROOT}/ritchies/conventions.md` (resolved to the literal path) and tell it to follow the Android section and the "Android architecture rules" section in full. Also give any agent that runs builds or servers the full path `${CLAUDE_PLUGIN_ROOT}/orchestrator/run-limits.md` and tell it to follow that file. An agent working inside an app repo cannot find it by a relative path.
+   Dispatch exactly like the base command: spawn the architect by name (`subagent_type: "autofeature:<architect>"`, `model:` per `orchestrator/model-tiers.md`, `sonnet` when the Model Plan gives no other), pass Brief path + Plan + repo root + "`api-contract-broker` active" + the conventions doc + **the Design Flow Map path + screenshots dir** (from Step 1.5, when a design was ingested). Send all chosen-client spawns in **one message** for parallelism. The `kotlin-compose-architect` serves every Kotlin repo and carries no Ritchies rules of its own, so for Android always give it the path to `${CLAUDE_PLUGIN_ROOT}/ritchies/conventions.md` (resolved to the literal path) and tell it to follow the Android section and the "Android architecture rules" section in full. Also give any agent that runs builds or servers the full path `${CLAUDE_PLUGIN_ROOT}/orchestrator/run-limits.md` and tell it to follow that file. An agent working inside an app repo cannot find it by a relative path.
 
 **Parity rule:** when both iOS and Android are picked, tell each architect to mirror the other field-for-field (identical DTO keys, domain shapes, tile keys, capability strings). When both are built, they must consume the same contract the web client does.
 

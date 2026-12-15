@@ -65,15 +65,16 @@ Filter the result to:
 
 ## Coordination prompt
 
-If siblings are found, ask the user (CHECKPOINT) or apply heuristic (AUTOMATED):
+If siblings are found, ask the user (CHECKPOINT) or apply heuristic (AUTOMATED). Ask with `AskUserQuestion`, not a typed menu: a typed menu ends the turn and hands the run to the session's model. Print this first:
 
 > Siblings detected: **[list]**
 >
 > The feature description suggests changes in: [auto-inferred list — e.g. "api + mobile"]
->
-> A) Yes, coordinate — create matching `feature/[slug]` branches in each, run api-contract-broker, ship coordinated PRs
-> B) Just this repo — I'll handle siblings separately
-> C) Custom — pick which siblings to include
+
+Then one question with these choices (the free-text "Other" answer is how the user picks which siblings to include):
+
+- **Coordinate all siblings** — create matching `feature/[slug]` branches in each, run api-contract-broker, ship coordinated PRs
+- **Just this repo** — the user handles siblings separately
 
 In AUTOMATED mode, default behavior:
 - If feature description names a sibling explicitly ("update mobile too", "and the desktop") → include it

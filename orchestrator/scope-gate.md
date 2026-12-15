@@ -19,7 +19,7 @@ Read the feature request. Pick the smallest tier that honestly fits.
 | Tier | Definition | Fan-out |
 |------|------------|---------|
 | **micro** | One file edited. No new tests beyond touching existing ones. No schema, no route, no UI surface added. | None. Linear flow in main context. Skip Step 4.5 (product review), Step 5a (Plan agent), Step 5b fan-out and Step 9a review fan-out. Still run tests + ship. |
-| **single-layer** | Backend-only OR frontend-only. New endpoint OR new screen, but not both. Single repo. | One specialist agent (the matching architect). Plan agent in Step 5a. Single review pass. |
+| **single-layer** | Backend-only OR frontend-only. New endpoint OR new screen, but not both. Single repo. | One specialist agent (the matching architect). Planner agent in Step 5a. Single review pass. |
 | **cross-stack** | Backend + frontend in the same repo (full-stack monorepo, or a project with both `server/` and `client/`). | 2-3 specialists in parallel (backend architect + frontend architect, plus mongo-data-modeler if schema work). API contract handled inline by orchestrator (no broker needed for one repo). Full review fan-out. |
 | **cross-repo** | Touches `*-api` AND one or more `*-mobile` / `*-app` / `*-desktop` / `*-cms` / `*-website` siblings. | All relevant architects in parallel + `api-contract-broker` + `mongo-data-modeler` if schema. Coordinated branches. Full review fan-out per repo. |
 
@@ -55,15 +55,17 @@ Append to the Feature Brief under a `## Scope` heading:
 ## Mode interaction
 
 - **AUTOMATED mode:** classify silently, log to brief, proceed.
-- **CHECKPOINT mode:** show the classification to the user before proceeding:
+- **CHECKPOINT mode:** show the classification to the user before proceeding. Ask with `AskUserQuestion`, not a typed menu: a typed menu ends the turn and hands the run to the session's model. Print this first:
 
 > Scope classification: **[tier]**
 >
 > Subagents to spawn: [list]
->
-> A) Proceed
-> B) Bump up a tier (more specialists, slower, more thorough)
-> C) Bump down a tier (fewer specialists, faster, less coverage)
+
+Then one question with these choices:
+
+- **Proceed** — run with this tier
+- **Bump up a tier** — more specialists, slower, more thorough
+- **Bump down a tier** — fewer specialists, faster, less coverage
 
 ## Safety rules
 
