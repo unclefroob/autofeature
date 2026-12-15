@@ -66,21 +66,23 @@ don't search"), set `webResearch = false` — the memo will flag all figures as 
 
 ## Step 2: Run the market-review workflow
 
-Read `${CLAUDE_PLUGIN_ROOT}/adapted/market-review.md` and invoke the **Workflow** tool with the script it
-contains, passing:
+Call the shipped script by path. Pass `args` as a JSON object, not a string:
 
 ```
 Workflow({
-  script: <the script from market-review.md>,
+  scriptPath: "${CLAUDE_PLUGIN_ROOT}/workflow-scripts/market-review.js",
   args: {
-    repo:        "[pwd]",
-    idea:        "[IDEA]",
-    notes:       "[NOTES or '']",
+    repo:        "<pwd>",
+    idea:        "<IDEA>",
+    notes:       "<NOTES or ''>",
     webResearch: true | false,
-    maxVerify:   6            // optional — how many cited URLs the Verify phase re-fetches
+    maxVerify:   6            // optional, clamped to 1-12: how many cited URLs the Verify phase re-fetches
   }
 })
 ```
+
+Inputs, phases and the returned fields are described in
+`${CLAUDE_PLUGIN_ROOT}/adapted/market-review.md`.
 
 The workflow frames the idea, runs the three analysts in parallel (each citing sources), runs the
 bear-case stress test, **re-fetches the cited URLs to confirm they actually support their figures**
@@ -95,16 +97,14 @@ Do **not** redo the research yourself.
 
 ## Step 3: Render the memo
 
-Format the returned memo using the **Report output — Investment Memo** block in `market-review.md`.
-Save the full memo (including the sources appendix) to `.autofeature/market-review-[YYYY-MM-DD].md`.
+The returned `report` is the finished memo, built in code in the **Report output — Investment Memo**
+format of `market-review.md`. Save it as it is (it includes the sources appendix) to
+`.autofeature/market-review-[YYYY-MM-DD].md`, then print it.
 
-Surface the **citation trust signal** from `citationsChecked`: the header shows
-`Sources cited: N · Re-verified: X ✓ / Y ⚠ / Z ✗`, and high-stakes figures (comps, top-down TAM)
-carry inline `[verified ✓]` / `[unverified ⚠]` / `[stale]` tags. Keep unverified comps with their
-loud tag rather than dropping them.
-
-Always keep the closing caveat: estimates are decision-support, not verified fact — validate before
-betting on them; not financial advice or a guarantee of funding.
+It already carries the **citation trust signal** (`Sources cited: N · Re-verified: X ✓ / Y ⚠ / Z ✗`
+in the header, inline `[verified ✓]` / `[unverified ⚠]` / `[stale]` / `[not re-checked]` tags on
+comps and sources) and the closing caveat that this is decision-support, not financial advice or a
+guarantee of funding. Do not edit those out.
 
 Then ask with `AskUserQuestion`, not a typed menu: a typed menu ends the turn and hands the run to the session's model. One question, three choices:
 
@@ -125,7 +125,8 @@ This command never branches, writes product code, contacts investors, or ships �
 
 | File | Purpose |
 |------|---------|
-| `adapted/market-review.md` | Methodology + the Workflow script (frame → market ∥ gap ∥ VC → bear case → synthesize) |
+| `workflow-scripts/market-review.js` | The Workflow script (frame → market ∥ gap ∥ VC → bear case → verify → synthesize), run by path |
+| `adapted/market-review.md` | Methodology: inputs, phases, returned fields, memo format |
 | `agents/market-analyst.md` | Usefulness & demand + market sizing (TAM/SAM/SOM) |
 | `agents/market-gap-analyst.md` | Competitive landscape + white space + defensibility |
 | `agents/vc-analyst.md` | Fundability — venture-scale, comps, stage/check verdict |

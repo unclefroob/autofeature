@@ -153,7 +153,8 @@ supermarket seed has never heard of, which is every award but one.
 
 ```bash
 cd rosterio-compliance-service
-npm run ui-cases -- --award <CODE> --seed <n> --count <n> > /tmp/ui-cases.json
+mkdir -p .autofeature/awards/<CODE>
+npm run ui-cases -- --award <CODE> --seed <n> --count <n> > .autofeature/awards/<CODE>/ui-cases.json
 ```
 
 Read it before driving anything. Each case carries the rule, the clause, whether

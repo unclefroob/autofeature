@@ -22,6 +22,7 @@ allowed-tools:
   - Glob
   - AskUserQuestion
   - Agent
+  - Workflow
   - Skill
   - mcp__trello__add_card_to_list
   - mcp__trello__get_lists
@@ -62,80 +63,61 @@ Arguments = everything after `/autofeature:patterns` in the user's message.
 
 ## Step 2 (AUDIT MODE): Census the Repo
 
-### 2a. Surface map
+### 2a. Run the census workflow
 
-Spawn one lightweight agent — do **not** grep in main context:
+The surface map, the four census groups and the merge all run inside a shipped script, so the
+census agents' raw answers never enter this conversation. Call it by path. Pass `args` as a JSON
+object, not a string:
 
 ```
-Agent({
-  run_in_background: false,
-  description: "Patterns surface map",
-  subagent_type: "Explore",
-  model: "sonnet",  // floor — orchestrator/model-tiers.md
-  prompt: "Read the 'Audit procedure' step 1 of ${CLAUDE_PLUGIN_ROOT}/adapted/feature-patterns-audit.md
-  and produce the surface map for the repo at [pwd]:
-  - src/ structure (top 2 levels) with file counts per layer directory
-  - language (TS/JS/mixed), framework + validation + logging deps from package.json
-  - tooling configs present and whether anything RUNS them: eslint/prettier/tsconfig strictness,
-    husky/lint-staged, CI workflows (.github/workflows, gitlab-ci, etc.)
-  - convention docs: CLAUDE.md, ARCHITECTURE.md, CONTRIBUTING.md, docs/ — one line on what each prescribes
-  - era spread: for each main source directory, `git log --diff-filter=A --format=%ad --date=short`
-    on a few files — report oldest/newest so census agents can sample across eras
-  Paths + counts + one-liners only. Under 500 words."
+Workflow({
+  scriptPath: "${CLAUDE_PLUGIN_ROOT}/workflow-scripts/patterns-census.js",
+  args: {
+    repo:           "<pwd>",
+    methodology:    "${CLAUDE_PLUGIN_ROOT}/adapted/feature-patterns-audit.md",
+    patternsFile:   "<PATTERNS_FILE or ''>",
+    patternsStatus: "DRAFT" | "ACTIVE" | "",
+    focus:          "",          // a drift area name to census only that (fix mode), else ''
+    date:           "<today, YYYY-MM-DD>"
+  }
 })
 ```
 
-### 2b. Census fan-out
+What the script does: one Sonnet agent builds the surface map (methodology "Audit procedure" step 1,
+including the era spread), then the four census groups run in parallel on Sonnet (A: structure,
+handlers, naming, tests · B: validation, auth-scoping, security smells, canonical-helper hunt · C:
+errors, logging, dead scaffolding · D: data access, dates, performance smells). Each group samples at
+least 12 files across eras and applies the **canon selection rules** per dimension (Canonical,
+`⚖ PROPOSED` with options and a recommendation, or Silent). The merge runs in code: one entry per
+dimension, variants and drift examples deduplicated by `file:line` with the worst severity kept,
+helpers and smells deduplicated, and a contested call outranks a clean one.
 
-Spawn the four census groups from the methodology (A: structure/handlers/naming/tests ·
-B: validation/auth-scoping/security + helper hunt · C: errors/logging + dead scaffolding ·
-D: data access/dates + perf) in a **single parallel message**:
+Bounds: the fan-out is fixed at four groups. A group that fails is listed in `lost` with the
+dimensions it owned, and the report says they are not covered. The audit report shows at most 6
+drift examples per dimension and says how many more the result holds.
 
-```
-[single message — four Agent calls]
+It returns `surfaceMap`, `dimensions`, `helpers`, `securitySmells`, `perfSmells`,
+`deadScaffolding`, `urgent` (🔴 security smells), `decisions` (the `⚖ PROPOSED` list), `counts`,
+`auditReport` (the full report in the methodology's format), `report` (a short summary) and `lost`.
 
-Agent({
-  run_in_background: false,
-  description: "Patterns census — [group]",
-  subagent_type: "general-purpose",
-  model: "sonnet",   // census judgment — orchestrator/model-tiers.md
-  prompt: "Read ${CLAUDE_PLUGIN_ROOT}/adapted/feature-patterns-audit.md in full — dimensions table,
-  canon selection rules, severity rubric. You own census group [A|B|C|D]: dimensions [list].
-  Repo: [pwd]. Surface map: [2a result].
+### 2b. Save, draft, report
 
-  Sample at least 12 files for your dimensions, spread across old / mid / new eras per the map.
-  For each dimension return: variants found (rough counts — grep is fine), the dominant variant,
-  and 2-3 file:line drift examples (the SAME concern done differently). Also return, where your
-  group owns it: [group B] the canonical-helper hunt (helpers + their hand-rolled twins) and
-  sampled security smells; [group C] dead scaffolding with zero-usage evidence; [group D] sampled
-  performance smells.
-
-  Census, not lint — strongest evidence only, no exhaustive listings. Read-only. Under 900 words."
-})
-```
-
-### 2c. Merge, report, draft
-
-1. Dedupe and merge the four census results; apply the **canon selection rules** from the
-   methodology (dominant+sound → Canonical; dominant-but-deprecated → `⚖ PROPOSED` with a
-   recommendation; no signal → Silent).
-2. Write the audit report to `.autofeature/patterns-audit-[YYYY-MM-DD].md` per the report format.
-   Set `AUDIT_PATH`.
-3. Patterns file:
+1. If `urgent` is not empty, show it to the user **now**, first, above the pattern summary. Don't
+   bury a live auth hole under style findings. Recommend `security-review` for depth; this audit
+   samples, it does not prove absence. (`report` already leads with it.)
+2. Write `auditReport` as it is to `.autofeature/patterns-audit-[YYYY-MM-DD].md`. Set `AUDIT_PATH`.
+3. Patterns file, drafted from the returned `dimensions`, `helpers` and `decisions`:
    - No `PATTERNS_FILE`, or status DRAFT → write/rewrite `.autofeature/patterns.md` as
      `status: DRAFT` per the template (≤150 lines; repo-specific decisions only).
-   - Status ACTIVE → leave it untouched; put proposed changes in the report's
+   - Status ACTIVE → leave it untouched; append the proposed changes to the audit report under a
      `## Proposed amendments` section instead.
-4. Anything 🔴-exploitable found during the census: surface it to the user **now**, first, above
-   the pattern summary — don't bury a live auth hole under style findings. Recommend
-   `security-review` for depth; this audit samples, it does not prove absence.
 
-Show the user: the verdict paragraph, drift areas ranked by severity with counts, the
-`⚖ PROPOSED` decisions list, and the two artifact paths.
+Show the user `report` (drift areas ranked by severity with counts, the `⚖ PROPOSED` decisions) and
+the two artifact paths.
 
-### 2d. Offer next steps
+### 2c. Offer next steps
 
-Print this lead-in first:
+The `report` already contains this lead-in, so do not print it twice:
 
 ```
 Pattern census done: [N] dimensions with a clear canon, [M] ⚖ decisions open, [K] drift findings (🔴 [a] / 🟡 [b] / 🟢 [c]).
@@ -193,9 +175,8 @@ Agent({
   model: "sonnet",   // orchestrator/model-tiers.md
   prompt: "Read [PATTERNS_FILE] and the 'Check procedure' in
   ${CLAUDE_PLUGIN_ROOT}/adapted/feature-patterns-audit.md.
-  Repo: [pwd]. Scope: files changed vs the base branch (work it out with the snippet in
-  ${CLAUDE_PLUGIN_ROOT}/adapted/feature-ship.md "Base branch", inside the same Bash call as the diff;
-  fall back to staged changes).
+  Repo: [pwd]. Scope: files changed vs the base branch (the `base:` line of `af-detect --online`,
+  written out in the same Bash call as the diff; fall back to staged changes).
 
   Check ONLY the changed files, ONLY against: Canonical/Banned entries for the dimensions each
   file touches, the canonical-helper registry (did the diff re-derive a registered question?),
@@ -217,7 +198,7 @@ from the pipeline (Step 9), findings join the Fix-First triage queue; standalone
 Convergence is code-semantics work — hand it to the pipeline, never edit inline here.
 
 1. If `FIX_SCOPE` names a drift area from a prior audit, pull its canon entry + file list from
-   `AUDIT_PATH`; otherwise run a scoped Step 2 census for just that area first.
+   `AUDIT_PATH`; otherwise run the Step 2 census workflow with `focus: "<FIX_SCOPE>"` first.
 2. Compose the feature request:
    `[skip-product-review] Pattern convergence: migrate [drift area] to the canonical form in
    .autofeature/patterns.md ([canon entry]). Files: [list from audit]. No behavior changes;
@@ -232,5 +213,6 @@ Convergence is code-semantics work — hand it to the pipeline, never edit inlin
 | File | Purpose |
 |------|---------|
 | `adapted/feature-patterns-audit.md` | Methodology — dimensions, canon selection rules, severity rubric, patterns.md template, all four procedures, write-back protocol |
+| `workflow-scripts/patterns-census.js` | The audit Workflow script (surface map → census groups A-D → merge in code), run by path |
 | `.autofeature/patterns.md` (per-repo, committed) | The canon — read by every pipeline run (PATTERNS_FILE), maintained by this command + ship write-backs |
 | `.autofeature/patterns-audit-[date].md` (output) | Census report — drift findings, smells, verdict, decisions agenda |

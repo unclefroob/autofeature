@@ -54,11 +54,11 @@ Send the Mac session, in this order:
 4. regression elsewhere, only if something suggests risk.
 
 **Never gate 2 on a deployed API.** The Mac has every repo. A local API is about
-two minutes of work (`.dev-mongo.mjs` + `CATALOG_SYNC_ON_BOOT=on` +
-`<FEATURE>_SEED_ON_BOOT=on`; the exact two-call start, with every setting on the
-command itself, is in the local API snippet in `ritchies.md` Step 8, and the
-wait for it to come up has a 2-minute deadline from `orchestrator/run-limits.md`
-section 2), and the simulator is pointed at it with the launch
+two minutes of work: `af-ritchies-stack up --api-only --feature <slug>` starts the
+in-memory Mongo and the API with every setting in place and waits for them (2-minute
+deadline from `orchestrator/run-limits.md` section 2; what it sets and why is in
+`ritchies.md` Step 8), and `af-ritchies-stack down` ends the run. The simulator is
+pointed at it with the launch
 argument `-api_base_url http://127.0.0.1:3100` — `APIConfig` reads that
 UserDefaults key first, so no rebuild, and the simulator reaches the host's
 localhost directly.
@@ -519,7 +519,7 @@ drag and capture during the hold.
   judged by feel. When it passes with nothing received, treat the channel as dead: do not resend
   in a loop (one nudge at most, and only if something about the brief changed), tell the user
   plainly that nothing has been received and what the verdict stands at (`never compiled`, or
-  `compile-checked only` if a type-check ran), and offer the fallback: they can run the four
+  `compile-checked only` if a type-check ran), and offer the fallback: they can run the three
   commands themselves with a `!` prefix and the output lands directly in the conversation.
 - **Never write down a peer's result you have not received.** If the user asks whether it passed and
   nothing has arrived, the answer is "nothing has reached me", not a plausible summary.

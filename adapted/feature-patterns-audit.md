@@ -172,19 +172,22 @@ Written to `.autofeature/patterns-audit-[YYYY-MM-DD].md`:
 
 ## Audit procedure (audit mode)
 
+Steps 1 and 2 and the dedupe in step 3 run inside the shipped script `workflow-scripts/patterns-census.js`,
+which the command calls by path. It returns the merged census and the finished audit report.
+
 1. **Surface map** — one Explore agent (sonnet): src structure with file counts per layer,
    package.json framework/validation/logging deps, tooling configs (+ whether CI/husky exists),
    convention docs, era spread (`git log --diff-filter=A --format=%ad` on a sample per directory).
-2. **Census fan-out** — general-purpose agents (sonnet), single parallel message, grouped so each
-   holds a coherent slice:
+2. **Census fan-out** — four sonnet agents in parallel, grouped so each holds a coherent slice:
    - **A** dimensions 1, 2, 9, 10 (structure, handlers, naming, tests)
    - **B** dimensions 3, 4 + security smells + the canonical-helper hunt
    - **C** dimension 5, 8 + dead-scaffolding hunt
    - **D** dimensions 6, 7 + performance smells
    Each agent reads this methodology file, samples ≥12 files spread across eras for its
    dimensions, and returns the census (variants/counts/dominant/drift `file:line`) under 900 words.
-3. **Merge & draft** — the orchestrator dedupes, applies the canon selection rules, writes the
-   audit report, then writes/updates the patterns file:
+3. **Merge & draft** — each census agent applies the canon selection rules to its own dimensions;
+   the script dedupes in code and builds the audit report. The command saves that report, then
+   writes/updates the patterns file:
    - No patterns.md, or status DRAFT → (re)write the DRAFT.
    - Status ACTIVE → do NOT rewrite it; append a `## Proposed amendments` section to the audit
      report instead and leave the ACTIVE file untouched.
@@ -194,8 +197,8 @@ Written to `.autofeature/patterns-audit-[YYYY-MM-DD].md`:
 Diff-scoped and cheap — one sonnet agent, no edits, suitable for every pipeline run:
 
 1. Scope = files changed on the current branch vs base (or staged changes if no branch diff).
-   Work the base out with the snippet in `adapted/feature-ship.md` ("Base branch"), inside the
-   same Bash call as the diff.
+   The base is the `base:` line of `af-detect --online` (`adapted/feature-ship.md`, "Base
+   branch"). Write it out in the same Bash call as the diff.
 2. For each changed file, check only: Canonical/Banned entries for the dimensions it touches, the
    canonical-helper registry (did the diff re-derive a registered question?), and the
    auth-coverage invariant (new routes carry the canonical middleware chain + role gate unless on

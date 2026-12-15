@@ -151,10 +151,10 @@ A clean lens is a legitimate result.
 
 ---
 
-## Sync contract with the workflow
+## How the workflows use this file
 
-The **operational lens prompts that actually run** live in the Workflow script inside
-`adapted/feature-product-review.md`. This file is the **editable spec** — the rubric, what each
-lens owns, the severity ladder, and the output contract. When you change a lens's responsibilities
-here, mirror the change into that script's inline prompt (workflows run in a sandbox and cannot
-read this file at runtime). Keep the two in sync.
+`workflow-scripts/product-review.js` runs this agent by name (`autofeature:product-strategist`), once per
+lens, and tells it which lens to wear. `workflow-scripts/feature-review.js` runs it as the product advisor
+with the CEO and PM lenses together. The lens text, rubric and output contract above are the prompt
+that actually runs, so change them here. The scripts only add what is specific to the run: the
+Product Map, the mode, the brief, and which `type` values each lens may use.

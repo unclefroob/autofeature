@@ -1,0 +1,179 @@
+#!/usr/bin/env python3
+"""af-award-verify-rows: fetch the predicate rows /autofeature:award-verify checks, and gate on the count.
+
+    af-award-verify-rows <CODE> [--tables rule_condition,rule_span] [--clauses 15,15A] [--prod]
+
+Runs awards/verify-rows.sql through af-award-db (local, or production with --prod) and writes, under
+the service's .autofeature/awards/<CODE>/:
+  verify-args.json      {award, rows}: the Workflow's args object, ready to pass as it stands
+  verify-excluded.json  every counted row not in rows, with the reason
+
+Then prints a short summary and the gate the command relies on:
+  1. the tables in verify-rows.sql are exactly PREDICATE_TABLES in the service
+  2. COUNTED = PULLED + EXCLUDED
+  3. no row is COUNTED BUT UNREADABLE (clause_text is null)
+Superseded rows are a legitimate exclusion and are still named.
+
+Exit codes: 0 gate passed, 3 gate failed (nothing to run the workflow on), 2 bad arguments,
+1 service not found or the query failed, 78 af-award-db refused the database.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+ROOT = os.path.dirname(HERE)
+DB = os.path.join(HERE, "af-award-db")
+SQL_FILE = os.path.join(ROOT, "awards", "verify-rows.sql")
+TABLE_RE = re.compile(r"^\s*FROM (rule_[a-z_]+)$", re.M)  # the same expression the service test uses
+
+
+def usage(msg):
+    sys.stderr.write("af-award-verify-rows: %s\n" % msg)
+    sys.stderr.write(__doc__.split("\n\n")[1] + "\n")
+    sys.exit(2)
+
+
+def take(args, name):
+    if name in args:
+        i = args.index(name)
+        if i + 1 >= len(args):
+            usage("%s needs a value" % name)
+        val = args[i + 1]
+        del args[i:i + 2]
+        return val
+    return ""
+
+
+def lit(s):
+    return "'" + s.replace("'", "''") + "'"
+
+
+def ensure_ignored(svc, path):
+    """Keep generated files out of git, the same way Step 0 keeps .autofeature/logs out."""
+    if subprocess.run(["git", "-C", svc, "rev-parse", "--git-dir"], capture_output=True).returncode:
+        return
+    if subprocess.run(["git", "-C", svc, "check-ignore", "-q", path]).returncode == 0:
+        return
+    excl = subprocess.run(["git", "-C", svc, "rev-parse", "--git-path", "info/exclude"],
+                          capture_output=True, text=True).stdout.strip()
+    if excl:
+        excl = excl if os.path.isabs(excl) else os.path.join(svc, excl)
+        with open(excl, "a") as f:
+            f.write(".autofeature/awards/*/\n")
+
+
+def main():
+    args = sys.argv[1:]
+    if not args or args[0] in ("-h", "--help"):
+        print(__doc__)
+        sys.exit(0 if args else 2)
+    prod = "--prod" in args
+    if prod:
+        args.remove("--prod")
+    tables = take(args, "--tables")
+    clauses = take(args, "--clauses")
+    if len(args) != 1 or not re.fullmatch(r"[A-Z]{2}\d{6}", args[0]):
+        usage("give exactly one award code, like MA000004")
+    award = args[0]
+    if tables and not re.fullmatch(r"rule_[a-z_]+(,rule_[a-z_]+)*", tables):
+        usage("--tables is a comma list of rule_* table names")
+    if clauses and not re.fullmatch(r"[0-9A-Za-z.()]+(,[0-9A-Za-z.()]+)*", clauses):
+        usage("--clauses is a comma list of clause prefixes, like 15,15A")
+
+    svc = subprocess.run([DB, "path"], capture_output=True, text=True)
+    if svc.returncode:
+        sys.stderr.write(svc.stderr)
+        sys.exit(1)
+    svc = svc.stdout.strip()
+
+    with open(SQL_FILE) as f:
+        template = f.read()
+    sql_tables = set(TABLE_RE.findall(template))
+
+    # Gate 1, the in-run version of test/verification-scope.test.ts.
+    predicate = set()
+    fp = os.path.join(svc, "src", "rules", "verification-fingerprint.ts")
+    try:
+        src = open(fp).read()
+        block = src[src.index("PREDICATE_TABLES = ["):]
+        block = block[:block.index("];")]
+        predicate = set(re.findall(r'^\s*"(rule_[a-z_]+)",?\s*$', block, re.M))
+    except (OSError, ValueError):
+        print("WARNING: could not read PREDICATE_TABLES from %s; table-set check not run" % fp)
+
+    sql = (template.replace(":'award'", lit(award))
+                   .replace(":'tables'", lit(tables))
+                   .replace(":'clauses'", lit(clauses)))
+    env = dict(os.environ, AF_SQL=sql)
+    run = subprocess.run([DB, "prod" if prod else "local", "-c", 'psql_query "$AF_SQL"'],
+                         capture_output=True, text=True, env=env)
+    sys.stdout.write(run.stderr if run.returncode == 0 else "")
+    if run.returncode:
+        sys.stderr.write(run.stderr)
+        sys.exit(run.returncode if run.returncode == 78 else 1)
+    try:
+        out = json.loads(run.stdout.strip())
+    except ValueError:
+        sys.stderr.write("af-award-verify-rows: the query did not return JSON:\n%s\n" % run.stdout[:500])
+        sys.exit(1)
+
+    rows, counted, excluded = out["rows"], int(out["counted"]), out["excluded"]
+    outdir = os.path.join(svc, ".autofeature", "awards", award)
+    os.makedirs(outdir, exist_ok=True)
+    ensure_ignored(svc, os.path.join(outdir, "x"))
+    args_path = os.path.join(outdir, "verify-args.json")
+    excl_path = os.path.join(outdir, "verify-excluded.json")
+    with open(args_path, "w") as f:
+        json.dump({"award": award, "rows": rows}, f)
+    with open(excl_path, "w") as f:
+        json.dump(excluded, f, indent=1)
+
+    unreadable = [e for e in excluded if e["reason"].startswith("COUNTED BUT UNREADABLE")]
+    superseded = [e for e in excluded if not e["reason"].startswith("COUNTED BUT UNREADABLE")]
+    groups = {(r["tbl"], r["clauseText"]) for r in rows}
+    by_table = {}
+    for r in rows:
+        by_table[r["tbl"]] = by_table.get(r["tbl"], 0) + 1
+
+    scope = "every predicate table" if not tables else "tables " + tables
+    if clauses:
+        scope += ", clauses starting " + clauses
+    print("award %s, scope: %s" % (award, scope))
+    print("COUNTED=%d PULLED=%d EXCLUDED=%d (unreadable %d, superseded %d)"
+          % (counted, len(rows), len(excluded), len(unreadable), len(superseded)))
+    print("rows per table: " + (", ".join("%s %d" % kv for kv in sorted(by_table.items())) or "none"))
+    print("distinct (table, clause text) groups: %d, so about %d readers plus a skeptic per disagreement"
+          % (len(groups), 2 * len(groups)))
+    for e in excluded:
+        print("  excluded\t%s\t%s\t%s" % (e["tbl"], e["clause"], e["reason"]))
+
+    failed = []
+    if predicate and predicate != sql_tables:
+        failed.append("tables differ. In verify-rows.sql only: %s. In PREDICATE_TABLES only: %s."
+                      % (sorted(sql_tables - predicate) or "none", sorted(predicate - sql_tables) or "none"))
+    if counted != len(rows) + len(excluded):
+        failed.append("COUNTED %d is not PULLED %d + EXCLUDED %d" % (counted, len(rows), len(excluded)))
+    if unreadable:
+        failed.append("%d row(s) are counted but have no clause_text, listed above. Load the award text "
+                      "(npm run award:load) or transcribe the passage into the row, then run this again."
+                      % len(unreadable))
+    if not rows:
+        failed.append("no readable rows at all; award-text.sql has probably not run for this award")
+
+    print("check: tables in verify-rows.sql equal PREDICATE_TABLES: %s"
+          % ("not run" if not predicate else ("PASS" if predicate == sql_tables else "FAIL")))
+    print("check: COUNTED = PULLED + EXCLUDED: %s" % ("PASS" if counted == len(rows) + len(excluded) else "FAIL"))
+    print("check: no COUNTED BUT UNREADABLE rows: %s" % ("FAIL" if unreadable else "PASS"))
+    print("args file: %s" % args_path)
+    if failed:
+        for f in failed:
+            print("GATE FAILED: " + f)
+        sys.exit(3)
+    print("GATE PASSED")
+
+
+if __name__ == "__main__":
+    main()

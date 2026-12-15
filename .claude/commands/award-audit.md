@@ -69,12 +69,12 @@ Each returns a precise answer with no judgement in it. Run them all; report the
 count for every one, including zero, so a clean check is distinguishable from one
 that did not run.
 
-```bash
-cd "<service path>" && source scripts/lib/psql.sh
-```
+Run each query below through `af-award-db`, a script the plugin puts on the path. It finds the service,
+loads `.env`, prints which database it is using and refuses anything that is not local:
 
-Every Bash call is a fresh shell, so the `source` above is gone by the next call. Start every call
-that runs one of the queries below with that same line.
+```bash
+af-award-db local -- psql_query "<the sql>"
+```
 
 **A `Pending:` with no capture design.** The finding this command exists for.
 

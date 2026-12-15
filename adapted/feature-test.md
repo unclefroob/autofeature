@@ -199,13 +199,13 @@ fi
 If the port answers and you did not start it, reuse it and write no file. If the port is taken but
 does not answer like the app, report it and stop. Never start on top of it.
 
-**Wait until ready (counted, 2 minutes, in its own call, with `timeout: 600000` on that call):**
+**Wait until ready (2 minutes, in its own call, with `timeout: 600000` on that call):**
 
 ```bash
-for i in $(seq 1 60); do curl -sf -m 2 http://127.0.0.1:5173 > /dev/null && { echo READY; break; }; [ "$i" = 60 ] && echo "NOT READY after 60 checks"; sleep 2; done
+af-wait url http://127.0.0.1:5173 --deadline 120
 ```
 
-If `READY` was not printed: take the last 30 lines of `.autofeature/logs/devserver.log`, stop what
+If it did not print `READY`: take the last 30 lines of `.autofeature/logs/devserver.log`, stop what
 this step started (the teardown below), mark the flows **BLOCKED (app would not start)**, and
 report. Retry once at most, and only after changing something.
 
@@ -236,21 +236,21 @@ if installed; there is no MCP server of that name); **input** via computer-use o
    else xcrun simctl boot "iPhone 15" && echo "iPhone 15" > .autofeature/run-state/simulator.booted; fi
    open -a Simulator
    # wait for boot, deadline 5 minutes (run-limits section 2); pass timeout: 600000 on this Bash call
-   for i in $(seq 1 150); do xcrun simctl list devices | grep "iPhone 15" | grep -q Booted && { echo BOOTED; break; }; sleep 2; done
+   af-wait cmd --deadline 300 -- sh -c 'xcrun simctl list devices | grep "iPhone 15" | grep -q Booted'
    ```
-   Build and install with a limit and a log, run once, never watch mode, with `timeout: 600000` on
-   the Bash call (or `run_in_background: true` for a build that may run longer; the build limit is
-   20 minutes):
+   Build and install once through `af-run` (build limit 20 minutes), never watch mode, with
+   `timeout: 600000` on the Bash call (or `run_in_background: true` for a build that may run
+   longer):
    ```bash
-   # Expo:        CI=1 timeout --kill-after=15 20m npx expo run:ios < /dev/null > .autofeature/logs/ios-build.log 2>&1; echo "exit=$?"
-   # bare RN:     CI=1 timeout --kill-after=15 20m npx react-native run-ios < /dev/null > .autofeature/logs/ios-build.log 2>&1; echo "exit=$?"
-   # native:      CI=1 timeout --kill-after=15 20m xcodebuild -scheme <S> -destination 'platform=iOS Simulator,name=iPhone 15' build < /dev/null > .autofeature/logs/ios-build.log 2>&1; echo "exit=$?"
+   # Expo:        af-run --kind build --log .autofeature/logs/ios-build.log -- npx expo run:ios
+   # bare RN:     af-run --kind build --log .autofeature/logs/ios-build.log -- npx react-native run-ios
+   # native:      af-run --kind build --log .autofeature/logs/ios-build.log -- xcodebuild -scheme <S> -destination 'platform=iOS Simulator,name=iPhone 15' build
    #              then: xcrun simctl install booted <built.app> && xcrun simctl launch booted <bundle-id>
    ```
    If the app won't build/launch (or boot misses its deadline) → flows are **BLOCKED (app would not
    launch)**; report the last 30 lines of the log (not the full log) and stop what you started. If
    you started a Metro/Expo bundler for this, use the same pattern as the dev server above (port
-   check first, `setsid`, process group in `.autofeature/run-state/metro.pgid`, counted wait for
+   check first, `setsid`, process group in `.autofeature/run-state/metro.pgid`, `af-wait port` for
    its port); it is a process you must account for in **Step 4.5**.
 2. **Grant input access:** computer-use needs the Simulator —
    `ToolSearch({ query: "computer-use", max_results: 30 })` then `request_access` for **Simulator**
@@ -275,13 +275,13 @@ if installed; there is no MCP server of that name); **input** via computer-use o
    ```
    Wait for boot with a deadline of 5 minutes, in its own call with `timeout: 600000`, not a bare `adb wait-for-device`:
    ```bash
-   for i in $(seq 1 150); do [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && { echo BOOTED; break; }; sleep 2; done
+   af-wait cmd --deadline 300 -- sh -c '[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]'
    ```
-   Build and install once with a limit and a log (build limit 20 minutes, `timeout: 600000` on the
+   Build and install once through `af-run` (build limit 20 minutes, `timeout: 600000` on the
    Bash call or `run_in_background: true`):
    ```bash
-   # Expo:    CI=1 timeout --kill-after=15 20m npx expo run:android < /dev/null > .autofeature/logs/android-build.log 2>&1; echo "exit=$?"
-   # bare RN: CI=1 timeout --kill-after=15 20m npx react-native run-android < /dev/null > .autofeature/logs/android-build.log 2>&1; echo "exit=$?"
+   # Expo:    af-run --kind build --log .autofeature/logs/android-build.log -- npx expo run:android
+   # bare RN: af-run --kind build --log .autofeature/logs/android-build.log -- npx react-native run-android
    # apk:     adb install -r <app>.apk && adb shell am start -n <pkg>/<activity>
    ```
    Won't boot or build/launch → **BLOCKED**; report the last 30 lines of the log. If you started the

@@ -225,9 +225,20 @@ Read and follow `${CLAUDE_PLUGIN_ROOT}/adapted/feature-interrogation.md`.
 **Slug:** Convert feature request to kebab-case, max 5 words.
 Example: "add user profile photo upload" → `user-profile-photo-upload`
 
-### 2a. Context gathering — delegate to Explore subagent
+### 2a. Context gathering: the script first, then one Explore agent
 
-Don't grep + glob in main context. Spawn Explore:
+Run the detection script. It is one call and costs no agent:
+
+```bash
+af-detect
+```
+
+It prints the stack under this pipeline's names, the run-once test command, the end-to-end
+tool, the base branch and why, the sibling repos with their branch and whether they have
+uncommitted changes, and whether the repo has a `.autofeature/patterns.md`. Copy its output into
+the Feature Brief under `## Context`.
+
+Then, for what a script cannot know, spawn Explore. Don't grep and glob in main context:
 
 ```
 Agent({
@@ -239,30 +250,31 @@ Agent({
 
   Feature request: [verbatim user request]
   Repo: [pwd]
+  Already known (do not look these up again): [the af-detect output]
 
   Find and return file paths (no excerpts unless load-bearing):
-  1. Project conventions: .autofeature/patterns.md FIRST (the repo's coding canon — if present,
-     return its path and its status line DRAFT/ACTIVE), then CLAUDE.md, README, lint config, formatter config, tsconfig
-  2. Tech stack signals: package.json deps that match (express|fastify|@nestjs|hapi|koa) | (react|react-native) | mongoose, ios/ folder, android/ folder, *.xcodeproj / *.xcworkspace / Package.swift (Swift), build.gradle(.kts) with Kotlin/Compose (Android)
-  3. Test setup: test command from package.json, jest/vitest/playwright configs, existing test directories
-  4. E2E setup: @playwright/test in deps, playwright.config files, e2e/ directories
-  5. Existing code that might already partially solve this feature — grep terms from the feature request
-  6. The auth pattern used in the repo (middleware name, where it's applied)
-  7. The data model file(s) for affected entities
-  8. The API client / data-fetching layer used by frontends in this repo
+  1. Project conventions: .autofeature/patterns.md FIRST when it exists (the repo's coding
+     canon), then CLAUDE.md, README, lint config, formatter config, tsconfig
+  2. Existing test directories and the test files nearest the code this feature touches
+  3. Existing code that might already partially solve this feature — grep terms from the feature request
+  4. The auth pattern used in the repo (middleware name, where it's applied)
+  5. The data model file(s) for affected entities
+  6. The API client / data-fetching layer used by frontends in this repo
 
-  Return as a structured list with one-line role per file. Under 1500 words."
+  Return as a structured list with one-line role per file. Under 800 words."
 })
 ```
 
-Save the result to the Feature Brief under `## Context` and use it for downstream steps. The orchestrator does not need to redo any of this.
+Add the result to the Feature Brief under `## Context` and use it for downstream steps. The
+orchestrator does not need to redo any of this.
 
 ### 2b. Stack detection (record in brief)
 
-From the Explore result, record:
-- `STACK = NODE_BACKEND | REACT | REACT_NATIVE | SWIFT_IOS | KOTLIN_ANDROID` (one or more)
-- `HAS_E2E = true | false`, `E2E_TOOL = playwright | cypress | none`
-- `TEST_CMD = [from package.json]`
+From the `af-detect` output, record:
+- `STACK = NODE_BACKEND | REACT | REACT_NATIVE | SWIFT_IOS | KOTLIN_ANDROID` (its `pipeline:` line, one or more)
+- `HAS_E2E = true | false`, `E2E_TOOL = playwright | cypress | none` (its `e2e:` line)
+- `TEST_CMD` (its `test:` line; a command written in the repo's CLAUDE.md beats it)
+- `BASE` (its `base:` line; a base named by the request or the repo's notes beats it)
 - `PATTERNS_FILE = .autofeature/patterns.md (+ DRAFT|ACTIVE) | none` — the repo coding canon
   maintained by `/autofeature:patterns`. When set, it is passed to every specialist below and
   checked against in Step 9; its Canonical decisions override repo sampling.
@@ -341,23 +353,24 @@ Mark Task 4 completed and proceed to Step 5 in those cases.
 
 **Otherwise:**
 
-Read and follow `${CLAUDE_PLUGIN_ROOT}/adapted/feature-product-review.md` in **`feature` mode**. Invoke
-the **Workflow** tool with the script it contains:
+Follow `${CLAUDE_PLUGIN_ROOT}/adapted/feature-product-review.md` in **`feature` mode**. Call the
+shipped script by path. Pass `args` as a JSON object, not a string:
 
 ```
 Workflow({
-  script: <the script from feature-product-review.md>,
+  scriptPath: "${CLAUDE_PLUGIN_ROOT}/workflow-scripts/product-review.js",
   args: {
     repo:         "[pwd]",
     mode:         "feature",
     featureBrief: ".autofeature/designs/[slug]-[date].md",
+    notes:        "[FEATURE_REQUEST]",
     siteUrl:      "[SITE_URL if a deployed site is known, else '']"
   }
 })
 ```
 
 The workflow maps the existing product + the proposed feature, fans out the three lenses, verifies
-high-severity gap/flow claims against the real code, and returns a synthesis. Append it to the
+high-severity gap/flow claims against the real code, and returns a synthesis plus a finished `report`. Append `report` to the
 Feature Brief under `## Product Review` (summary, prioritized findings, recommended next features) —
 the planner in Step 5 reads this section.
 
@@ -491,7 +504,7 @@ Then ask with `AskUserQuestion`: **Approve** (go on to branch creation and imple
 For the primary repo:
 
 ```bash
-BASE=$(git remote show origin 2>/dev/null | grep 'HEAD branch' | awk '{print $NF}' || echo "main")
+BASE=<base branch>   # written out: the `base:` line of `af-detect --online` (feature-ship.md, "Base branch")
 git fetch origin $BASE
 git checkout $BASE
 git pull origin $BASE
@@ -840,20 +853,15 @@ gh pr checks "$PR" 2>&1 | head -20
 ```
 
 - **No checks reported** (the output says there are no checks): say "no pull request checks on [repo]" in the run notes and go straight to step 3. Do not wait.
-- **Checks exist:** wait for them with a counted loop and the pull-request-check deadline in `orchestrator/run-limits.md` section 2 (15 minutes). That is longer than a shell call may run in the foreground, so run this call with `run_in_background: true` and act when its finished notice arrives. Do not poll it. Set the variables again inside the same Bash call, since a variable from an earlier call is gone.
+- **Checks exist:** wait for them with `af-wait` and the pull-request-check deadline in `orchestrator/run-limits.md` section 2 (15 minutes). That is longer than a shell call may run in the foreground, so run this call with `run_in_background: true` and act when its finished notice arrives. Do not poll it. Set the variable again inside the same Bash call, since a variable from an earlier call is gone.
 
 ```bash
 PR=[API pull request number or URL]
-STATE="STILL PENDING after 15 minutes"
-for i in $(seq 1 90); do
-  gh pr checks "$PR" 2>&1 | grep -qiE 'pending|queued|in_progress' || { STATE="FINISHED"; break; }
-  sleep 10
-done
-echo "checks: $STATE"
+af-wait cmd --deadline 900 --every 10 -- sh -c "! gh pr checks '$PR' 2>&1 | grep -qiE 'pending|queued|in_progress'"
 gh pr checks "$PR" 2>&1 | head -30
 ```
 
-  All passing: continue to step 3. Any failing, or still pending after the loop: stop, report the last 30 lines, and do not ship the other repos. This holds in AUTOMATED mode too (run-limits section 4).
+  All passing: continue to step 3. Any failing, or `DEADLINE PASSED`: stop, report the last 30 lines, and do not ship the other repos. This holds in AUTOMATED mode too (run-limits section 4).
 
 Update `.autofeature/coordination.md` per repo as each ships.
 

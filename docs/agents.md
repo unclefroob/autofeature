@@ -63,16 +63,15 @@ prompts.
 
 **Exception — the review/analysis agents** (`product-strategist`, and the market-review quartet
 `market-analyst` / `market-gap-analyst` / `vc-analyst` / `bear-case-analyst`): these are driven by
-the **Workflow** tool, not the `Agent`-fan-out pattern above. The orchestrator does not spawn them
-by name; instead the matching `adapted/*.md` methodology carries a Workflow
-script whose `agent()` calls embed the lens/analyst prompts. The agent files are the **editable
-specs** (rubric, what each role owns, output contract) — when you change one, mirror the change into
-that script's inline prompts (workflows run in a sandbox and can't read the file at runtime).
+the **Workflow** tool, not the `Agent`-fan-out pattern above. A shipped script in `workflow-scripts/`
+runs them by name (`agentType: 'autofeature:<agent>'`) with an explicit model on every call, so the
+agent file is the prompt that runs. The script adds only what is specific to the run (the brief, the
+map, the other analysts' findings, which lens to wear).
 
-| Agent | Editable spec | Operational prompts run in |
-|-------|---------------|----------------------------|
-| `product-strategist` | `agents/product-strategist.md` | `adapted/feature-product-review.md` |
-| `market-analyst` / `market-gap-analyst` / `vc-analyst` / `bear-case-analyst` | the four `agents/*.md` | `adapted/market-review.md` |
+| Agent | Spec and prompt | Run by |
+|-------|-----------------|--------|
+| `product-strategist` | `agents/product-strategist.md` | `workflow-scripts/product-review.js` (one call per lens), `workflow-scripts/feature-review.js` (product advisor) |
+| `market-analyst` / `market-gap-analyst` / `vc-analyst` / `bear-case-analyst` | the four `agents/*.md` | `workflow-scripts/market-review.js` |
 
 These review agents communicate via the **Workflow's structured return**, not the Feature Brief —
 they don't append brief sections.

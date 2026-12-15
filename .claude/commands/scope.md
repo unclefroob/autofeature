@@ -38,29 +38,17 @@ If empty, ask the user for a one-line feature description and stop until they an
 
 ## Step 2: Light context scan (optional, for accuracy)
 
-The scope gate classifies better with a little repo context. If the current directory
-is a git repo, spawn a single Explore agent to gather just enough signal — do **not**
-grep/glob in main context:
+The scope gate classifies better with a little repo context. If the current directory is a git
+repo, run the detection script. It is one call, and no agent is needed for this:
 
+```bash
+af-detect
 ```
-Agent({
-  run_in_background: false,
-  description: "Scope-gate context scan",
-  subagent_type: "Explore",
-  model: "sonnet",  // floor — orchestrator/model-tiers.md
-  prompt: "Quick scan for a scope classification (no implementation).
 
-  Feature request: [FEATURE_REQUEST verbatim]
-  Repo: [pwd]
-
-  Return only:
-  1. Stack signals — package.json deps matching (express|fastify|@nestjs|koa) | (react|react-native) | mongoose; presence of ios/ or android/ folders
-  2. Whether the feature likely touches a route/endpoint, the data model, and/or a UI surface (best guess from existing code)
-  3. Sibling-repo hints — does pwd look like part of a *-api / *-mobile / *-desktop / *-cms / *-website family (check parent dir for sibling folders)
-
-  Under 400 words. Paths + one-line roles only."
-})
-```
+Use three things from its output: the stack (which layers this repo has), whether it uses
+mongoose (a data model lives here), and the sibling repos (a `*-api`, `*-mobile` or `*-desktop`
+family means the cross-repo tier is possible). Which of those layers the feature touches is
+read from the request text. Do not grep or glob for it.
 
 If pwd is not a git repo, skip the scan and classify from the request text alone — note
 in the output that classification is request-only (lower confidence).

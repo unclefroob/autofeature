@@ -52,24 +52,21 @@ how a finite backlog stops being finite.
 ## Step 1: Resolve and snapshot what's currently stored
 
 ```bash
-CWD=$(pwd); PARENT=$(dirname "$CWD")
-for c in "$CWD" "$PARENT/rosterio-compliance-service" "$CWD/rosterio-compliance-service"; do
-  [ -f "$c/db/schema.sql" ] && { SVC="$c"; break; }
-done
-cd "$SVC"
-source scripts/lib/psql.sh
-cp "data/raw/award-text-<CODE>.json" /tmp/award-text-<CODE>-before.json
-pwd    # note this service path
+cd "$(af-award-db path)" && pwd    # the service path
+mkdir -p .autofeature/awards/<CODE>
+git check-ignore -q .autofeature/awards/<CODE>/x || echo '.autofeature/awards/*/' >> "$(git rev-parse --git-path info/exclude)"
+cp "data/raw/award-text-<CODE>.json" .autofeature/awards/<CODE>/award-text-before.json
 ```
 
-**Every Bash call is a fresh shell.** `SVC` and the `source` above are gone by the next call; only the
-working directory carries over. So each later call that runs SQL begins with
-`cd "<service path>" && source scripts/lib/psql.sh`, and one that runs an `npm run` script that needs
-`DATABASE_URL` loads `.env` in the same call (`set -a; . ./.env; set +a`). This command works on the local
-database only; a check of the deployed one is promotion, under `award-map` Step 9.5.
+The copy goes under the service's `.autofeature/` rather than `/tmp`, which a restart wipes halfway
+through a drift check.
 
-Every SQL step below uses `psql_query "<sql>"` from that file, never a bare `psql` invocation — there is
-deliberately no `psql` binary assumed on this machine; see `award-verify.md` Step 1 for why.
+Every SQL step below runs through `af-award-db`, a script the plugin puts on the path: `af-award-db
+local -- psql_query "<sql>"`. Each Bash call is a fresh shell, so nothing set up in one call survives to
+the next; the script loads `.env`, prints which database it is using and refuses anything that is not
+local. There is deliberately no system `psql`; the query runs through the service's `scripts/lib/psql.sh`.
+This command works on the local database only; a check of the deployed one is promotion, under
+`award-map` Step 9.5.
 
 If that file doesn't exist, this award was never fetched — nothing to diff against, stop and say so.
 
@@ -86,7 +83,7 @@ timeout --signal=TERM --kill-after=15 10m npm run award:fetch -- <CODE> < /dev/n
 ```bash
 python3 - <<'PY'
 import json
-before = json.load(open("/tmp/award-text-<CODE>-before.json"))
+before = json.load(open(".autofeature/awards/<CODE>/award-text-before.json"))
 after  = json.load(open("data/raw/award-text-<CODE>.json"))
 
 if before["operativeFrom"] != after["operativeFrom"]:
@@ -113,7 +110,7 @@ stopping — a clean text diff says nothing about whether the pay database is cu
 There is no fetch script for the workbooks, so this can only surface the question, never answer it:
 
 ```bash
-psql_query "SELECT award_code, version_number FROM fwc_award WHERE award_code = '<CODE>'"
+af-award-db local -- psql_query "SELECT award_code, version_number FROM fwc_award WHERE award_code = '<CODE>'"
 ```
 
 Report the loaded version alongside a reminder to check
@@ -125,11 +122,11 @@ award's wording is exactly the kind that tends to add a new priced row, not just
 ## Step 3: If anything moved, scope it
 
 For every clause in `changed`/`added`/`removed`, find what cites it. Every branch matches the rule
-tables `verify-workflow.md` covers, plus the ones it doesn't (`rule_break_entitlement`, `rule_evidence`)
-so a clause touching those isn't silently missed just because semantic verification can't check it yet:
+tables `awards/verify-rows.sql` covers, plus `rule_evidence`, which semantic verification does not check,
+so a clause touching it is not silently missed:
 
 ```bash
-psql_query "
+af-award-db local -- psql_query "
 SELECT 'rule_condition' AS tbl, clauses FROM rule_condition WHERE instrument_id = '<CODE>' AND clauses LIKE '<clause>%' AND operative_to IS NULL
 UNION ALL SELECT 'rule_span', clauses FROM rule_span WHERE instrument_id = '<CODE>' AND clauses LIKE '<clause>%' AND operative_to IS NULL
 UNION ALL SELECT 'rule_overtime_threshold', clauses FROM rule_overtime_threshold WHERE instrument_id = '<CODE>' AND clauses LIKE '<clause>%' AND operative_to IS NULL

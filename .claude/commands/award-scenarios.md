@@ -25,9 +25,10 @@ and still combine wrongly with the rule beside it; a penalty can be missing enti
 is no row for `award-verify` to check and the engine simply returns a smaller number. A clean run of one
 is not a clean run of both.
 
-Read `${CLAUDE_PLUGIN_ROOT}/awards/scenario-workflow.md` in full before Step 3 — it has the Workflow script
-verbatim and the reasoning for the three disciplines that make the judgement trustworthy. Do not
-re-derive the mechanism; invoke that script as written.
+Read `${CLAUDE_PLUGIN_ROOT}/awards/scenario-workflow.md` in full before Step 3. It has the reasoning for
+the three disciplines that make the judgement trustworthy; the script itself is
+`${CLAUDE_PLUGIN_ROOT}/workflow-scripts/award-scenarios.js`, started by path in Step 3. Do not re-derive the
+mechanism or retype the script.
 
 ## The scenarios are content, and they are grounded
 
@@ -52,24 +53,17 @@ specify it concretely. The one legitimate stop is a fact no system could hold �
 
 ## Step 1: Resolve the service and connect
 
+Every database step goes through `af-award-db`, a script the plugin puts on the path. It finds the
+service, loads `.env`, prints which database it is about to use (host only, never the password), and
+refuses with a `STOP:` line if that is not the local database. Each Bash call is a fresh shell, so the
+script is what makes every call say where it is pointed.
+
 ```bash
-CWD=$(pwd); PARENT=$(dirname "$CWD")
-for c in "$CWD" "$PARENT/rosterio-compliance-service" "$CWD/rosterio-compliance-service"; do
-  [ -f "$c/db/schema.sql" ] && [ -d "$c/src/awards" ] && { SVC="$c"; break; }
-done
-[ -z "$SVC" ] && { echo "Run from rosterio-compliance-service or its parent."; exit 1; }
-cd "$SVC"
-source scripts/lib/psql.sh
-echo "service: $SVC"
+af-award-db path      # the service path
+af-award-db local -- psql_query "SELECT count(*) FROM rule_clause_group WHERE instrument_id = '<CODE>'"
 ```
 
-Every Bash call is a fresh shell: `SVC` and the `source` above are gone by the next call, and only the
-working directory carries over. Start every later call that talks to the database with
-`cd "<service path>" && source scripts/lib/psql.sh`, using the path printed here.
-
-Confirm the award has rules loaded (`psql_query "SELECT count(*) FROM rule_clause_group WHERE
-instrument_id = '<CODE>'"` is non-zero). Zero means map it first with `/autofeature:award-map` — there is
-nothing to price against.
+Zero means map it first with `/autofeature:award-map`: there is nothing to price against.
 
 Confirm scenarios exist for it: `test/scenarios/<CODE>.ts`. If none, this award has no behavioural suite
 yet; author one against its clauses before running, or say plainly that there is nothing to check.
@@ -77,38 +71,45 @@ yet; author one against its clauses before running, or say plainly that there is
 ## Step 2: Price every scenario, deterministically
 
 ```bash
-npm run scenarios > /tmp/award-scenarios.json
+af-award-db local -c 'mkdir -p .autofeature/awards/<CODE>
+git check-ignore -q .autofeature/awards/<CODE>/x || echo ".autofeature/awards/*/" >> "$(git rev-parse --git-path info/exclude)"
+npm run --silent scenarios > .autofeature/awards/<CODE>/scenarios.json'
 ```
 
-This runs each scenario through the engine in-process, gathers the verbatim clause text for the clauses it
-cites, and emits one self-contained record per scenario — the situation, the exact input, the clause text,
-and what the engine actually did, a refusal included. It is the deterministic half: no judgement, just the
-engine's answer and the award's words, both of which have exactly one value.
+(The second line keeps the generated files out of git; `--silent` keeps npm's own header lines out of
+the JSON.) This runs each scenario through the engine
+in-process, gathers the verbatim clause text for the clauses it cites, and emits one self-contained
+record per scenario: the situation, the exact input, the clause text, and what the engine actually did,
+a refusal included. It is the deterministic half: no judgement, just the engine's answer and the award's
+words, both of which have exactly one value.
 
-Read the file and confirm it parsed and every scenario is present. A scenario whose `engine.outcome` does
-not match its `expect` — a `price` that refused, a `refused` that priced — is already a finding worth
-noting before the workflow runs, because it is a disagreement the shapes alone reveal.
+Read the file and confirm it parsed and every scenario is present. The records are its `scenarios`
+array. A scenario whose `engine.outcome` does not match its `expect` (a `price` that refused, a
+`refused` that priced) is already a finding worth noting before the workflow runs, because it is a
+disagreement the shapes alone reveal.
 
 If invoked with `only:`, filter the array to those ids before Step 3, and say in the report that the rest
 were not run this time.
 
 ## Step 3: Run the Workflow
 
-Pass the script inline, exactly as in `scenario-workflow.md`.
+Pass the `scenarios` array from the file inside `args`. `args` is a JSON object, not a string, and the
+script cannot read the file itself.
 
 ```
-Workflow({
-  script: "<the Workflow script from awards/scenario-workflow.md, verbatim>",
-  args: { award: "<CODE>", scenarios: <the parsed array from Step 2, or the only: subset> }
-})
+Workflow({ scriptPath: "${CLAUDE_PLUGIN_ROOT}/workflow-scripts/award-scenarios.js", args: { award: "<CODE>", scenarios: <the scenarios array from scenarios.json, or the only: subset> } })
 ```
 
-Two blind readers plus one adjudicator per scenario — three agents each. A ten-scenario award
-is small; a much larger set is real spend, so say so first.
+Two blind readers plus one adjudicator per scenario: three agents each. A ten-scenario award is small;
+a much larger set is real spend, so say so first.
+
+The workflow runs in the background and returns a finished `report` string. When it finishes, save that
+report (Step 4) and print it; do not rebuild it.
 
 ## Step 4: Report
 
-In this order:
+The workflow's `report` already holds this order, with anything cut by the limit or lost listed first.
+It is built in code so this turn only has to save and print it.
 
 1. **Engine defects** — the engine contradicts the award on a real situation. For each: the scenario, the
    segment or finding in dispute, what the award requires instead, the clause, and the DIRECTION —

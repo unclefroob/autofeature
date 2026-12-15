@@ -1,0 +1,370 @@
+#!/usr/bin/env python3
+"""af-ritchies-stack: start, check and stop the local Ritchies stack, the one way.
+
+    af-ritchies-stack up [--api-only] [--root DIR] [--feature NAME]
+    af-ritchies-stack down
+    af-ritchies-stack status [--root DIR]
+
+The pieces, in start order (ports are fixed, the clients are pointed at them):
+  mongo  :27077  in-memory Mongo      `node .dev-mongo.mjs`  (in ritchies-platform-api)
+  api    :3100   the platform API     `npx tsx src/index.ts` (in ritchies-platform-api)
+  web    :5174   the web dev server   `npx vite --port 5174 --strictPort` (in ritchies-platform-web)
+`--api-only` starts mongo and api and leaves web alone.
+
+up      Finds the repos as siblings of the current repo (or under --root). For each piece:
+        if its port already answers, that copy is REUSED and nothing is started (this
+        machine is shared, so a second copy is never started). Otherwise the piece is started
+        in the background, output to `.autofeature/logs/ritchies-<piece>.log` in the repo it
+        belongs to, its pid is written to the state file, and `af-wait` waits for the port
+        under a deadline. One line per piece: started, reused, or FAILED with the log path.
+        If any piece is not ready, the pieces this call started are stopped and the exit is 1.
+        Running `up` twice is safe: the second one reuses.
+down    Stops only the pieces the state file says this script started, newest first, then
+        waits for each port to close with `af-wait gone`. A piece that will not stop gets a
+        hard kill after a short grace and is reported. Pieces that were reused are never touched.
+status  Per piece: port, whether it answers, and whether this script started it.
+
+Settings the api needs, all set here and nowhere else:
+  PORT=3100  MONGODB_URI=mongodb://127.0.0.1:27077/ritchies
+  CATALOG_SYNC_ON_BOOT=on          publishes any NEW capability key, otherwise a new feature
+                                   stays invisible until catalog:sync runs
+  LEVEL_USERS_SEED_ON_BOOT=on      creates the seven level accounts 11111111 .. 77777777
+  SEED_LEVEL_PASSWORD=local1234    their local password
+  <FEATURE>_SEED_ON_BOOT=on        the feature's own fixtures, only with --feature NAME
+The api refuses to boot without its token signing secrets. They come from the API repo's own
+`.env.local` (sourced in the same shell that starts the api, so every value reaches it). When
+that file is missing, throwaway random values are made for this run only. No real secret is
+ever stored in this script.
+
+Overrides, for odd setups and for tests. PIECE is MONGO, API or WEB:
+  AF_RITCHIES_ROOT            folder that holds the repos (same as --root)
+  AF_RITCHIES_<PIECE>_DIR     the repo folder for that piece
+  AF_RITCHIES_<PIECE>_PORT    its port
+  AF_RITCHIES_<PIECE>_CMD     its start command (run with bash -c from the repo folder)
+  AF_RITCHIES_<PIECE>_DEADLINE  seconds to wait for it (default 120)
+  AF_RITCHIES_API_ENV         extra settings for the api, "A=1 B=2"
+  AF_RITCHIES_STATE           the state file (default .autofeature/ritchies-stack.json in the
+                              current repo)
+
+Exit codes: 0 done, 1 a piece failed (up) or would not stop (down), 2 bad arguments.
+"""
+import json
+import os
+import secrets
+import shlex
+import signal
+import socket
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+AF_WAIT = os.path.join(HERE, "af-wait")
+
+# name, repo folder name, default port, default start command
+PIECES = [
+    ("mongo", "ritchies-platform-api", 27077, "node .dev-mongo.mjs"),
+    ("api", "ritchies-platform-api", 3100, "npx tsx src/index.ts"),
+    ("web", "ritchies-platform-web", 5174, "npx vite --port 5174 --strictPort"),
+]
+DEFAULT_DEADLINE = 120
+STOP_GRACE = 10  # seconds after SIGTERM before the hard kill
+# Names the API reads for its token signing secrets, used only when .env.local is missing.
+SECRET_NAMES = ["JWT_SECRET", "JWT_ACCESS_SECRET", "JWT_REFRESH_SECRET"]
+
+
+def usage(msg=None, code=2):
+    if msg:
+        sys.stderr.write("af-ritchies-stack: %s\n" % msg)
+    sys.stderr.write(__doc__.split("\n\n")[1] + "\n")
+    sys.exit(code)
+
+
+def say(msg):
+    print(msg, flush=True)
+
+
+def repo_top(start):
+    d = os.path.abspath(start)
+    while True:
+        if os.path.exists(os.path.join(d, ".git")):
+            return d
+        parent = os.path.dirname(d)
+        if parent == d:
+            return os.path.abspath(start)
+        d = parent
+
+
+def setting(piece, key, default):
+    return os.environ.get("AF_RITCHIES_%s_%s" % (piece.upper(), key), default)
+
+
+def build(root):
+    """Resolve each piece to a dict: name, dir, port, cmd, deadline."""
+    out = []
+    for name, repo, port, cmd in PIECES:
+        d = setting(name, "DIR", os.path.join(root, repo))
+        out.append({
+            "name": name,
+            "dir": d,
+            "port": int(setting(name, "PORT", port)),
+            "cmd": setting(name, "CMD", cmd),
+            "deadline": float(setting(name, "DEADLINE", DEFAULT_DEADLINE)),
+        })
+    return out
+
+
+def state_path():
+    return os.environ.get("AF_RITCHIES_STATE") or os.path.join(
+        repo_top(os.getcwd()), ".autofeature", "ritchies-stack.json")
+
+
+def load_state():
+    try:
+        with open(state_path()) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def save_state(state):
+    p = state_path()
+    if not state:
+        try:
+            os.remove(p)
+        except OSError:
+            pass
+        return
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, "w") as f:
+        json.dump(state, f, indent=2)
+
+
+def answering(port):
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=2):
+            return True
+    except OSError:
+        return False
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    # A zombie still answers kill 0; treat it as gone.
+    try:
+        with open("/proc/%d/stat" % pid) as f:
+            return f.read().rsplit(")", 1)[1].split()[0] != "Z"
+    except (OSError, IndexError):
+        return True
+
+
+def wait(*args):
+    r = subprocess.run([sys.executable, AF_WAIT] + [str(a) for a in args],
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    return r.returncode, r.stdout.strip()
+
+
+def signal_group(pid, sig):
+    try:
+        os.killpg(pid, sig)
+    except ProcessLookupError:
+        pass
+    except PermissionError:
+        pass
+
+
+def api_env(piece_dir, feature):
+    env = dict(os.environ)
+    env.update({
+        "PORT": str(next(p["port"] for p in CURRENT if p["name"] == "api")),
+        "MONGODB_URI": "mongodb://127.0.0.1:%d/ritchies" % next(
+            p["port"] for p in CURRENT if p["name"] == "mongo"),
+        "CATALOG_SYNC_ON_BOOT": "on",
+        "LEVEL_USERS_SEED_ON_BOOT": "on",
+        "SEED_LEVEL_PASSWORD": "local1234",
+    })
+    if feature:
+        env["%s_SEED_ON_BOOT" % feature.upper().replace("-", "_")] = "on"
+    if not os.path.exists(os.path.join(piece_dir, ".env.local")):
+        for n in SECRET_NAMES:
+            env.setdefault(n, secrets.token_hex(32))
+    for pair in shlex.split(os.environ.get("AF_RITCHIES_API_ENV", "")):
+        if "=" in pair:
+            k, v = pair.split("=", 1)
+            env[k] = v
+    return env
+
+
+CURRENT = []
+
+
+def start_piece(p, feature):
+    logdir = os.path.join(p["dir"], ".autofeature", "logs")
+    os.makedirs(logdir, exist_ok=True)
+    log = os.path.join(logdir, "ritchies-%s.log" % p["name"])
+    env = dict(os.environ)
+    cmd = p["cmd"]
+    if p["name"] == "api":
+        env = api_env(p["dir"], feature)
+        if os.path.exists(os.path.join(p["dir"], ".env.local")):
+            # Same shell, so the secrets reach the api; the settings above win over the file.
+            keep = " ".join("%s=%s" % (k, shlex.quote(env[k])) for k in (
+                "PORT", "MONGODB_URI", "CATALOG_SYNC_ON_BOOT", "LEVEL_USERS_SEED_ON_BOOT",
+                "SEED_LEVEL_PASSWORD") + tuple(
+                k for k in env if k.endswith("_SEED_ON_BOOT") and k not in (
+                    "CATALOG_SYNC_ON_BOOT", "LEVEL_USERS_SEED_ON_BOOT")))
+            cmd = "set -a; . ./.env.local; set +a; export %s; %s" % (keep, cmd)
+    elif p["name"] == "web":
+        env.setdefault("VITE_API_URL", "http://127.0.0.1:%d" % next(
+            q["port"] for q in CURRENT if q["name"] == "api"))
+    with open(log, "ab") as lf:
+        lf.write(("\n--- af-ritchies-stack start %s ---\n" % time.strftime("%F %T")).encode())
+        proc = subprocess.Popen(["bash", "-c", cmd], cwd=p["dir"], env=env, stdin=subprocess.DEVNULL,
+                                stdout=lf, stderr=subprocess.STDOUT, start_new_session=True)
+    return proc.pid, log
+
+
+def stop_piece(name, rec):
+    """Stop one recorded piece. Returns (ok, message)."""
+    pid, port = rec["pid"], rec["port"]
+    if alive(pid):
+        signal_group(pid, signal.SIGTERM)
+        code, _ = wait("gone", port, "--deadline", STOP_GRACE, "--every", 0.5)
+        if code != 0 or alive(pid):
+            time.sleep(0.5)
+            signal_group(pid, signal.SIGKILL)
+            code, out = wait("gone", port, "--deadline", STOP_GRACE, "--every", 0.5)
+            if code != 0:
+                return False, "%s: WOULD NOT STOP, port %d still answering after a hard kill (pid %d)" % (
+                    name, port, pid)
+            return True, "%s: stopped with a hard kill after %d s grace (pid %d), port %d closed" % (
+                name, STOP_GRACE, pid, port)
+        return True, "%s: stopped (pid %d), port %d closed" % (name, pid, port)
+    if answering(port):
+        return False, "%s: pid %d is gone but port %d still answers; not ours any more, left alone" % (
+            name, pid, port)
+    return True, "%s: already stopped, port %d closed" % (name, port)
+
+
+def stop_all(state, names):
+    ok = True
+    for name in names:
+        if name not in state:
+            continue
+        good, msg = stop_piece(name, state[name])
+        say(msg)
+        ok = ok and good
+        if good:
+            del state[name]
+    return ok
+
+
+def take(args, name, default=None):
+    if name in args:
+        i = args.index(name)
+        if i + 1 >= len(args):
+            usage("%s needs a value" % name)
+        v = args[i + 1]
+        del args[i:i + 2]
+        return v
+    return default
+
+
+def cmd_up(args):
+    api_only = "--api-only" in args
+    if api_only:
+        args.remove("--api-only")
+    root = take(args, "--root", os.environ.get("AF_RITCHIES_ROOT"))
+    feature = take(args, "--feature")
+    if args:
+        usage("unknown argument: %s" % " ".join(args))
+    root = os.path.abspath(root) if root else os.path.dirname(repo_top(os.getcwd()))
+    CURRENT[:] = build(root)
+    pieces = [p for p in CURRENT if not (api_only and p["name"] == "web")]
+    state = load_state()
+    started = []
+    for p in pieces:
+        if answering(p["port"]):
+            say("%s: reused, :%d already answering" % (p["name"], p["port"]))
+            continue
+        state.pop(p["name"], None)  # a stale record for something that is no longer running
+        if not os.path.isdir(p["dir"]):
+            say("%s: FAILED, repo folder not found: %s (use --root)" % (p["name"], p["dir"]))
+            return finish_failed(state, started)
+        try:
+            pid, log = start_piece(p, feature)
+        except OSError as e:
+            say("%s: FAILED to start (%s)" % (p["name"], e))
+            return finish_failed(state, started)
+        state[p["name"]] = {"pid": pid, "port": p["port"], "log": log}
+        save_state(state)
+        started.append(p["name"])
+        code, out = wait("port", p["port"], "--deadline", p["deadline"], "--pid", pid, "--every", 0.5)
+        if code != 0:
+            say("%s: FAILED, :%d not ready (%s). Log: %s" % (p["name"], p["port"], out.splitlines()[-1], log))
+            return finish_failed(state, started)
+        say("%s: started, :%d ready (pid %d). Log: %s" % (p["name"], p["port"], pid, log))
+    save_state(state)
+    return 0
+
+
+def finish_failed(state, started):
+    if started:
+        say("stopping what this call started: %s" % ", ".join(reversed(started)))
+        stop_all(state, list(reversed(started)))
+    save_state(state)
+    return 1
+
+
+def cmd_down(args):
+    if args:
+        usage("down takes no arguments")
+    state = load_state()
+    if not state:
+        say("nothing to stop: this script started nothing (reused pieces are never stopped)")
+        return 0
+    order = [n for n in ("web", "api", "mongo") if n in state]
+    ok = stop_all(state, order)
+    save_state(state)
+    return 0 if ok else 1
+
+
+def cmd_status(args):
+    root = take(args, "--root", os.environ.get("AF_RITCHIES_ROOT"))
+    if args:
+        usage("unknown argument: %s" % " ".join(args))
+    root = os.path.abspath(root) if root else os.path.dirname(repo_top(os.getcwd()))
+    CURRENT[:] = build(root)
+    state = load_state()
+    for p in CURRENT:
+        rec = state.get(p["name"])
+        ours = bool(rec and alive(rec["pid"]))
+        say("%-5s :%-5d %-12s %s" % (
+            p["name"], p["port"],
+            "answering" if answering(p["port"]) else "not answering",
+            "started by this script (pid %d)" % rec["pid"] if ours else "not started by this script"))
+    return 0
+
+
+def main():
+    args = sys.argv[1:]
+    if not args or args[0] in ("-h", "--help"):
+        print(__doc__)
+        sys.exit(0 if args else 2)
+    what, rest = args[0], args[1:]
+    if what == "up":
+        sys.exit(cmd_up(rest))
+    if what == "down":
+        sys.exit(cmd_down(rest))
+    if what == "status":
+        sys.exit(cmd_status(rest))
+    usage("unknown command: %s" % what)
+
+
+if __name__ == "__main__":
+    main()

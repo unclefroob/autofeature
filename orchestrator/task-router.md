@@ -53,20 +53,15 @@ path.
 1. **Explicit path or repo name** in the request → use it.
 2. **CWD is a repo matching the platform** → use it.
 3. **Otherwise, scan siblings** — the CWD's parent, or `~/dev` when the CWD is not a repo — and
-   classify each by signature, not by name:
+   classify each by what is in it, not by its name. The detection script does this in one call:
 
    ```bash
-   ROOT=$( [ -d .git ] && dirname "$PWD" || echo "$HOME/dev" )
-   for d in "$ROOT"/*/; do
-     sig=""
-     { [ -f "$d/project.yml" ] || ls "$d"/*.xcodeproj "$d"/*.xcworkspace >/dev/null 2>&1 || [ -f "$d/Package.swift" ]; } && sig="$sig ios"
-     { [ -f "$d/build.gradle.kts" ] || [ -f "$d/app/build.gradle.kts" ] || [ -f "$d/build.gradle" ]; } && sig="$sig android"
-     grep -q '"react-native"' "$d/package.json" 2>/dev/null && sig="$sig react-native"
-     grep -qE '"(express|fastify|@nestjs/core|koa)"' "$d/package.json" 2>/dev/null && sig="$sig backend"
-     grep -qE '"(react|next|vite)"' "$d/package.json" 2>/dev/null && ! grep -q '"react-native"' "$d/package.json" && sig="$sig web"
-     [ -n "$sig" ] && echo "$(basename "$d"):$sig"
-   done
+   af-detect --scan            # the folders beside this repo
+   af-detect --scan ~/dev      # or a folder you name, when the CWD is not a repo
    ```
+
+   It prints one line per folder that has a recognisable stack, such as `foo-ios: swift` or
+   `foo-web: react`, under the same stack names this file uses.
 
    A React Native app also counts as "the iOS app" to a user; list it, marked `react-native`.
 
@@ -74,7 +69,7 @@ path.
    - Exactly one match → use it.
    - Several, and the conversation or CWD names a product (`ritchies`, `rosterio`, `shiftos`,
      `pathiq`) → the match with that prefix.
-   - Several and nothing disambiguates → ask (Step 5), listing each candidate with its signature.
+   - Several and nothing disambiguates → ask (Step 5), listing each candidate with its stack.
      Do not pick the most recently modified; that is how a survey runs on the wrong app.
 
 Record `TARGET_REPO`, `STACK` (`swift` · `kotlin-compose` · `react-native` · `react` ·

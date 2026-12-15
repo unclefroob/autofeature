@@ -46,7 +46,7 @@ target users) as `NOTES`.
   short clarifying question: *"Which feature should I review — [best guess]?"* — and **STOP**. Do
   **not** invoke the Workflow tool until a concrete feature is resolved; running it on an empty or
   `undefined` feature spends agents and emits generic advice dressed as scoped advice, which is worse
-  than asking. (The workflow has a matching fail-fast backstop, but the command must not rely on it.)
+  than asking. (The workflow throws straight away on a missing feature, but the command must not rely on it.)
 - Briefly echo what you're reviewing so the user can correct course:
   > Reviewing: **[FEATURE]** — [one-line restatement]. Running a focused product + build review…
 
@@ -62,19 +62,21 @@ advice will be stack-general, and continue.
 
 ## Step 3: Run the feature-review workflow
 
-Read `${CLAUDE_PLUGIN_ROOT}/adapted/feature-advice.md` and invoke the **Workflow** tool with the script
-it contains, passing:
+Call the shipped script by path. Pass `args` as a JSON object, not a string:
 
 ```
 Workflow({
-  script: <the script from feature-advice.md>,
+  scriptPath: "${CLAUDE_PLUGIN_ROOT}/workflow-scripts/feature-review.js",
   args: {
-    repo:    "[pwd]",
-    feature: "[FEATURE]",
-    notes:   "[NOTES or '']"
+    repo:    "<pwd>",
+    feature: "<FEATURE>",
+    notes:   "<NOTES or ''>"
   }
 })
 ```
+
+Inputs, phases and the returned fields are described in
+`${CLAUDE_PLUGIN_ROOT}/adapted/feature-advice.md`.
 
 The workflow scans only the relevant code, runs a product advisor + a build advisor in parallel, and
 returns one synthesized recommendation. Do **not** redo the analysis yourself — relay what it
@@ -84,9 +86,9 @@ returns.
 
 ## Step 4: Render the recommendation
 
-Format the returned recommendation using the **Report output** block in `feature-advice.md` —
-conversational and opinionated, not an audit table. Lead with the **Opinion**, then the recommended
-approach, scope split (MVP / fast-follow / cut), build plan, risks, and open questions.
+Print the returned `report` as it is. The script builds it in code in the **Report output** format
+of `feature-advice.md`: the **Opinion** first, then the recommended approach, scope split (MVP /
+fast-follow / cut), build plan, risks, and open questions.
 
 Then offer the natural next step:
 
@@ -104,7 +106,8 @@ This command never branches, writes code, or ships — it only advises. Building
 
 | File | Purpose |
 |------|---------|
-| `adapted/feature-advice.md` | The methodology + the Workflow script (scan → product advisor ∥ build advisor → synthesize) |
+| `workflow-scripts/feature-review.js` | The Workflow script (scan → product advisor ∥ build advisor → synthesize), run by path |
+| `adapted/feature-advice.md` | The methodology: inputs, phases, returned fields, report format |
 
 | Want instead… | Use |
 |---------------|-----|

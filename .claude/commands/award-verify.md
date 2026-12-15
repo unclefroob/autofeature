@@ -26,9 +26,9 @@ read and every rule is reachable; none of them prove a rule's `days_of_week`, `t
 `kind` actually says what the clause it cites says. This command answers that question the way payroll
 systems answer "was this figure entered correctly": independently, twice, before trusting it.
 
-Read `${CLAUDE_PLUGIN_ROOT}/awards/verify-workflow.md` in full before Step 2 — it has the Workflow script
-verbatim and the reasoning for the design. Do not re-derive the mechanism from scratch; invoke that
-script exactly as written.
+Read `${CLAUDE_PLUGIN_ROOT}/awards/verify-workflow.md` in full before Step 2. It has the reasoning for the
+design; the script itself is `${CLAUDE_PLUGIN_ROOT}/workflow-scripts/award-verify.js`, started by path in Step 3.
+Do not re-derive the mechanism or retype the script.
 
 ## Missing information is a design task (always active)
 
@@ -66,281 +66,125 @@ variable, so write the path out in any shell command that needs it.
 
   **This list and `PREDICATE_TABLES` in `scripts/lib/verification.ts` have to hold the same tables.**
   They did not: `rule_break_entitlement` was in the service's count of predicate rows and in neither
-  the query below nor the workflow's `SCHEMAS`, so nine rows across two awards were never read and no
+  the query nor the workflow's `SCHEMAS`, so nine rows across two awards were never read and no
   run said so. A table missing from the query is not reported as skipped — the workflow only skips
   what it was handed and could not type — so the coverage line reads clean while the table is
-  invisible. Before adding a predicate-bearing table to the service, add it in both places.
+  invisible. Before adding a predicate-bearing table to the service, add it to
+  `${CLAUDE_PLUGIN_ROOT}/awards/verify-rows.sql` and to `SCHEMAS` in
+  `${CLAUDE_PLUGIN_ROOT}/workflow-scripts/award-verify.js` as well.
 - `clauses:` — optional comma list of clause prefixes (e.g. `15,15A`), restricts to rows whose `clauses`
   column starts with one of them. Use this for a targeted re-check after an award variation, rather than
   re-running the whole award.
 
 ## Step 1: Resolve the service and connect
 
-```bash
-CWD=$(pwd); PARENT=$(dirname "$CWD")
-for c in "$CWD" "$PARENT/rosterio-compliance-service" "$CWD/rosterio-compliance-service"; do
-  [ -f "$c/db/schema.sql" ] && [ -d "$c/src/awards" ] && { SVC="$c"; break; }
-done
-[ -z "$SVC" ] && { echo "Run from rosterio-compliance-service or its parent."; exit 1; }
-cd "$SVC"
-source scripts/lib/psql.sh
-pwd    # note this service path
-echo "database: ${DATABASE_URL:+$(printf '%s' "$DATABASE_URL" | sed -E 's#^[a-z]+://[^@]*@([^/?]+).*#\1#')}"    # host only, never the password
-```
-
-**Every Bash call is a fresh shell.** `SVC`, anything `export`ed and the `source`
-above are gone by the next call; only the working directory carries over. So every later call that talks
-to the database (Step 2, 2a and the Step 5 record) starts with
-`cd "<service path>" && source scripts/lib/psql.sh`, and Step 5's `npm run` loads `.env` in the same call.
-Values the gate needs (`COUNTED`, `PULLED`) are printed in the call that computes them, and the next step
-works from the printed numbers, not from a variable.
-
-**Production runs.** When `award-map` Step 9.5 (or the user) asks for this against the deployed database,
-the local connect line above is replaced, in EVERY Bash call of the run, by the production block in
-`award-map.md` Step 9.5. It sets `DATABASE_URL` inside the call, prints the host, and stops unless the host
-is `127.0.0.1:55433`. The first call's output must show that host line. A production run whose output
-shows another host, or none, did not check production and must be reported as not done.
-
-**There is deliberately no `psql` binary assumed on this machine** — `scripts/lib/psql.sh` is the
-service's own answer to that, routing every query through a throwaway container (or the host network,
-if `DATABASE_URL` points at a deployed database) rather than requiring a system install. Use its
-`psql_query "<sql>"` for a read and `apply_sql "<path>"` for a file — never a bare `psql` invocation, it
-will not exist to run.
-
-Confirm the award has rules loaded (`psql_query "SELECT count(*) FROM rule_clause_group WHERE
-instrument_id = '<CODE>'"` is non-zero). If it's zero, this is the wrong command — map it first with
-`/autofeature:award-map`.
-
-## Step 2: Pull every predicate-bearing row as one JSON array
-
-Workflow scripts have no database access, so the rows are fetched here, in this command's own context,
-and passed in as `args`. One query per table, `jsonb_build_object` shaped to match `db/schema.sql`
-field-for-field — the diff in the workflow is only meaningful if the field names line up exactly.
-
-Every branch filters `AND operative_to IS NULL`. An award can carry more than one row per clause once
-it's been re-mapped after a variation, the historical one closed out and a current one taking over —
-see "Re-authoring after a variation" in `award-drift.md`. This command verifies the **current** reading
-by default; verifying a historical version is a deliberate, separate request, not the default, and if
-asked for it, add `AND operative_from <= '<AS-OF DATE>' AND (operative_to IS NULL OR operative_to > '<AS-OF DATE>')`
-in place of `operative_to IS NULL` instead.
-
-Apply the `tables:`/`clauses:` filters as `WHERE` clauses on each branch (`clauses LIKE '15%' OR clauses
-LIKE '15A%'` etc. for a `clauses:` filter; omit table branches not in `tables:`).
+Every database step goes through `af-award-db`, a script the plugin puts on the path. It finds the
+service, loads `.env`, prints which database it is about to use (host only, never the password), and
+refuses with a `STOP:` line if that is not the database the step asked for. Each Bash call is a fresh
+shell, so nothing set up in one call survives to the next; the script is what makes every call say
+where it is pointed instead of trusting what an earlier call set.
 
 ```bash
-psql_query "
-SELECT jsonb_agg(r) FROM (
-  SELECT 'rule_condition' AS tbl, clauses AS clause, clause_text AS \"clauseText\",
-         jsonb_build_object(
-           'hour_type', hour_type, 'days_of_week', days_of_week, 'time_from', time_from,
-           'time_to', time_to, 'public_holiday', public_holiday, 'ot_hours_from', ot_hours_from,
-           'ot_hours_to', ot_hours_to, 'priority', priority, 'worker_type', worker_type,
-           'whole_shift', whole_shift
-         ) AS predicate
-    FROM rule_condition
-   WHERE instrument_id = '<CODE>' AND clause_text IS NOT NULL AND operative_to IS NULL
-
-  UNION ALL
-  SELECT 'rule_span', clauses, clause_text,
-         jsonb_build_object('day_of_week', day_of_week, 'worker_type', worker_type,
-                             'time_from', time_from, 'time_to', time_to)
-    FROM rule_span
-   WHERE instrument_id = '<CODE>' AND clause_text IS NOT NULL AND operative_to IS NULL
-
-  UNION ALL
-  SELECT 'rule_overtime_threshold', clauses, clause_text,
-         jsonb_build_object('employment_type', employment_type, 'daily_hours', daily_hours,
-                             'long_day_hours', long_day_hours, 'weekly_hours', weekly_hours)
-    FROM rule_overtime_threshold
-   WHERE instrument_id = '<CODE>' AND clause_text IS NOT NULL AND operative_to IS NULL
-
-  UNION ALL
-  SELECT 'rule_junior_band', clauses, clause_text,
-         jsonb_build_object('age_from', age_from, 'age_to', age_to,
-                             'service_months_from', service_months_from,
-                             'service_months_to', service_months_to)
-    FROM rule_junior_band
-   WHERE instrument_id = '<CODE>' AND clause_text IS NOT NULL AND operative_to IS NULL
-
-  UNION ALL
-  SELECT 'rule_allowance', clauses, clause_text,
-         jsonb_build_object('trigger', trigger, 'unit', unit, 'all_purpose', all_purpose)
-    FROM rule_allowance
-   WHERE instrument_id = '<CODE>' AND clause_text IS NOT NULL AND operative_to IS NULL
-
-  UNION ALL
-  SELECT 'rule_roster', clauses, clause_text,
-         jsonb_build_object('kind', kind, 'value', value, 'value_secondary', value_secondary,
-                             'window_days', window_days, 'overtime_consequence', overtime_consequence)
-    FROM rule_roster
-   WHERE instrument_id = '<CODE>' AND clause_text IS NOT NULL AND operative_to IS NULL
-
-  UNION ALL
-  SELECT 'rule_leave', clauses, clause_text,
-         jsonb_build_object('source', source, 'paid', paid, 'applies_to', applies_to,
-                             'worker_type', worker_type, 'accrual_method', accrual_method,
-                             'weeks_per_year', weeks_per_year, 'days_per_occasion', days_per_occasion,
-                             'hours_per_occasion', hours_per_occasion, 'excessive_weeks', excessive_weeks,
-                             'cumulative', cumulative)
-    FROM rule_leave
-   WHERE instrument_id = '<CODE>' AND clause_text IS NOT NULL AND operative_to IS NULL
-
-  UNION ALL
-  SELECT 'rule_break_placement', clauses, clause_text,
-         jsonb_build_object('kind', kind, 'value', value)
-    FROM rule_break_placement
-   WHERE instrument_id = '<CODE>' AND clause_text IS NOT NULL AND operative_to IS NULL
-
-  UNION ALL
-  SELECT 'rule_break_entitlement', clauses, clause_text,
-         jsonb_build_object('hours_from', hours_from, 'hours_from_exclusive', hours_from_exclusive,
-                             'hours_to', hours_to, 'paid_rest_breaks', paid_rest_breaks,
-                             'rest_minutes', rest_minutes, 'unpaid_meal_breaks', unpaid_meal_breaks,
-                             'meal_minutes_min', meal_minutes_min, 'meal_minutes_max', meal_minutes_max)
-    FROM rule_break_entitlement
-   WHERE instrument_id = '<CODE>' AND clause_text IS NOT NULL AND operative_to IS NULL
-) r
-" > /tmp/award-verify-rows.json
+af-award-db path      # the service path; note it
+af-award-db local -- psql_query "SELECT count(*) FROM rule_clause_group WHERE instrument_id = '<CODE>'"
 ```
 
-### Step 2a: Reconcile the two counts. This is a gate, not a suggestion.
+A zero count means this is the wrong command; map the award first with `/autofeature:award-map`.
 
-The query above filters `clause_text IS NOT NULL AND operative_to IS NULL`. The service's own count of
-this award's predicate rows — the one `predicateFingerprint` hashes and `closure` quotes — filters
-neither. So a row with no `clause_text` is **counted as a predicate and cannot be read by this command**,
-and until now nothing said so: fifteen such rows sat inside a fingerprint of ninety-two while a run
-verified seventy-seven, reported "77 rows", and was recorded as the award's verification. The advice
-that used to live here — *find out why for every missing row* — was addressed to whoever was reading,
-and nobody was.
+**Production runs.** When `award-map` Step 9.5 (or the user) asks for this against the deployed
+database, every call uses `af-award-db prod` (and `af-award-verify-rows <CODE> --prod`) in place of
+`local`, after `af-award-db proxy up`. Its output must show `PRODUCTION step: database host is
+127.0.0.1:55433`. A run whose output shows another host, or no host line, did not check production and
+is reported as not done. A production DATABASE_URL left over in a local call is refused rather than
+used, which is the mix-up that once reported production as verified from local data.
 
-So compute both numbers and refuse to proceed unless they reconcile. Do not read the count off
-`npm run verified -- <CODE>`: its read form prints the row total only on a never-verified award, so the
-one case where you most need the number is the case where it is missing. Ask the database the same
-question `predicateFingerprint` asks.
+There is deliberately no system `psql` here. Inside `af-award-db`, `psql_query "<sql>"` and
+`apply_sql <file>` come from the service's `scripts/lib/psql.sh`, which routes through a container.
+
+## Step 2: Pull every predicate-bearing row, and gate on the count
+
+Workflow scripts have no database access, so the rows are fetched here and handed to the workflow as
+`args`. The query is `${CLAUDE_PLUGIN_ROOT}/awards/verify-rows.sql`: one branch per table, its
+`jsonb_build_object` shaped to match `db/schema.sql` field for field, because the diff in the workflow
+is only meaningful if the field names line up exactly.
 
 ```bash
-COUNTED=$(psql_query "
-SELECT count(*) FROM (
-  SELECT 1
-    FROM rule_condition
-   WHERE instrument_id = '<CODE>'
-  UNION ALL SELECT 1
-    FROM rule_span
-   WHERE instrument_id = '<CODE>'
-  UNION ALL SELECT 1
-    FROM rule_overtime_threshold
-   WHERE instrument_id = '<CODE>'
-  UNION ALL SELECT 1
-    FROM rule_junior_band
-   WHERE instrument_id = '<CODE>'
-  UNION ALL SELECT 1
-    FROM rule_allowance
-   WHERE instrument_id = '<CODE>'
-  UNION ALL SELECT 1
-    FROM rule_roster
-   WHERE instrument_id = '<CODE>'
-  UNION ALL SELECT 1
-    FROM rule_leave
-   WHERE instrument_id = '<CODE>'
-  UNION ALL SELECT 1
-    FROM rule_break_placement
-   WHERE instrument_id = '<CODE>'
-  UNION ALL SELECT 1
-    FROM rule_break_entitlement
-   WHERE instrument_id = '<CODE>'
-) t")
-
-PULLED=$(jq 'length' /tmp/award-verify-rows.json)
-echo "COUNTED=$COUNTED PULLED=$PULLED"    # print both: the next call cannot see these variables
+af-award-verify-rows <CODE> [--tables rule_condition,rule_span] [--clauses 15,15A]
 ```
 
-Then name every row in the difference, one line each, with the reason it is not in the JSON. One branch
-per table, on the same nine tables, differing only in the table name:
+It writes `.autofeature/awards/<CODE>/verify-args.json` (the Workflow's `args`) and
+`verify-excluded.json` in the service, and prints `COUNTED`, `PULLED`, every excluded row with its
+reason, the number of distinct clause texts (which is what the run costs), and the gate.
 
-```bash
-psql_query "
-SELECT tbl || E'\t' || coalesce(nullif(clause, ''), '(no clause cited)') || E'\t' || reason
-  FROM (
-  SELECT 'rule_condition' AS tbl, clauses AS clause,
-         CASE WHEN clause_text IS NULL
-              THEN 'COUNTED BUT UNREADABLE — clause_text is null'
-              ELSE 'superseded — operative_to is set' END AS reason
-    FROM rule_condition
-   WHERE instrument_id = '<CODE>' AND (clause_text IS NULL OR operative_to IS NOT NULL)
-  UNION ALL
-  -- ... the same branch for rule_span, rule_overtime_threshold, rule_junior_band,
-  -- rule_allowance, rule_roster, rule_leave, rule_break_placement, rule_break_entitlement
-) x ORDER BY 3 DESC, 1, 2"
-```
+The rows are the **current** reading only (`operative_to IS NULL`). An award re-mapped after a variation
+keeps its closed historical rows beside the current ones (see "Re-authoring after a variation" in
+`award-drift.md`). Verifying a historical version is a deliberate, separate request: copy the SQL file
+and swap `operative_to IS NULL` for `operative_from <= '<AS-OF DATE>' AND (operative_to IS NULL OR
+operative_to > '<AS-OF DATE>')`.
 
-**The gate, in three parts. Any one of them failing stops the run before the Workflow is invoked.**
+### The gate. Any part failing stops the run before the Workflow is invoked (exit 3).
 
-1. `COUNTED = PULLED + <rows the query above returned>`. If numbers are still missing after every
-   excluded row has been named, the shortfall is rows in a table the Step 2 query does not have a branch
-   for — the `tables:` defect, which is invisible from inside the workflow because a table it was never
-   handed cannot be reported as skipped. Add the branch, do not proceed.
-2. **No row may carry `COUNTED BUT UNREADABLE`.** This is the fifteen. A predicate row with no
-   `clause_text` is one the service counts and this command structurally cannot check — there are no
-   words to check the fields against — so it is not an exclusion, it is a hole in the verification with
-   a row inside it. Print every one, with its table and clause, and stop. The fix is upstream:
-   `npm run award:load` if the award text was never loaded, or writing the transcription into the row if
-   the passage was never transcribed. Then re-run Step 2.
-3. `superseded` rows are a **legitimate** exclusion and still get named. An award re-mapped after a
-   variation carries a closed historical reading alongside the current one (see "Re-authoring after a
-   variation" in `award-drift.md`), and this command verifies the current reading by default. Naming
-   them is what keeps "legitimate" from quietly absorbing case 2.
+`COUNTED` is the service's own count of this award's predicate rows, the one `predicateFingerprint`
+hashes and `closure` quotes, so it filters neither `clause_text` nor `operative_to`. `PULLED` is what
+this command can read. Once, fifteen rows sat inside a fingerprint of ninety-two while a run verified
+seventy-seven, reported "77 rows", and was recorded as the award's verification. Advice to "find out
+why for every missing row" was addressed to whoever was reading, and nobody was, so the script checks:
 
-Both numbers go in the report and in the `--note` in Step 5 — `verified 77 of 92 predicate rows, 15
-superseded` — so that "verified 77 rows" can never be read as "verified the award". When `tables:` or
-`clauses:` narrowed the run, scope the `COUNTED` query the same way, or the gate compares a filtered
-pull against an unfiltered count and fails on its own filter.
+1. **The tables in `verify-rows.sql` are exactly `PREDICATE_TABLES`** in the service. A table missing
+   from the query is not reported as skipped (the workflow can only skip what it was handed), so the
+   coverage line reads clean while the table is invisible.
+2. **`COUNTED = PULLED + EXCLUDED`.**
+3. **No row is `COUNTED BUT UNREADABLE`.** A predicate row with no `clause_text` is one the service
+   counts and this command cannot check, because there are no words to check the fields against. It is
+   a hole in the verification with a row inside it. The fix is upstream: `npm run award:load` if the
+   award text was never loaded, or writing the transcription into the row. Then run Step 2 again.
 
-One thing this gate cannot see: a predicate-bearing table in **neither** the query above nor
-`PREDICATE_TABLES`. Both sides of the comparison would be blind to it in exactly the same way and the
-numbers would agree. That is `verification-scope.test.ts`'s job — it parses the table names out of this
-file's own SQL and diffs them against `PREDICATE_TABLES` — and it is the reason the branches above are
-written one table per line rather than folded into something shorter.
+`superseded` rows are a legitimate exclusion and are still named, which keeps "legitimate" from quietly
+absorbing case 3. Both numbers go in the report and in the `--note` in Step 5 (`verified 77 of 92
+predicate rows, 15 superseded`), so that "verified 77 rows" can never be read as "verified the award".
+`--tables` and `--clauses` scope `COUNTED` the same way as the pull.
 
-Read the file, confirm it parsed and the row count is sane (roughly the same order of magnitude as the
-closure report's clause count for this award). A near-empty result usually means `award-text.sql` hasn't
-been run yet — `clause_text` is null on everything, and there is nothing to check the words against.
+One thing the gate cannot see: a predicate-bearing table in **neither** the SQL file nor
+`PREDICATE_TABLES`. That is `verification-scope.test.ts`'s job in the service, and it is why
+`verify-rows.sql` keeps one `FROM rule_xxx` per line.
+
+A near-empty result usually means `award-text.sql` has not run yet: `clause_text` is null on everything,
+and there is nothing to check the words against.
 
 ## Step 3: Run the Workflow
 
-Pass the script **inline** — the Workflow tool persists it to a file on its own and returns the path,
-which is what you'd use to resume, not what you pass on a first run.
+Read `.autofeature/awards/<CODE>/verify-args.json` and pass its content as `args`. It is a JSON object
+(`{ award, rows }`), not a string, and the script cannot read the file itself.
 
 ```
-Workflow({
-  script: "<the Workflow script from awards/verify-workflow.md, verbatim>",
-  args: { award: "<CODE>", rows: <the parsed JSON array from Step 2> }
-})
+Workflow({ scriptPath: "${CLAUDE_PLUGIN_ROOT}/workflow-scripts/award-verify.js", args: { award: "<CODE>", rows: <the rows array from verify-args.json> } })
 ```
 
-Cost scales with **distinct `(table, clause_text)` groups, not row count** — two blind readers per group
-always, a skeptic only where a shipped row disagrees. Rows sharing one clause_text (a span table, an
-overtime-threshold table) collapse to one group, so this is often far cheaper than "two per row" implies.
-For a first run on a whole award, say so before firing
-it — this is real spend, not a cheap lint pass. For a `clauses:`-scoped re-check after a variation, it's
-small enough to run without asking.
+Cost scales with **distinct `(table, clause_text)` groups, not row count**: two blind readers per group
+always, and one skeptic per distinct dispute where a shipped row disagrees. Step 2 printed the group count. For a first run on
+a whole award, say so before firing it; this is real spend, not a cheap lint pass. A `clauses:`-scoped
+re-check after a variation is small enough to run without asking.
+
+The workflow runs in the background and returns a finished `report` string. When it finishes, save that
+report (Step 4) and print it; do not rebuild it.
 
 ## Step 4: Report
 
-Present, in this order:
+The workflow's `report` is the report. It was built in code so this turn only has to save and print it,
+whatever model the session happens to be on when the workflow finishes. It holds, in this order:
 
-1. **Confirmed defects** (`confidence: high`) — the clause, the shipped value, what the skeptic says it
-   should be and why, quoting the clause text. These block: either fix the row and re-run this command
-   scoped to that clause, or write the override and the reason into
-   `.autofeature/awards/<CODE>-map.md`.
-2. **Unresolved rows** — independent readers disagreed with the shipped row but the skeptic agent failed
-   before returning a verdict. Re-run scoped to these clauses before treating anything else here as final;
-   an unresolved disagreement is not a pass.
-3. **Confirmed defects** (`medium`/`low`) and **cleared disagreements** — for the review pack, not a
+1. **What was not checked**: rows cut by the limit, rows lost inside the workflow, **unresolved** rows
+   (a reader disagreed with the shipped row and the skeptic never returned; re-run scoped to these
+   clauses, an unresolved disagreement is not a pass) and skipped rows. These come first because a
+   total read before them overstates the run.
+2. **Confirmed defects** (`confidence: high`): the clause, the shipped value, what the skeptic says it
+   should be and why. These block: either fix the row and re-run this command scoped to that clause, or
+   write the override and the reason into `.autofeature/awards/<CODE>-map.md`.
+3. **Confirmed defects** (`medium`/`low`) and **cleared disagreements**, for the review pack, not a
    blocker.
-4. **Coverage of this run**: rows checked **against the service's own count** — the `PULLED` of
-   `COUNTED` from Step 2a, with every excluded row named and its reason — rows skipped for lack of a
-   schema (name which tables), and — if this was a `clauses:`-scoped run — say plainly that the rest of
-   the award was **not** re-checked this time, so the report isn't mistaken for a full re-verification.
+4. **Coverage of this run.** Put Step 2's `PULLED` of `COUNTED` and its excluded rows beside the
+   workflow's coverage line, and if this was a `clauses:`-scoped run, say plainly that the rest of the
+   award was **not** re-checked this time.
 
 If invoked standalone (not from `award-map`), append the findings to
 `.autofeature/awards/<CODE>-review.md` under a `## Semantic verification — <date>` heading rather than
@@ -348,12 +192,11 @@ overwriting anything already there.
 
 ## Step 5: Record the run, which is not optional
 
-Run this in one Bash call that begins with the connect line (`cd "<service path>" && source
-scripts/lib/psql.sh`, plus `.env` loaded, or the production block for a production run), so the record is
+Run it through `af-award-db local --` (or `af-award-db prod --` for a production run), so the record is
 written to the same database that was checked.
 
 ```bash
-npm run verified -- <CODE> \
+af-award-db local -- npm run verified -- <CODE> \
   --rows <checked> --found <total defects> --real <confirmed after the skeptic pass> \
   --tables <all | the tables: list you were given> \
   [--clauses <the clauses: list you were given>] \

@@ -22,30 +22,17 @@ A feature like "add user profile photo upload" almost always touches the API + a
 
 ## Algorithm
 
+The plugin's detection script does this. Do not work it out by hand.
+
 ```bash
-CWD=$(pwd)
-REPO_NAME=$(basename "$CWD")
-PARENT=$(dirname "$CWD")
-
-# Strip the trailing role suffix to get the base
-# Suffixes recognized (in match order — longer first):
-#   -website, -desktop, -mobile, -admin, -cms, -app, -api
-BASE=$(echo "$REPO_NAME" | sed -E 's/-(website|desktop|mobile|admin|cms|app|api)$//')
-
-# If no suffix matched, REPO_NAME == BASE → no siblings to look for
-if [ "$REPO_NAME" = "$BASE" ]; then
-  echo "no-suffix"
-  exit 0
-fi
-
-# List sibling directories matching ${BASE}-*
-ls -d "$PARENT/${BASE}-"* 2>/dev/null
+af-detect --field siblings
 ```
 
-Filter the result to:
-- Directories that are git repositories (contain `.git`)
-- Not the current repo
-- Each one's git branch and clean/dirty status
+It strips the role suffix from the repo's folder name (one at a time, so `foo-mobile-ios` also
+finds `foo-api`), lists the folders beside it that share the stem and are git repos, leaves out
+the current repo, and prints one line each: name, stack, path, current branch, and whether it has
+uncommitted changes. When nothing shares the stem it says so, and there are no siblings to
+coordinate.
 
 ## Output
 
@@ -85,7 +72,7 @@ In AUTOMATED mode, default behavior:
 ## Safety rules
 
 - **Never modify a dirty sibling.** Surface it and skip. The user has unfinished work there.
-- **Never check out a sibling's branch silently.** Always create a fresh `feature/[slug]` from the sibling's main/master.
+- **Never check out a sibling's branch silently.** Always create a fresh `feature/[slug]` from the sibling's base branch (`af-detect --field base <sibling path>`).
 - **One ship at a time.** When shipping coordinated PRs, ship the API first, confirm its pull request checks pass if it has any (Step 10b of `autofeature.md` says how to wait, with a deadline; many repos have none), then mobile/desktop. Order matters because frontend depends on the API being deployed.
 
 ## Files emitted into the run state

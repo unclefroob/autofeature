@@ -21,6 +21,7 @@ allowed-tools:
   - Glob
   - AskUserQuestion
   - Agent
+  - Workflow
   - mcp__trello__add_card_to_list
   - mcp__trello__get_lists
 ---
@@ -60,79 +61,51 @@ Arguments = everything after `/autofeature:copy` in the user's message.
 
 ## Step 2 (AUDIT MODE): Run the Copy Audit
 
-### 2a. Surface discovery
+### 2a. Run the audit workflow
 
-Spawn a lightweight scan to enumerate where copy lives — do **not** grep in main context:
+Surface discovery, the per-bucket auditors and the merge all run inside a shipped script, so the
+auditors' raw answers never enter this conversation. Call it by path. Pass `args` as a JSON object,
+not a string:
 
 ```
-Agent({
-  run_in_background: false,
-  description: "Copy surface map",
-  subagent_type: "Explore",
-  model: "sonnet",  // floor — orchestrator/model-tiers.md
-  prompt: "Read the 'Where copy lives' section of ${CLAUDE_PLUGIN_ROOT}/adapted/feature-copy-audit.md
-  and run its discovery commands in [pwd or SCAN_PATH].
-
-  Return a bucketed list of files containing user-facing copy:
-  1. marketing — landing/hero/pricing/about/FAQ pages, index.html
-  2. onboarding — first-run screens, empty states, tours
-  3. transactional — email/SMS/notification templates (client or API)
-  4. meta — <title>, meta description, og:* tags, manifests
-  5. in-app — components with button labels, toasts, dialogs, errors, placeholders
-  6. modules — copy.ts/strings.ts/content.ts, default-locale i18n JSON
-
-  Paths + one-line roles only. Skip tests, build output, node_modules, code comments, logs.
-  Under 400 words."
+Workflow({
+  scriptPath: "${CLAUDE_PLUGIN_ROOT}/workflow-scripts/copy-audit.js",
+  args: {
+    repo:        "<pwd>",
+    methodology: "${CLAUDE_PLUGIN_ROOT}/adapted/feature-copy-audit.md",
+    scanPath:    "<SCAN_PATH or ''>",
+    voiceFile:   "<VOICE_FILE or ''>",
+    project:     "<project name>",
+    date:        "<today, YYYY-MM-DD>"
+  }
 })
 ```
 
-### 2b. Audit fan-out
+What the script does: one Sonnet agent maps where copy lives (the methodology's "Where copy lives"
+section), the files are grouped into at most 4 surface buckets, one Sonnet auditor per bucket
+applies the tell catalogue, severity rubric and rewrite rules, and the merge runs in code: identical
+strings are deduplicated into one finding with every location listed, the worst severity wins, and a
+string the code matches on anywhere stays `flagOnly`.
 
-Group the discovered files into 2–4 buckets by surface (merge small buckets). Spawn one
-auditor per bucket in a **single parallel message**:
+Bounds: at most 4 auditors and 40 files per auditor. Files over the cap are not audited; they are
+listed in `dropped.files` and in the report, so re-run with `path:` to cover them. A bucket whose
+auditor failed is listed in `lost`.
 
-```
-[single message — one Agent call per bucket]
+It returns `findings` (each with `bucket`, `surface`, `locations`, `current`, `tells`, `severity`
+high/medium/low, `rewrite`, `flagOnly`), `exempt`, `counts`, `buckets`, `auditReport` (the full
+report in the methodology's format), `report` (a short summary), `dropped` and `lost`.
 
-Agent({
-  run_in_background: false,
-  description: "Copy audit — [bucket name]",
-  subagent_type: "general-purpose",
-  model: "sonnet",   // audit judgment — orchestrator/model-tiers.md
-  prompt: "Read ${CLAUDE_PLUGIN_ROOT}/adapted/feature-copy-audit.md in full — the tell catalogue,
-  severity rubric, and rewrite rules — and apply it to these files: [bucket file list].
-  Voice file: [VOICE_FILE path, or 'none — default rules apply'].
+### 2b. Save and show
 
-  For every flagged string return: file:line · surface · the current string verbatim ·
-  which tells it trips · severity (🔴/🟡/🟢 per the rubric) · a suggested rewrite that
-  follows the rewrite rules (read-aloud test).
+Write `auditReport` as it is to `.autofeature/copy-audit-[YYYY-MM-DD].md` and set
+`COPY_AUDIT_PATH`. Print `report` to the user: counts by severity, the worst offenders with current
+→ suggested side by side, and the patterns across the codebase.
 
-  Rules:
-  - Flag strings tripping 2+ tells, or 1 tell repeated across the surface.
-  - Every finding MUST include a suggested rewrite.
-  - Preserve interpolation tokens, i18n keys, and strings the code matches on — if a string
-    is both displayed and compared, mark it 'flag-only, do not auto-edit'.
-  - Also return an 'exempt' list: regex hits you judged fine, with one-line reasons.
-
-  Return the structured findings list. Under 800 words per bucket."
-})
-```
-
-### 2c. Merge and report
-
-Combine bucket results. Deduplicate identical strings that appear in multiple files (one
-finding, all locations listed). Write the report per the format in
-`adapted/feature-copy-audit.md` to `.autofeature/copy-audit-[YYYY-MM-DD].md` and set
-`COPY_AUDIT_PATH`.
-
-Show the user a summary: counts by severity, the 3–5 worst offenders with current →
-suggested side by side, and the "patterns across the codebase" paragraph.
-
-### 2d. Offer next steps
+### 2c. Offer next steps
 
 Skip this step if `AUTO_FIX=true` — go straight to Step 3 with `FIX_SCOPE = all 🔴 + 🟡 findings`.
 
-Print this lead-in first:
+The first line of `report` is already this lead-in, so do not print it twice:
 
 ```
 Found [N] AI-sounding strings (🔴 [n] high, 🟡 [n] medium, 🟢 [n] low).
@@ -167,7 +140,8 @@ If the user is already on a feature branch or has uncommitted work, stay put and
 
 ### 3b. Rewrite fan-out
 
-One agent per surface bucket from the findings, **single parallel message**:
+One agent per `bucket` in the audit workflow's `findings` (in scope for `FIX_SCOPE`),
+**single parallel message**:
 
 ```
 Agent({
@@ -177,7 +151,7 @@ Agent({
   model: "opus",   // writing quality is the whole point — orchestrator/model-tiers.md (borderline: drop to sonnet for in-app/low-visibility buckets)
   prompt: "Read the rewrite rules in ${CLAUDE_PLUGIN_ROOT}/adapted/feature-copy-audit.md.
   Voice file: [VOICE_FILE path or 'none'].
-  Apply these findings from [COPY_AUDIT_PATH]: [bucket's findings, with file:line + suggested rewrites].
+  Apply these findings from [COPY_AUDIT_PATH]: [the bucket's findings from the workflow result, with every location + suggested rewrite].
 
   For each: open the file, locate the string, replace it. You may improve on the suggested
   rewrite if you can do better under the rules — but:
@@ -222,5 +196,6 @@ Agent({
 | File | Purpose |
 |------|---------|
 | `adapted/feature-copy-audit.md` | Methodology — AI-tell catalogue, string discovery, severity rubric, rewrite rules, voice-file protocol, report format |
+| `workflow-scripts/copy-audit.js` | The audit Workflow script (discover → audit per bucket → merge in code), run by path |
 | `.autofeature/voice.md` (per-project, optional) | Project tone of voice — layers on top of the de-AI rules |
 | `.autofeature/copy-audit-[date].md` (output) | Findings report with suggested rewrites |

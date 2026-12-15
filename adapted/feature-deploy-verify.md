@@ -41,16 +41,14 @@ Follow `orchestrator/run-limits.md` section 2 (deploy deadline: 10 minutes). One
 
 ```bash
 SHA=$(git rev-parse HEAD)
-for i in $(seq 1 30); do
-  LINE=$(gh api "repos/{owner}/{repo}/commits/$SHA/status" \
-    --jq '[.statuses[] | select(.context | startswith("netlify/"))][0] | "\(.state) \(.target_url)"' 2>/dev/null)
-  case "$LINE" in success*|failure*|error*) break ;; esac
-  sleep 10
-done
-echo "netlify: ${LINE:-nothing} (check $i of 30)"
+Q='[.statuses[] | select(.context | startswith("netlify/"))][0] | "\(.state) \(.target_url)"'
+af-wait cmd --deadline 300 --every 10 -- sh -c \
+  "gh api 'repos/{owner}/{repo}/commits/$SHA/status' --jq '$Q' 2>/dev/null | grep -qE '^(success|failure|error)'"
+echo "netlify: $(gh api "repos/{owner}/{repo}/commits/$SHA/status" --jq "$Q" 2>/dev/null)"
 ```
 
-That is 5 minutes. `null null` or `nothing` means Netlify has not reported on this commit at all.
+That waits up to 5 minutes. `null null` or an empty answer means Netlify has not reported on this
+commit at all.
 
 ### 1b. Act on what it printed
 

@@ -63,63 +63,47 @@ Arguments = everything after `/autofeature:product-review` in the user's message
 
 ---
 
-## Step 2: Project detection (light)
+## Step 2: Feature inputs (feature mode only)
 
-Spawn a single **Explore** agent to gather just enough signal — do not grep/glob in main context:
+The workflow's Map phase reads the repo itself, so there is no scan here.
 
-```
-Agent({
-  run_in_background: false,
-  description: "Product-review context scan",
-  subagent_type: "Explore",
-  model: "sonnet",  // floor — orchestrator/model-tiers.md
-  prompt: "Quick scan for a product review (no implementation).
-  Repo: [pwd]
-  Return only:
-  1. Stack signals — package.json deps (express|fastify|@nestjs|koa) | (react|react-native) | mongoose; ios/ or android/ folders
-  2. The user-facing surfaces — route file(s), screen/page dir(s), the main nav/router config
-  3. Sibling-repo hints — is pwd part of a *-api / *-mobile / *-web / *-desktop family (check the parent dir)
-  Under 400 words. Paths + one-line roles only."
-})
-```
+In `feature` mode, set `NOTES = FEATURE_DESC` (the feature in the user's words, plus anything they
+said about it in the conversation). If a Feature Brief already exists for it, pass its path as
+`featureBrief`; otherwise pass `featureBrief: ""` and the Map agent works from `notes`.
 
-If `pwd` is not a git repo, note that and continue — the workflow still maps from the files present.
-
-If `feature` mode and there's no Feature Brief yet, that's fine — the workflow reads `FEATURE_DESC`
-directly (pass it as `featureBrief: ""` and inject the description into the Map prompt context, or
-write a minimal brief to `.autofeature/designs/[slug]-[date].md` first if you prefer a saved
-artifact).
+In audit mode, `notes` is `""` unless the user gave context worth passing on.
 
 ---
 
 ## Step 3: Run the product-review workflow
 
-Read `${CLAUDE_PLUGIN_ROOT}/adapted/feature-product-review.md` and invoke the **Workflow** tool with the
-script it contains, passing:
+Call the shipped script by path. Pass `args` as a JSON object, not a string:
 
 ```
 Workflow({
-  script: <the script from feature-product-review.md>,
+  scriptPath: "${CLAUDE_PLUGIN_ROOT}/workflow-scripts/product-review.js",
   args: {
-    repo:         "[pwd]",
+    repo:         "<pwd>",
     mode:         "product" | "feature",
-    featureBrief: "[brief path or '']",
-    siteUrl:      "[SITE_URL or '']"
+    featureBrief: "<brief path or ''>",
+    notes:        "<NOTES or ''>",
+    siteUrl:      "<SITE_URL or ''>"
   }
 })
 ```
 
-The workflow runs in the background and returns a structured synthesis. Do **not** re-run the
-analysis yourself — relay what it returns.
+Inputs, phases and the returned fields are described in
+`${CLAUDE_PLUGIN_ROOT}/adapted/feature-product-review.md`. The workflow runs in the background and
+returns a structured synthesis plus a finished `report`. Do **not** re-run the analysis yourself.
 
 ---
 
 ## Step 4: Render the report
 
-Format the returned synthesis using the **Report output** block in `feature-product-review.md`.
-In `product` mode, save the full report to `.autofeature/product-review-[YYYY-MM-DD].md`.
+Print the returned `report` as it is. In `product` mode, save it to
+`.autofeature/product-review-[YYYY-MM-DD].md`.
 
-Then offer next steps. Print this lead-in first:
+Then offer next steps. Print this lead-in first, with the numbers from the returned `counts`:
 
 ```
 Found [N] product issues ([C] critical, [H] high).
@@ -160,7 +144,8 @@ Everything else (scope gate, planning, implement, test, review, ship) runs exact
 
 | File | Purpose |
 |------|---------|
-| `adapted/feature-product-review.md` | The methodology + the Workflow script (map → CEO/PM/flow-walker lenses → verify → synthesize) |
+| `workflow-scripts/product-review.js` | The Workflow script (map → CEO/PM/flow-walker lenses → verify → synthesize), run by path |
+| `adapted/feature-product-review.md` | The methodology: inputs, phases, returned fields, report format |
 | `agents/product-strategist.md` | The reviewer personas — what the CEO, PM, and flow-walker lenses each own, severity rubric, output contract |
 
 This command never branches or ships on its own. It only builds when you choose a fix in Step 4.
