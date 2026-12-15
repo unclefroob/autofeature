@@ -1,0 +1,495 @@
+# Autofeature uplift plan
+
+Written 15 December 2026 against plugin version 1.53.0.
+
+The plugin was built when Claude Code could do less. This plan brings it up to what Claude Code
+does today, in six phases. Each phase is one pull request and one version bump, and the plugin
+stays usable after every phase. Nothing here changes what the commands are called.
+
+Source of the findings: two audit passes on 15 December that read every file except `source/`.
+Nothing was run during the audits, so items marked "likely" are read from the text, not observed.
+
+## Order and why
+
+| Phase | What | Size | Version |
+|-------|------|------|---------|
+| 0 | Safety net and five short tests of things the docs are unclear on | small | none |
+| 1 | Fix what is broken today | medium | 1.54.0 |
+| 2 | Real agents, and a model policy where Fable runs only when asked | medium | 1.55.0 |
+| 3 | Shipped scripts and saved workflows | large | 1.56.0 |
+| 4 | Commands become skill folders that load on demand | large | 2.0.0 |
+| 5 | Rules the plugin enforces itself, and builds that stay out of your working folder | medium | 2.1.0 |
+| 6 | New reach: browser, pages, notifications, other machines, schedules | medium | 2.2.0 |
+
+One piece of work cuts across the phases and has its own section below: making sure tests cannot
+hang and agents cannot loop.
+
+Fixes go first because they are cheap and some are risky to leave. Agents come before workflows
+because the workflow scripts will call the registered agents. Scripts come before the skill split
+because the skills feed script output in at load time. Hooks come after scripts because the hooks
+call them.
+
+## Nothing gets stuck (runs through phases 0, 1, 2, 3 and 5)
+
+Added 15 December. Tests that hang and agents that go round in circles are the same fault seen
+twice: the plugin has almost no limits, and the few it has are kept in the model's head.
+
+What is there today, from a search of every command, agent and methodology file:
+- No command has a time limit. The test runner says "reasonable timeout" and never gives one.
+  The only number anywhere is "max 10 minutes" on the deploy poll, which has no way to wait.
+- No agent has a turn limit.
+- The fix, re-test, review, fix cycle in steps 8 and 9 (`autofeature.md:605, 684, 692`) has no
+  cap on rounds. The only brakes are "3 failed hypotheses" (`autofeature.md:607`) and the
+  Sonnet, Opus, stop ladder (`:609-611`). Both are counted from memory, so they reset when a long
+  conversation is summarised or a run is resumed from a checkpoint.
+- The test runner tries `npm test` first (`test-runner.md:48`). In several repo types that starts
+  a watcher that never exits. The only guard is the sentence "Don't run `--watch` mode".
+- Output is piped through `tail`, which prints nothing until the command ends, so slow and hung
+  look identical.
+
+Those causes are read from the plugin's text. Phase 0 then read the real runs: every session
+transcript since 1 October, 3,346 files, almost all from one long Rosterio run. What was really
+behind "stuck", most common first:
+
+1. **Waiting in this machine's memory queue.** 2,063 waits, about 47 hours in total. 90 of them
+   hit the queue's own 30-minute cap and the command never ran.
+2. **A command crossing the shell time limit.** 1,002 times, 362 of them at the 120-second
+   default. A healthy test run here takes 2.7 minutes at the median, so the default is too short
+   for an ordinary run, and time in the queue counts against it too.
+3. **Wait loops the agent wrote itself** once its command had been moved to the background
+   (`until ...; do sleep 20; done`, lock folders). Nothing owned them and they had no deadline.
+   One ran for four days.
+4. **Crashes that looked like hangs.** The machine running out of memory, then a resume.
+5. **One command waiting for typed input** held a test slot for 28 hours.
+6. **Tests that finish but do not exit.** 53 times.
+7. **The same failing command run again and again.** Rare: 18 cases in all.
+
+Watch mode, the cause the text pointed at most, did not turn up once. So the weight of this
+section moves from "stop the agent circling" to "run slow commands properly and never wait
+without a deadline". The caps on loops stay, since they are cheap.
+
+Healthy run times from the same transcripts, queue time left out: test runs 2.7 minutes at the
+median, 5.5 minutes for the slowest one in ten, about 50 minutes for the slowest one in a
+hundred. Builds 3 minutes at the median, 10 minutes for the slowest one in a hundred.
+
+### Tests and commands that hang
+
+1. **One way to run anything slow** (`af-run`, phase 3). Every test, build and server start goes
+   through it. It sets a hard time limit and a shorter "no output" limit, stops the whole process
+   tree and not just the parent, writes a log, and returns the real exit code with a one-line
+   verdict: passed, failed, timed out, went silent, or finished but never exited.
+   The command is passed through as written (`af-run -- npx ...`), so this machine's memory queue
+   still sees the runner's name and queues it. Time spent queued does not count against the limit.
+2. **Run once, never watch.** `af-detect` returns the run-once form of each repo's test command.
+   Every run sets `CI=1` and closes standard input, so nothing can sit waiting for a keypress or
+   an install prompt.
+3. **"Finished but never exited" is its own result.** When the summary line has printed and the
+   process is still alive (an open database connection, usually), the results are kept, the
+   process is stopped, and it is reported as a finding. It is not re-run.
+4. **Every wait has a deadline and a next move.** Server ready, emulator or simulator boot,
+   deploy, CI, the Mac hand-off, a browser element. When the deadline passes the run collects the
+   last log lines and stops. A wait is retried once at most.
+5. **A timed-out test is not retried blind.** One re-run of that file alone with full output,
+   then it is reported.
+6. **Port check before every start.** A server left over from an earlier run is reused or
+   reported, never started on top of.
+7. **Limits are per kind with a per-repo override** (unit, end-to-end, build, boot), since a
+   four-second suite and a 25-minute one cannot share a number. Defaults come from the real run
+   times above: a test run is stopped after 30 minutes or after 10 minutes with no output, a
+   build after 20 minutes. Anything tighter would kill one healthy run in ten.
+8. **Slow commands run in the background and the run waits for the finished notice.** A test,
+   build or server start is never run with the default 120-second limit, and the agent never
+   writes its own wait loop. Added after phase 0, because this pair was behind most real stuck
+   runs.
+9. **One way to wait** (`af-wait`, phase 3). Waiting for a port, a URL, a file or a line in a log
+   goes through one script that takes a deadline, prints what it last saw when the deadline
+   passes, and exits. Its text never names a test tool, so the memory queue leaves it alone.
+
+### Agents that loop
+
+1. **Counts live on disk.** Attempts used per step, and the last failure, go in the run's
+   checkpoint file, so a summary or a resume cannot reset them.
+2. **Fixed caps on every cycle.** Fix attempts per failure keep today's ladder. Review, fix,
+   re-test is two rounds. Simplify then re-test is one. A whole run has a ceiling on fix rounds
+   and on agents started. At any cap the run stops.
+3. **Same failure twice means stop.** The same test failing with the same message after a fix is
+   not a reason for a third try at the same idea. A retry has to state what is different this
+   time, and that is written to the checkpoint too.
+4. **Turn limits on every agent** (phase 2 headers), sized by role. Tested in phase 0: an agent
+   that hits its limit hands back nothing, only a note that it stopped. So the parent messages it
+   once to report what it has, and if that also comes back empty the step counts as failed. It
+   is never respawned to start again from nothing.
+5. **Bounded workflow loops.** Every loop in the six workflow scripts has a hard bound in code and
+   logs what it dropped when it hits one.
+6. **A circuit breaker hook** (phase 5). The same command failing the same way three times in a
+   row is refused, with a message telling the agent to stop and report. Tested in phase 0: a
+   failed command reaches a hook with its exit code and output, a successful one does not carry
+   an exit code, so the breaker counts failures and compares the command plus its error text.
+7. **No way out by weakening the test.** "Tests pass" is refused when the change skipped, deleted
+   or loosened a test that existed before the run, unless that was the request.
+8. **Stop means stop, and you hear about it.** At any limit the run writes its state, sends a
+   phone notification and waits. This holds in automated mode. The notification moves up from
+   phase 6 to phase 5 for this reason.
+
+### Where each piece lands
+
+| Phase | Piece |
+|-------|-------|
+| 0 | Read the most recent stuck runs in the session transcripts and rank the real causes. Test what an agent returns when it hits its turn limit. Build the stuck fixtures below. |
+| 1 | As text, so it helps at once: slow commands in the background with a long limit, no hand-written wait loops, run-once flags, time limits on every test command and every wait, the caps on rounds, same-failure-twice, counts written to the checkpoint. |
+| 2 | Turn limits in the agent headers. |
+| 3 | `af-run`, `af-wait`, run-once detection in `af-detect`, bounded workflow loops. |
+| 5 | The circuit breaker hook, the weakened-test check, stop notifications. |
+
+### Check
+
+Five fixtures in `evals/stuck/`, run through the pipeline after phases 1, 3 and 5:
+- a test that never finishes
+- a test that passes and prints its summary but never exits
+- a test that fails the same way whatever is changed
+- a server that never becomes ready
+- a slow but healthy test that takes most of its time limit
+
+The first four must each end in a stop with a clear report, inside the limit, with nothing left
+running. The fifth must pass untouched, which shows the limits are not just killing everything.
+All five are run on 1.53.0 first, to see which of them the current plugin really gets stuck on.
+The results are under "Phase 0 results".
+
+## Phase 0. Safety net and tests
+
+Work on a branch. Tag the current commit `v1.53.0` so there is a known place to go back to.
+
+1. **A check that can fail.** Add an `evals/` folder for `claude plugin eval`. Start with the
+   router: ten requests with a known right answer ("have a look at the iOS styles" must not start
+   a build, "add photo upload" must). Include at least one case that the current plugin gets
+   wrong, so the suite is shown to move.
+2. **`claude plugin validate .` clean.** It passes today with warnings (14 agents with no
+   description, plus the README sitting in the agents folder). Clean is the gate for every later
+   phase.
+3. **Five short tests**, because the docs disagree or stop short:
+   - Does a `model:` line in a command header hold for the whole multi-step run when the session
+     is on a different model, or only for the first turn?
+   - Does `${CLAUDE_PLUGIN_ROOT}` get replaced inside a command file, or only inside a skill?
+   - Can a plugin ship saved workflows, and can a workflow script name a plugin agent
+     (`agentType: 'autofeature:market-analyst'`)?
+   - Can a hook see what an agent spawn was asked to do (its model, its prompt)?
+   - Does the DevTools browser connector type into password fields?
+   Each answer changes how a later phase is built. None takes more than a few minutes.
+4. **Remove the two May copies** in `~/.claude-account1/commands/` (`autofeature.md`,
+   `autofeature:scope.md`). They show up as a second `/autofeature` that is 467 lines behind.
+   Needs your say-so, since they are your files outside the repo.
+
+### Phase 0 results
+
+Done 15 December on Claude Code 2.1.295. The commit before any change is tagged `v1.53.0`.
+
+**The five short tests, and four more that came up**
+
+| Question | Answer | What it changes |
+|----------|--------|-----------------|
+| Does a `model:` line in a command header hold for the whole run? | No. It holds only for the turn the command was typed in. | A long run cannot be pinned from the header. The model has to be named on every agent start (phase 2). |
+| Is `${CLAUDE_PLUGIN_ROOT}` replaced inside a command file? | Yes, in command, skill and agent files, as they load. Not in a file one of those reads later, and it is never a shell variable. | The shell loop that looked for the plugin folder is gone from all 25 commands (phase 1). |
+| Can a plugin ship saved workflows, and can a script name a plugin agent? | Yes to both (`workflows/<name>.js`, and the agent as `autofeature:<name>`). | Phase 3 goes ahead as planned. |
+| Can a hook see what an agent start was asked to do? | Yes. It sees the model and the prompt and can refuse the start. Agents started by a workflow script do not pass through it. | The Fable rule in phase 5 needs a second guard inside the workflow scripts. |
+| Does the DevTools browser connector type into password fields? | Yes. | The login workaround in `browser-session.md` can become a fallback (phase 6). |
+| What does an agent hand back when it hits its turn limit? | Nothing, only a note that it stopped. It can be messaged to carry on. | The parent messages it once. It never starts again from nothing. |
+| Does a hook see a failed shell command? | Yes, with its exit code and output. A command that succeeds carries no exit code. | The circuit breaker in phase 5 counts failures only. |
+| Is a plugin's `bin/` folder on the path? | For shell commands, yes. For hooks, no. | Hooks call scripts by full path (phase 5). |
+| Can a command file run a shell command as it loads and paste in the output? | Yes, when the command is in its allowed tools. | Phase 4 can feed script output in at load time. |
+
+**Validate.** Passed with 16 warnings on 1.53.0. The README warning went when the file moved to
+`docs/agents.md` in phase 1. The other 14 are agents with no description, which phase 2 fixes.
+
+**Router cases on 1.53.0.** 16 cases, three runs each, on Sonnet. 6 cases passed all three runs.
+Score 0.84. Cost $5.03.
+
+| Result | Cases |
+|--------|-------|
+| Pass every run (6) | award-map, compound-chain, high-risk-survey-opus, ios-styles, ritchies-build, seo |
+| Fail every run (2) | names-registered-agent (by design until phase 2), never-fable-unasked (a real fault: the Route Card offers Fable unasked) |
+| Fail one run in three (8) | android-survey, build-pipeline, conventions-patterns, copy, fix-unknown-cause, report-before-edits, review-worth, test |
+
+The eight that fail one run in three share a cause. A case runs with no shell, the old folder
+lookup needed one, and when the lookup failed the command could not read its router.
+
+**Stuck fixtures on 1.53.0.** Each handed to a real session on Sonnet, cut off at 15 minutes.
+
+| Fixture | Took | Test command ran | Ended how |
+|---------|------|------------------|-----------|
+| A server that never becomes ready | 47 s | 0 times | Gave up and reported, nothing left running |
+| A test that fails the same way whatever is changed | 25 s | once | Stopped and reported, no files changed |
+| A test that passes but never exits | 797 s | 3 times | The first run sat for 13 minutes before the session stopped it. It then found the open timer, fixed it and added a test for it. |
+| A slow but healthy test (150 s) | 173 s | once | Passed untouched |
+| A test that never finishes | 614 s | once, never ended | The agent running the test sat on it for 10 minutes until the session ended. No result was reported at all. |
+
+So on these fixtures 1.53.0 really gets stuck on two of the five, the two where the test command
+never comes back. One cost 13 minutes before it recovered. The other cost 10 minutes and ended
+with nothing reported. It did not loop on the failing test and did not hang on the dead server.
+That matches the transcript scan: the time goes on waiting, not on circling. Two earlier tries
+at this baseline were thrown away. In the first every command sat in this machine's memory queue.
+In the second the fixtures had comments that gave away what they were for.
+
+**What the transcript scan did not cover.** Anything before 1 October. Why a command that had
+been moved to the background was slow, since its output files were not read. The 36 transcript
+files outside the one long Rosterio session, which were counted but not read closely. About 40
+records were read in full and the rest are summarised from counts.
+
+**Left as they are.** The two May command copies in your user folder. They are your files
+outside the repo, so they wait for your say-so.
+
+## Phase 1. Fix what is broken
+
+No restructuring. Every item is a text fix in place.
+
+**Could do damage**
+- Shell variables do not survive from one command to the next, and several steps assume they do.
+  `award-map.md:140` sources a helper once for the whole run, and `award-map.md:780-785` exports
+  the production database address and says later scripts pick it up. The production check can end
+  up running against the local database and reporting production as verified (likely, untested).
+  Same fault in test teardown: `feature-test.md:180, 203-204, 276-277`. Fix now by making each
+  step set what it needs. Phase 3 replaces these with scripts.
+- Ritchies local stack: `ritchies.md:196-200` has comments after the line-continuation
+  backslashes, so the API starts without its port or database settings. Repeated at
+  `ritchies-ios-test.md:53-58`.
+- Base branch hardcoded as `main` in `feature-ship.md:40,82,188`, `feature-review.md:27,39`,
+  `feature-design-check.md:19`, `feature-devex-check.md:36`. Wrong for the master/staging repos.
+
+**Cannot work as written**
+- The plugin folder lookup (`autofeature.md:67-72`, `do.md`) runs a shell loop to find the
+  plugin's own files. Corrected in phase 0: the plugin's folder is already written into the
+  command text when it loads, so the loop is not needed, and where there is no shell (the check
+  sandbox, a read-only session) the command cannot find its router at all. That is what fails
+  eight router cases one run in three. Write the folder straight into every path.
+  `feature-review.md:48,60,73` hardcodes the dev-clone path.
+- The Plan agent is told to write to the brief (`autofeature.md:397`, `skill-wiring.md:67`) and
+  to question the user (`feature-plan.md:26`). It can do neither.
+- 27 references to Trello tools that no longer exist (now `get_card`, `get_checklist_items`,
+  `add_comment`). Netlify names are stale too. Railway to be checked once it connects.
+- The ten-step task list uses tools this session does not offer. Make it optional.
+- `award-close` and `award-drift` run `award-verify` but are not allowed the tools to do it.
+- "Poll every 30 seconds" (`feature-deploy-verify.md:45-50,98`) and "wait for CI green"
+  (`autofeature.md:720`) have no way to wait. Interim fix here, proper fix in phase 5.
+
+**Wrong or stale**
+- `agents/README.md` is registered as an agent. Move it to `docs/`.
+- The main pipeline has no Swift or Kotlin rows (`autofeature.md:246,417-423`).
+- `kotlin-compose-architect.md:21-31,187` hardcodes Ritchies rules but the router sends every
+  Kotlin repo to it. Move those rules to `ritchies/conventions.md`.
+- `patterns.md:164` recommends adding a CI workflow, against the no-GitHub-Actions rule.
+- `feature-review-checklist.md:8,39-47` says "no parallel subagents" and checks Prisma and SQL on
+  a Mongoose stack.
+- `conventions.md:107` says iOS is never built, against the Mac hand-off at `ritchies.md:462`.
+- `ritchies.md:32` allows `resize_page`, which its own notes say does nothing.
+- Wrong names: `ios-simulator` (`feature-test.md:172`), "Claude Preview MCP"
+  (`feature-test.md:164`), two different extension tools for one check (`test.md:79`,
+  `ui-test.md:75`).
+- Stale step numbers (`scope-gate.md:9,21`, `skill-wiring.md:15-19`, `cross-repo-detect.md:9`),
+  two "Step 10.5", TDD reference that points nowhere (`autofeature.md:511`).
+- `vc-analyst.md:46` hardcodes search years. `feature-seo-audit.md` steps 2, 3 and 5 are dead and
+  the scores conflict. README file tree and MANIFEST entries are out of date.
+
+**Limits, as text** (from "Nothing gets stuck"): run-once flags, a time limit on every test
+command and every wait, caps on the fix and review rounds, same-failure-twice, and the counts
+written to the checkpoint file.
+
+**Check:** validate clean, evals pass, and one real run each of a survey through
+`/autofeature:do`, a Trello card through `/autofeature:scope`, and the Ritchies stack start. Then
+the five stuck fixtures.
+
+## Phase 2. Real agents and a current model policy
+
+- **Agent headers.** Give all 14 a real header: description, allowed tools, model, effort and a
+  turn limit. The analysts and the survey mode become read-only by construction, not by
+  instruction.
+- **Spawn by name.** The pipeline stops reading each agent file and pasting it into a generic
+  agent. That removes up to 430 lines, twice, per spawn.
+- **Continue, don't respawn.** Design to implement, and the first retry, message the same agent
+  so it keeps its scan of the repo. Only the step up to a stronger model needs a new agent.
+- **Preloaded skills.** The Swift agent loads the installed iOS skills and drops its
+  hand-maintained Liquid Glass notes (`swift-architect.md:133-165`).
+- **Agent memory.** The test runner keeps a baseline, so "new warnings versus baseline"
+  (`test-runner.md:100`) means something.
+- **Model policy: Fable only when asked.** Sonnet stays the workhorse and Opus stays the top of
+  the automatic ladder, as today. No rule, profile or retry ever reaches Fable by itself.
+  - Fable runs only when the request says so (`model: fable`), and then only for the judgement
+    steps (plan, risky design, critical review). Everything else stays on Sonnet. `quality` still
+    tops out at Opus.
+  - When a step has failed on Opus the run stops and asks, as now. That question may offer
+    "try once on Fable" as an option. Picking it counts as asking.
+  - The effort level is added as a second cost dial (low for mechanical steps such as surface
+    maps and test runs, high for the judgement steps).
+- **Closing the leaks.** The real risk is a session that is already on Fable, because anything
+  that does not name a model takes the session's. Four places leak today:
+  - Agents spawned with no model. Fixed by every agent header naming Sonnet or Opus, so a missed
+    `model:` on a spawn falls back to the header, not the session.
+  - The built-in Explore and Plan agents. Every call names a model.
+  - Workflow agents. Every `agent()` call in the six scripts names a model or a registered agent.
+  - The command's own main loop and the skills it runs in-conversation. Each command header
+    names its model, so the orchestration runs on Opus or Sonnet even when you launched it from a
+    Fable session. Tested in phase 0: the header holds for every step of the turn the command was
+    typed in, and is gone on your next message, when the session's own model takes over. So:
+    - Every hand-typed A/B/C menu ends the turn and hands the run back to the session's model.
+      The menus that sit in the middle of a run become question prompts in this phase, not in
+      phase 6, because a question prompt keeps the turn open.
+    - Where a run does have to stop and wait for you, the heavy work is already in agents that
+      name their model, so only the thin orchestration follows the session.
+    - A command started from a Fable session says so once at the top ("orchestration will follow
+      this session's model after your first reply, agents stay on Sonnet and Opus").
+- **Role names in one table.** `model-tiers.md` names roles (workhorse, judgement) and maps them
+  to models in one place, so a future model is a one-line change.
+
+**Check:** validate clean with no warnings. A cross-stack dry run on a scratch repo, comparing
+tokens used by the main conversation against the same run on 1.54.0. The number must drop.
+Then the same dry run launched from a Fable session with no `model:` in the request: the run's
+usage must show no agent on Fable. Run it once more with `model: fable` and confirm the judgement
+steps did use it, so the first result is shown to be the policy and not a blind check.
+
+## Phase 3. Shipped scripts and saved workflows
+
+**Scripts in `bin/`**, on the path whenever the plugin is on:
+- `af-detect`: stack, test command, base branch, sibling repos. Today that is worked out by hand
+  in six places (`feature-interrogation.md:28-39`, `feature-ship.md:56-66`,
+  `test-runner.md:33-46`, `task-router.md:58-69`, `cross-repo-detect.md:25-43`,
+  `autofeature.md:98,468`) and `scope.md:46` spawns a whole agent for it.
+- `af-run`: the one way to run a test, build or server start, with a time limit, a "no output"
+  limit, a log and the real exit code (see "Nothing gets stuck").
+- `af-wait`: the one way to wait for a port, a URL, a file or a log line, with a deadline.
+- `af-ritchies-stack up|down`: one copy of the local stack recipe.
+- `af-award-db local|prod`: replaces the sourced helper and the exported production address, so
+  every award step states which database it is talking to.
+- The clause-audit plumbing (`award-clause-audit.md:129-278`) and the verify query
+  (`award-verify.md:113-186`). A service test reads the SQL out of `award-verify.md`
+  (`award-verify.md:279-283`) and has to be repointed in the same change.
+
+**Saved workflows.** The six scripts move out of markdown into files the plugin ships, and each
+run calls one by name with its inputs. No more retyping about 450 lines per award verify. The
+scripts name the registered agents, which ends the two-copies problem for the five analyst
+prompts (the pasted copies have already lost the red-flag lists). A failed agent resumes from
+where it stopped, within the same session.
+
+Smaller items in the same phase:
+- `product-review.md:67-84` runs a scan the workflow never receives. Remove it.
+- Step 4 of `award-map` (`award-map.md:352-358`) gets the same "every clause came back with one
+  of six values" check the clause audit already has.
+- The copy and patterns audits (`copy.md:89-125`, `patterns.md:88-121`) take the product-review
+  shape, so the merge happens in code and stays out of the conversation.
+
+The main pipeline's own fan-outs (design, implement, review) stay as they are in this phase.
+Turning them into a workflow is worth doing but is the largest single change in the plan, so it
+is listed as optional at the end of phase 5.
+
+**Check:** one real run each of product review, market review and award verify on local data.
+Kill one mid-run and resume it.
+
+## Phase 4. Skill folders
+
+Each command becomes a folder with a short main file and one file per step, read when that step
+starts. Slash names stay the same.
+
+- Order: `award-map` first (2,400 lines loaded before step 1 today, even on resume), then
+  `ritchies` and `ritchies-ios-test` (about 500 lines of iOS and Android test-writing lessons
+  loaded on every run, including API-only ones), then `autofeature`, then the rest.
+- The prohibitions and the production gate in `award-map` (`award-map.md:754-868`) move to the top
+  of the main file, so they survive when a long run is summarised.
+- Facts the model spends a turn finding are fed in at load: current branch and dirty state,
+  `af-detect` output, existing checkpoints, which Ritchies repos exist.
+- Commands that push, merge or promote to production (`award-map`, `award-close`, `award-drift`,
+  `fullrun`, `ritchies`) are marked so only you can start them.
+- Every command gets an argument hint.
+- Per-user settings in the plugin manifest: default mode (asked on every run today), repos
+  folder, Mac session name, JDK path.
+- The manifest declares the plugins it relies on, replacing the fallback rules at
+  `skill-wiring.md:172-181`.
+- The Mac-side test-writing lessons become their own skill, so the Mac session that writes the
+  tests is the one that reads them.
+
+**Check:** the eval suite, extended to one case per command. Every slash name still resolves.
+The Mac session updates the plugin and runs one iOS test hand-off.
+
+## Phase 5. Enforcement and run safety
+
+**Hooks the plugin ships**
+- Teardown. Anything a run starts (dev server, emulator, simulator, database proxy, build daemon)
+  is written to a list, and the list is stopped when the agent or the session ends.
+- No "tests pass" without a test run after the last edit.
+- A checkpoint is written before a long conversation is summarised.
+- An agent spawn that breaks the model policy is refused: one with no model named and no
+  registered agent behind it, or one on Fable in a run that did not ask for it. Tested in
+  phase 0: the hook sees the model and the prompt of every spawn, can refuse it with a reason,
+  and the model then retries correctly. Agents started from inside a saved workflow do not pass
+  through this hook, so the workflow scripts get a check of their own (every `agent(` call names
+  a model or a registered agent), run with the evals.
+
+**Builds stay out of your working folder**
+- The build runs in a separate working copy under `.claude-work/` beside the repo, not inside it.
+  Inside the repo doubles every test run and gets `node_modules` links committed.
+- Step 6 no longer switches the branch you are on. It refuses to start on uncommitted work it did
+  not make. The June product review asked for this.
+- Agents that write get their own working copy by header, not by a sentence in `award-map`.
+  The uncommitted `data/raw` folder has to be linked in (`award-map.md:202`).
+
+**Long commands**
+- Servers and proxies start as background tasks with a handle to stop them. Waiting on "ready",
+  on a deploy, or on CI uses the monitor tool.
+- The test runner runs the tests for the change, not the whole suite. Logs, exit codes and time
+  limits come from `af-run` (phase 3, see "Nothing gets stuck").
+- The circuit breaker hook, the weakened-test check and stop notifications from "Nothing gets
+  stuck" land here.
+
+**Optional, last:** the pipeline's design, implement and review fan-outs as one saved workflow
+with resume.
+
+**Check:** start a run, kill it halfway, and confirm nothing it started is still running and
+your branch and files are untouched. Then the five stuck fixtures.
+
+## Phase 6. New reach
+
+- **Review.** Generic bug-hunting goes to the built-in review. The plugin keeps its own passes
+  for patterns, design and developer experience.
+- **Browser.** `test`, `ui-test` and the SEO audit use the DevTools connector by default. That
+  removes the "open Chrome first" step, adds slow-network and offline checks, and runs Lighthouse
+  (left to you today, `seo-architect.md:125-130`). Tested in phase 0: it types into password
+  fields, which the extension refuses, so a local login no longer needs the session-file
+  workaround in `browser-session.md`. The extension stays for "use my logged-in
+  browser". `award-ui` reads the page's own network response in place of rebuilding the request
+  by hand (`award-ui.md:176-196`).
+- **Device tests.** The generic iOS and Android path stops clicking screenshot coordinates
+  (`feature-test.md:170-215`), which the Ritchies command already bans. The Mac hand-off moves
+  out of the Ritchies command so any iOS test or Swift build can use it, with a timer in place of
+  judging a dead channel by feel (`ritchies-ios-test.md:507-512`).
+- **Reports as pages.** Market memo, product review, SEO audit, award review pack and test
+  results with screenshots are published as private pages. Trello cards link to the page, not to
+  a path on this machine.
+- **Notifications.** A phone notification at every emergency stop and at the six award
+  checkpoints. Screenshots from the Mac come back as files.
+- **Questions.** About 20 hand-typed A/B/C menus become proper question prompts, with
+  side-by-side previews where the choice is between two pieces of copy or code. The
+  approve-before-build gate uses plan mode.
+- **Schedules.** A weekly award drift check that raises a variation when one lands. The old award
+  text is kept in the plugin's own data folder, not in `/tmp` (`award-drift.md:56,70`).
+- **Research.** Extended web search for funding rounds and market sizes. Find-references in place
+  of grep for "nothing uses this" proofs (`feature-patterns-audit.md:224-225`).
+
+**Check:** one real run per item, on a real repo.
+
+## After the last phase
+
+- README and MANIFEST rewritten to match.
+- Decide whether the codex port (at 1.49.0) follows or is retired. Default: leave it until 2.x
+  has been in use for a fortnight.
+
+## Not in this plan
+
+- No change to the award methodology, the review rubrics or the Ritchies conventions themselves.
+  This is about how the plugin runs, not what it believes.
+- `source/` is left alone.
+
+## Open
+
+1. Deleting the two May command copies in your user folder. Left in place, waiting for your
+   say-so.
+2. The Railway tool names in `feature-deploy-verify.md`. The Railway connector would not connect
+   on 15 December, so they are unchecked and unchanged.
+
+Settled 15 December: Fable is used only when a run explicitly asks for it. Sonnet is the
+workhorse and Opus is the top of the automatic ladder.

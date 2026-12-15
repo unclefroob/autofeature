@@ -71,19 +71,42 @@ This runs even for API-only work when a design is provided (the mockups still pi
 
 ## Override — Step 4: Cross-Repo Detection (hard-wired, replaces the generic detector)
 
-Do NOT run the generic `orchestrator/cross-repo-detect.md` — its suffix-stripping mis-links these repos. Instead resolve the four Ritchies repos by fixed name under the current repo's parent dir:
+Do NOT run the generic `orchestrator/cross-repo-detect.md` — its suffix-stripping mis-links these repos. Instead resolve the Ritchies repos by fixed name under the current repo's parent dir:
 
 ```bash
 CWD=$(pwd); PARENT=$(dirname "$CWD")
+# Team App platform — the internal employee portal
 API="$PARENT/ritchies-platform-api"
 WEB="$PARENT/ritchies-platform-web"
 IOS="$PARENT/ritchies-mobile"
 AND="$PARENT/ritchies-android"
-for r in "$API" "$WEB" "$IOS" "$AND"; do
+# Recruitment — a SEPARATE domain with its own database (see below)
+RECRUIT_API="$PARENT/ritchies-recruitment-api"
+CAREERS="$PARENT/ritchies-careers-web"
+for r in "$API" "$WEB" "$IOS" "$AND" "$RECRUIT_API" "$CAREERS"; do
   [ -d "$r/.git" ] && echo "found: $r" || echo "MISSING: $r"
 done
 ```
-If any is missing, tell the user which and ask whether to proceed with the ones present. This is always a **cross-repo** run (contract broker is active), even when only one client is chosen — the API is always in scope.
+If a repo the feature needs is missing, tell the user which and ask whether to proceed with the ones present. This is always a **cross-repo** run (contract broker is active), even when only one client is chosen — an API is always in scope.
+
+### Which API owns the feature — decide this BEFORE any architect is spawned
+
+**There are two APIs and two databases, and putting a feature in the wrong one is not a refactor.** The recruitment domain deliberately does not live in `ritchies-platform-api`: its records are shared with an internet-facing public app, and splitting them across two databases would need a sync on the most sensitive data in the business.
+
+| The feature is about | API repo | Front end |
+|---|---|---|
+| Announcements, chat, tasks, calendar, forms, company links, dashboards, settings, auth, RBAC | `ritchies-platform-api` | `ritchies-platform-web` + `ritchies-mobile` + `ritchies-android` |
+| Vacancies, applicants, candidates, talent pool, expressions of interest, interviews, offers, recruitment packages, letters of offer, careers site, applicant portal | `ritchies-recruitment-api` | `ritchies-careers-web` (public) and/or the Recruitment module in `ritchies-platform-web` |
+
+**Recruitment is web-only.** It has no iOS or Android surface and must not grow one without an explicit decision — that breaks the platform's usual four-repo parity rule on purpose, and a PR should say so plainly rather than leave it reading as an oversight.
+
+`ritchies-recruitment-api` has **two Express entry points over one database** (`src/publicApp.ts` and `src/internalApp.ts`, deployed as two App Services). An architect working there must be told which surface a route belongs on:
+- **public** — anonymous visitors and applicant accounts. Never staff auth.
+- **internal** — Ritchies team members only, behind `recruitment.view` at minimum.
+
+`src/__tests__/surfaces.test.ts` holds that boundary; a route mounted on the wrong app fails there. Read that repo's `README.md` before designing anything in it — in particular, the platform's JWT signing secret deliberately never comes into it, and staff tokens are resolved by forwarding the caller's bearer to the platform.
+
+A recruitment feature that also needs a new capability key, a dashboard tile, or catalogue reference data touches `ritchies-platform-api` **as well** — the capability catalog and the four-pillar resolver stay there and are never duplicated. `npm run catalog:sync` must then run per environment.
 
 ## Override — Step 5b: which architects, and the API-first + client-picker flow
 
@@ -105,6 +128,9 @@ If any is missing, tell the user which and ask whether to proceed with the ones 
    | Web | `react-architect` | `ritchies-platform-web` |
    | iOS | `swift-architect` | `ritchies-mobile` |
    | Android | `kotlin-compose-architect` (`$AUTOFEATURE_HOME/agents/kotlin-compose-architect.md`) | `ritchies-android` |
+   | Careers (public) | `react-architect` | `ritchies-careers-web` |
+
+   **For a recruitment feature the client picker is Web and/or Careers only** — do not offer iOS or Android, and say why if asked. "Web" there means the Recruitment module inside `ritchies-platform-web` (the CRM and Administration), and "Careers" means the public careers site and applicant portal. They consume DIFFERENT surfaces of the same API (`internalApp` and `publicApp`) and must not share an axios instance or a token store: one carries a platform employee token, the other an applicant token issued by the recruitment API.
 
    Dispatch exactly like the base command: read the architect `.md`, inline it into an `Agent` spawn (`subagent_type: "general-purpose"`, `model:` per `orchestrator/model-tiers.md`), pass Brief path + Plan + repo root + "`api-contract-broker` active" + the conventions doc + **the Design Flow Map path + screenshots dir** (from Step 1.5, when a design was ingested). Send all chosen-client spawns in **one message** for parallelism.
 
@@ -122,6 +148,8 @@ Create the feature branch in the API repo and in each **chosen** client repo (sa
 | `ritchies-platform-web` | **Auto-deploys the Static Web App.** | Same. |
 | `ritchies-mobile` (iOS) | **Kicks off an App Store Connect build.** | ⚠️ **ONLY when you actually intend to cut a build for App Store Connect.** Never as routine tidying-up at the end of a feature. |
 | `ritchies-android` | Nothing automatic today. | Anytime. |
+| `ritchies-recruitment-api` | Nothing automatic yet (two App Services, hand-deployed for now). | Anytime. |
+| `ritchies-careers-web` | Nothing automatic yet. | Anytime. |
 
 **iOS therefore does NOT follow the other repos' ship step.** Land the work on the feature branch, open the PR, and **leave it open**. Say so in the PR body and in the report: *"iOS is on `feature/<slug>` and deliberately not merged — merging `main` starts an App Store Connect build, so that merge is a release decision, not a ship step."*
 
