@@ -52,24 +52,24 @@ that. *We never added the field* is not, and filing the second under the first i
 how a finite backlog stops being finite.
 
 
-## $AUTOFEATURE_HOME
+## Plugin files
 
-```bash
-for _d in "$AUTOFEATURE_HOME" "${CLAUDE_PLUGIN_ROOT}" "$HOME/dev/autofeature"; do
-  [ -n "$_d" ] && [ -d "$_d/awards" ] && { AUTOFEATURE_HOME="$_d"; break; }
-done
-```
+The plugin's files are in `${CLAUDE_PLUGIN_ROOT}`. That path is filled in when this command loads, so
+nothing has to be run to find it. A file read from that folder may still call it `$AUTOFEATURE_HOME`, or
+show an unfilled `CLAUDE_PLUGIN_ROOT` placeholder. Both mean the path above. Neither is a shell
+variable, so write the path out in any shell command that needs it.
+
 
 **Read all four of these in full before Step 1, and treat them as
 authoritative:**
 
-- `$AUTOFEATURE_HOME/awards/service-conventions.md` — the service being extended
-- `$AUTOFEATURE_HOME/awards/gap-axes.md` — the eight axes, and why ACCOUNTED and
+- `${CLAUDE_PLUGIN_ROOT}/awards/service-conventions.md` — the service being extended
+- `${CLAUDE_PLUGIN_ROOT}/awards/gap-axes.md` — the eight axes, and why ACCOUNTED and
   IMPLEMENTED are two verdicts rather than one
-- `$AUTOFEATURE_HOME/awards/data-requirements.md` — which existing channel each
+- `${CLAUDE_PLUGIN_ROOT}/awards/data-requirements.md` — which existing channel each
   `Pending:` is waiting on, and which ones need a product change first
-- `$AUTOFEATURE_HOME/awards/rule-tables.md` — what the vocabulary can and cannot say
-- `$AUTOFEATURE_HOME/awards/verify-workflow.md` — semantic verification, run at Step 7.5
+- `${CLAUDE_PLUGIN_ROOT}/awards/rule-tables.md` — what the vocabulary can and cannot say
+- `${CLAUDE_PLUGIN_ROOT}/awards/verify-workflow.md` — semantic verification, run at Step 7.5
 
 ## Args
 
@@ -138,7 +138,21 @@ done
 [ -z "$SVC" ] && { echo "Run from rosterio-compliance-service or its parent."; exit 1; }
 cd "$SVC"
 source scripts/lib/psql.sh
+pwd    # the service path; write it into the state file, the rest of the run needs it
 ```
+
+**Every Bash call is a fresh shell.** `SVC`, anything `export`ed and anything
+`source`d in this call is gone by the next one; only the working directory carries over. So no later step
+may lean on what an earlier step set up. **Every Bash call that touches a database starts with this line,
+written out in full each time:**
+
+```bash
+cd "<service path from above>" && source scripts/lib/psql.sh    # local database
+```
+
+and an `npm run` script that needs `DATABASE_URL` or the rest of `.env` loads it in the same call
+(`set -a; . ./.env; set +a`, then the script). Step 9.5 has its own, stricter line for the deployed
+database.
 
 **There is deliberately no `psql` binary assumed on this machine.** `scripts/lib/psql.sh` is the
 service's own answer — it routes every query through a throwaway container (or the host network, once
@@ -155,11 +169,22 @@ Then, in order, stopping on the first failure:
    means loaded. Otherwise `npm run db:up && npm run db:load`, then
    `npm run award:load && npm run nes:load && npm run rules:load` — and note that
    none of those `npm run` scripts source `.env` on their own (there is no
-   dotenv here); `export $(grep -v '^#' .env | xargs)` or equivalent first, or
-   `DATABASE_URL is not set` is the result.
+   dotenv here); load it in the same Bash call as the script
+   (`set -a; . ./.env; set +a; npm run db:up && ...`), because an `export` from an
+   earlier call is gone, and `DATABASE_URL is not set` is the result.
 3. `npm run verify` passes.
 4. `npm test` passes. Record the test count in the state file. It is the baseline
-   the final run is compared against.
+   the final run is compared against. Follow `orchestrator/run-limits.md`
+   for every test, build and load command in this pipeline (a time limit, output
+   to a log under `.autofeature/logs/`, no `tail`, and `timeout: 600000` or
+   `run_in_background: true` on the Bash call):
+
+   ```bash
+   mkdir -p .autofeature/logs; git check-ignore -q .autofeature/logs || printf '.autofeature/logs/\n.autofeature/run-state/\n' >> "$(git rev-parse --git-path info/exclude)"
+   CI=1 timeout --signal=TERM --kill-after=15 30m npm test < /dev/null > .autofeature/logs/baseline-test.log 2>&1; echo "exit=$?"
+   ```
+
+   Read the end of the log afterwards. `exit=0` is a pass.
 
 4b. **Snapshot every award already mapped**, and commit the result before a line
    of the new award is written:
@@ -193,7 +218,8 @@ Then, in order, stopping on the first failure:
    ```bash
    git worktree add --detach /tmp/pre "<commit before the last mapping began>"
    psql_query "CREATE DATABASE award_baseline"          # a second, isolated database
-   # in the worktree, with DATABASE_URL pointing at award_baseline:
+   # in the worktree, with DATABASE_URL pointing at award_baseline
+   # (set it in the SAME Bash call as each npm run below, it does not carry over):
    #   npm run db:schema && npm run db:load && npm run award:load \
    #     && npm run nes:load && npm run rules:load
    # then run the same matrix through the OLD engine and diff the two files
@@ -458,7 +484,9 @@ has the list). After each file:
 npm run rules:load && npm run closure -- <CODE> && npm test
 ```
 
-and record the new balance.
+and record the new balance. The suite inside that chain is a slow command, so run the chain under
+`timeout`, into a log, with `timeout: 600000` on the Bash call, as `orchestrator/run-limits.md` sets out
+(the Step 0 example shows the form).
 
 **`npm test` is in that chain deliberately.** An earlier loop ran only
 `rules:load && closure`, and a mapping run pushed a commit with five failing
@@ -484,7 +512,7 @@ goes last and stamps `Pending:` or `By design:` on every residual.
 
 **Every `Pending:` says which existing channel will carry the fact it is waiting
 on** — `employee-facts`, a `RequiredInput` group, or neither. One sentence in the
-note. See `$AUTOFEATURE_HOME/awards/data-requirements.md`; it introduces no new
+note. See `${CLAUDE_PLUGIN_ROOT}/awards/data-requirements.md`; it introduces no new
 mechanism, because the service already has both channels and the product already
 renders both.
 
@@ -550,7 +578,7 @@ the clause it cites actually says — that's a different question, answered
 probabilistically rather than with a boolean, which is why it is its own step
 and not a ninth axis.
 
-Run `/autofeature:award-verify <CODE>` (`$AUTOFEATURE_HOME/awards/verify-workflow.md`
+Run `/autofeature:award-verify <CODE>` (`${CLAUDE_PLUGIN_ROOT}/awards/verify-workflow.md`
 has the mechanism: two agents independently re-derive each predicate-bearing row
 from its clause text alone, blind to what shipped and to each other, and a third
 argues the shipped row is wrong only where they disagree).
@@ -565,9 +593,14 @@ review pack rather than blocking on their own.
 ## Step 8: Closure run and review pack — HARD CHECKPOINT
 
 ```bash
-npm run rules:load && npm run verify && npm run closure -- <CODE> \
-  && npm run closure -- MA000004 && npm test && npm run typecheck
+mkdir -p .autofeature/logs; CI=1 timeout --signal=TERM --kill-after=15 30m bash -c \
+  'npm run rules:load && npm run verify && npm run closure -- <CODE> \
+  && npm run closure -- MA000004 && npm test && npm run typecheck' \
+  < /dev/null > .autofeature/logs/step8-closure.log 2>&1; echo "exit=$?"
 ```
+
+Read the end of the log afterwards, and handle `exit=124` or `exit=137` as `orchestrator/run-limits.md`
+says. Run it with `timeout: 600000`, or in the background if it is likely to take longer.
 
 Every axis zero, retail still accounted, the suite green and no fewer tests than
 the Step 0 baseline. **Anything else is not done**, and the report says which
@@ -724,7 +757,7 @@ authoritative. Do not proceed to Step 9 without the user's go-ahead.
 
 ## Step 9: Ship
 
-Follow `$AUTOFEATURE_HOME/adapted/feature-ship.md`. The branch
+Follow `${CLAUDE_PLUGIN_ROOT}/adapted/feature-ship.md`. The branch
 `award/<code-lowercase>` already exists from preflight; commits in the repo's
 voice (they explain what was found, not what was typed), PR body carrying the
 closure table and the refusal ledger. Attach the review pack.
@@ -772,17 +805,45 @@ staging tier — that's a real infra decision (a second Cloud SQL instance, a
 second Cloud Run service) for the user to make separately, not something this
 command provisions on its own.
 
+**Open the connection once.** Check that port 55433 is free first (`ss -ltn | grep ':55433 '`
+printing nothing). If something is already listening, report it and stop rather than start a second
+proxy on top of it. Then start the proxy as its own Bash call with `run_in_background: true`, not with a
+trailing `&`, so it is not tied to one call's shell:
+
 ```bash
 # From docs/deploy.md. Requires gcloud auth and access to the `rosterio` project.
 cloud-sql-proxy --token "$(gcloud auth print-access-token)" \
-  --port 55433 rosterio:australia-southeast1:rosterio-award &
-
-export DATABASE_URL="postgresql://award:$(gcloud secrets versions access latest \
-  --secret=compliance-database-url --project=rosterio | sed -E 's#.*://award:([^@]*)@.*#\1#')@127.0.0.1:55433/award"
+  --port 55433 rosterio:australia-southeast1:rosterio-award
 ```
 
-With `DATABASE_URL` pointing at the proxied connection, `scripts/lib/psql.sh`
-and every `npm run` script route to it automatically — nothing else changes.
+Wait for the port with a counted loop (about 2 minutes, `orchestrator/run-limits.md` section 2), not an
+open-ended one: `for i in $(seq 1 60); do (echo > /dev/tcp/127.0.0.1/55433) 2>/dev/null && { echo READY; break; }; [ "$i" = 60 ] && echo "NOT READY after 60 checks"; sleep 2; done`
+(pass `timeout: 600000` on the call).
+If it never opens, report that and stop. Stop the proxy yourself when this step is finished.
+
+**Then, every Bash call in this step that touches the database begins with this block, written out in
+full each time.** The proxy outlives the call, but `DATABASE_URL` does not, and a call that runs without
+it falls back to the LOCAL database and reports on that. That is how production once came to be reported
+as verified from local data. The block sets the address inside the call, prints which host it is about to
+use (the host only, never the password), and stops the call if it is not the proxy:
+
+```bash
+cd "<service path>" || exit 1
+set -a; [ -f .env ] && . ./.env; set +a      # first, so the line below wins over any local DATABASE_URL
+PW=$(gcloud secrets versions access latest --secret=compliance-database-url --project=rosterio \
+  | sed -E 's#.*://award:([^@]*)@.*#\1#')
+[ -n "$PW" ] || { echo "STOP: could not read the production secret"; exit 1; }
+export DATABASE_URL="postgresql://award:${PW}@127.0.0.1:55433/award"; unset PW
+DB_HOST=$(printf '%s' "$DATABASE_URL" | sed -E 's#^[a-z]+://[^@]*@([^/?]+).*#\1#')
+echo "PRODUCTION step: database host is $DB_HOST (expected 127.0.0.1:55433)"
+[ "$DB_HOST" = "127.0.0.1:55433" ] || { echo "STOP: not the production proxy address"; exit 1; }
+source scripts/lib/psql.sh
+```
+
+If the call stops, nothing after the block ran. Fix the cause and re-run the call. Never carry on
+against whatever database is at hand. With the block above in the same call, `scripts/lib/psql.sh` and
+every `npm run` script route to the proxied database, and nothing else changes. Do not assume a variable
+from one of these calls is still set in the next one.
 
 **Order is load-bearing: data first, image second.** A new column is ADDITIVE, so
 the image already running tolerates it; the new image cannot run without it.
@@ -793,6 +854,8 @@ the two steps.
    `schema-load.sh` sees `instrument` and exits 0 with "Nothing to build", and
    `rules:load` only touches `rule_*` rows. Every capability approved at Step 4
    has a file in `db/migrations/` and this is where it lands.
+
+   Start this call with the production block above, then:
 
    ```bash
    for f in db/migrations/*.sql; do
@@ -807,7 +870,11 @@ the two steps.
    would have failed on the first priced shift.
 
 2. `npm run db:remote` — schema (skips, correctly), migrations, workbooks, award
-   text, NES text, then every award's rules.
+   text, NES text, then every award's rules. This is a long script: the production block, then
+   `timeout --signal=TERM --kill-after=15 20m npm run db:remote < /dev/null > .autofeature/logs/db-remote.log 2>&1; echo "exit=$?"`
+   (create `.autofeature/logs` first), with `timeout: 600000` or `run_in_background: true` on the call
+   and the log read afterwards, per `orchestrator/run-limits.md`. If it times out, report it and do not
+   run it again blind.
 
    **Not `rules:load` alone.** `award-text.sql` replaces each rule's hand-typed
    `clause_text` with the award's own words out of `fwc_clause`, and `fwc_clause`
@@ -820,15 +887,23 @@ the two steps.
    other award or any employer's `rate_override`/`declaration` data.
 2. `npm run verify` — must be clean against the remote database, same as
    local. A pass locally is not evidence of a pass remotely; the workbooks or
-   award text loaded there may not be what was tested against.
+   award text loaded there may not be what was tested against. Production block first,
+   in the same call.
 3. `/autofeature:award-verify <CODE>` — re-run against the remote database.
    Not optional and not assumed-same-as-local: this is the same "don't trust,
-   check" principle applied to the promotion boundary itself.
+   check" principle applied to the promotion boundary itself. Tell it, when you
+   run it, that this is a PRODUCTION run: every Bash call it makes must begin with
+   the production block above in place of its local connect line, and its first
+   call must print the host line and show `127.0.0.1:55433`. A run whose output
+   shows any other host, or no host line, did not check production and does not
+   count.
 4. `npm run closure -- MA000004` (and any other previously-mapped award) —
    confirm nothing else regressed. The remote database may be on a different
-   workbook release than local.
+   workbook release than local. Production block first, in the same call.
 
-5. **Deploy the image**, last, per `docs/deploy.md`. Any capability from Step 4
+5. **Deploy the image**, last, per `docs/deploy.md`. Wait for it with a counted
+   loop of at most 10 minutes, not an open-ended one (`orchestrator/run-limits.md`
+   section 2). Any capability from Step 4
    is engine code, and until this runs the deployed service is the previous one —
    reading new rows with old logic, which is exactly the direction that is safe
    and exactly why the order is this way round.

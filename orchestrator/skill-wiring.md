@@ -12,18 +12,18 @@ The autofeature pipeline invokes other installed skills at specific phases. This
 
 | Skill | Phase | Mode | Purpose |
 |-------|-------|------|---------|
-| `Plan` (subagent) | Step 3 | always | Owns the technical planning so the orchestrator's context stays clean |
-| `Explore` (subagent) | Step 2 | always | Owns context gathering (grep/glob/file scans) for the same reason |
-| `frontend-design` (skill) | Step 5 | when UI is added | Generates polished, non-generic UI for new components |
-| `security-review` (skill) | Step 7 | when scope hits security triggers | Real security audit beyond the inline checklist |
-| `simplify` (skill) | Step 7 | after Step 7 fixes | Final pass for reuse, quality, and dead code |
-| `autofeature:patterns` (command) | Steps 2, 5, 7 + ship | when `.autofeature/patterns.md` exists | Repo coding canon — specialists receive it (Canonical overrides sampling), review diff-checks against it, ship writes back new decisions |
+| `Plan` (subagent) | Step 5a | always | Drafts the technical plan as text so the orchestrator's context stays clean (read-only: the orchestrator writes it into the brief) |
+| `Explore` (subagent) | Step 2a | always | Owns context gathering (grep/glob/file scans) for the same reason |
+| `frontend-design` (skill) | Step 7a | when UI is added | Generates polished, non-generic UI for new components |
+| `security-review` (skill) | Step 9b | when scope hits security triggers | Real security audit beyond the inline checklist |
+| `simplify` (skill) | Step 9d | after Step 9c fixes | Final pass for reuse, quality, and dead code |
+| `autofeature:patterns` (command) | Steps 2a, 5b, 7b, 9b2 + ship (10a) | when `.autofeature/patterns.md` exists | Repo coding canon — specialists receive it (Canonical overrides sampling), review diff-checks against it, ship writes back new decisions |
 
 Note: `Plan` and `Explore` are built-in subagent_types invoked via the `Agent` tool. `frontend-design`, `security-review`, `simplify` are user-invocable skills invoked via the `Skill` tool.
 
 **Model tier:** every `Agent({...})` below carries a `model:` per `model-tiers.md` (active profile BALANCED — floor Sonnet, Opus via the Model Plan escalation rules). Skills and the orchestrator loop run on the session model, so run the command on Sonnet for the cheapest pass.
 
-## Step 2: Explore agent for context gathering
+## Step 2a: Explore agent for context gathering
 
 Replaces manual grep/glob in the orchestrator's main context.
 
@@ -43,9 +43,12 @@ Agent({
 })
 ```
 
-## Step 3: Plan subagent for technical planning
+## Step 5a: Plan subagent for technical planning
 
-Replaces the orchestrator drafting the plan inline.
+Replaces the orchestrator drafting the plan inline. The `Plan` agent is read-only: it cannot write
+files or ask the user anything. It returns the plan and its open questions as text. The orchestrator
+writes the plan into the Feature Brief under `## Implementation Plan` and puts the questions to the
+user (CHECKPOINT) or answers them with the recommended answer (AUTOMATED).
 
 ```
 Agent({
@@ -64,11 +67,13 @@ Agent({
     - Step 3c: Shadow Path Testing
     - Step 3d: Observability Checklist
     - Step 4: Performance Review
-    Append to the same Feature Brief file. Return only a 5-line summary of decisions made."
+    You cannot write files or ask the user anything. Return the full Implementation Plan as text,
+    then a 5-line summary of decisions made, then an 'Open questions' list (each with your
+    recommended answer)."
 })
 ```
 
-## Step 5: frontend-design skill for new UI
+## Step 7a: frontend-design skill for new UI
 
 When the feature creates new components or pages (not just tweaks existing), invoke `frontend-design` BEFORE the implementation specialists wire up the data layer. This way the implementer has a real component shape to plug into, and the result avoids generic AI aesthetics.
 
@@ -84,7 +89,7 @@ Skill({
 
 Skip this for: pure data-display tweaks, admin-only screens where polish is not required, single-component edits.
 
-## Step 7: security-review skill
+## Step 9b: security-review skill
 
 Invoke when ANY of these is true:
 - Feature touches auth, sessions, tokens, refresh flow
@@ -102,9 +107,9 @@ Skill({
 })
 ```
 
-Run it AFTER the inline review fan-out (Critical/Informational/Testing/Design/DX agents) but BEFORE applying fixes — so its findings are in the same triage queue.
+Run it WHILE the inline review fan-out runs (Critical/Informational/Testing/Design/DX agents) and BEFORE applying fixes — so its findings are in the same triage queue.
 
-## Step 7: simplify skill (after fixes)
+## Step 9d: simplify skill (after fixes)
 
 Run AFTER all review fixes have been applied. Final pass for:
 - Code that could reuse an existing helper
@@ -120,34 +125,34 @@ Skill({
 
 Skip in `micro` scope tier — overkill for tiny changes.
 
-## Steps 2 / 7 / ship: repo coding canon (autofeature:patterns)
+## Steps 2a / 5b / 7b / 9b2 / 10a: repo coding canon (autofeature:patterns)
 
 `.autofeature/patterns.md` is the per-repo convention canon maintained by `/autofeature:patterns`
 (census → establish → enforce; methodology in `adapted/feature-patterns-audit.md`). It exists to fix
 the amplifier problem: "match the repo" makes specialists replicate whichever variant they sample,
 which in a drifted repo is usually the deprecated majority. Three pipeline hooks, all keyed on
-`PATTERNS_FILE` recorded during the Step 2 context scan:
+`PATTERNS_FILE` recorded during the Step 2a context scan:
 
-1. **Step 2 (context):** the Explore scan returns `.autofeature/patterns.md` + its DRAFT/ACTIVE
+1. **Step 2a (context):** the Explore scan returns `.autofeature/patterns.md` + its DRAFT/ACTIVE
    status as convention item #1.
-2. **Steps 5+7 (design + implement):** every specialist spawn appends the line
+2. **Steps 5b + 7b (design + implement):** every specialist spawn appends the line
    `Patterns file: [path] ([status]) — Canonical/Banned decisions override repo sampling; delegate
    to its canonical-helper registry; where silent, match the repo.`
-3. **Step 7 (review):** run the diff conformance check alongside security-review, findings into the
+3. **Step 9b2 (review):** run the diff conformance check alongside security-review, findings into the
    same triage queue (DRAFT canon → advisory/INFO):
 
 ```
 Skill({ skill: "autofeature:patterns", args: "check" })
 ```
 
-4. **Ship:** write-back — a run that made a new convention decision appends it to patterns.md in
+4. **Ship (Step 10a):** write-back — a run that made a new convention decision appends it to patterns.md in
    the same PR (additions only; changing an existing Canonical is flagged `⚖` in the PR body).
 
 No patterns.md in the repo → all four hooks skip silently; optionally suggest running
 `/autofeature:patterns` once at the end of the run. `establish` mode is never invoked from the
 pipeline — canon decisions are User Sovereignty territory.
 
-## Order of operations within Step 7
+## Order of operations within Step 9
 
 ```
 1. Spawn parallel review agents (Critical / Info / Testing / Design / DX)
@@ -161,6 +166,8 @@ pipeline — canon decisions are User Sovereignty territory.
 8. Invoke simplify skill (skip for micro tier)
 9. Re-run test-runner one more time if simplify made changes
 ```
+
+Steps 8 and 9 are limited rounds: review, fix, re-test is capped at 2 rounds and simplify at 1, counted in the checkpoint `## Limits` block. See `orchestrator/run-limits.md`; every brief to an agent that runs tests says "follow `orchestrator/run-limits.md`".
 
 ## Skills NOT invoked (intentionally)
 

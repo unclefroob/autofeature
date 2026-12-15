@@ -52,7 +52,10 @@ Send the Mac session, in this order:
 
 **Never gate 2 on a deployed API.** The Mac has every repo. A local API is about
 two minutes of work (`.dev-mongo.mjs` + `CATALOG_SYNC_ON_BOOT=on` +
-`<FEATURE>_SEED_ON_BOOT=on`), and the simulator is pointed at it with the launch
+`<FEATURE>_SEED_ON_BOOT=on`; the exact two-call start, with every setting on the
+command itself, is in the local API snippet in `ritchies.md` Step 8, and the
+wait for it to come up has a 2-minute deadline from `orchestrator/run-limits.md`
+section 2), and the simulator is pointed at it with the launch
 argument `-api_base_url http://127.0.0.1:3100` — `APIConfig` reads that
 UserDefaults key first, so no rebuild, and the simulator reaches the host's
 localhost directly.
@@ -123,6 +126,9 @@ Send ONE message containing:
   the device and XCUITest for the UI, and **no screen control** — no computer-use, no pointer, no
   clicking coordinates, no screenshot-then-click. See Step 4 for why, and say it plainly; a session
   told only "test it on the simulator" will often reach for the screen.
+- **The time limits.** Tell the Mac session to follow `orchestrator/run-limits.md` if it has the
+  plugin, otherwise state them: a build or test run gets a limit and goes to a log file with its
+  exit code reported, simulator boot waits at most 5 minutes, and anything it starts it stops.
 - **An explicit invitation to report blockage**: "a `blocked because X` reply is far more useful to
   me than silence."
 
@@ -504,10 +510,14 @@ drag and capture during the hold.
 ## Learnings this skill exists to encode
 
 - **A project-named session is not a machine.** Match on hardware in the name, or ask.
-- **Cross-session delivery can fail silently in both directions.** Reports sent may never arrive. If
-  several messages go unanswered, suspect the channel rather than the recipient, tell the user
-  plainly that nothing has been received, and offer the fallback: they can run the four commands
-  themselves with a `!` prefix and the output lands directly in the conversation.
+- **Cross-session delivery can fail silently in both directions.** Reports sent may never arrive.
+  The deadline for a reply from the Mac session is **20 minutes** from the message that asked for
+  the compile result (`orchestrator/run-limits.md` section 2), counted from the send time, not
+  judged by feel. When it passes with nothing received, treat the channel as dead: do not resend
+  in a loop (one nudge at most, and only if something about the brief changed), tell the user
+  plainly that nothing has been received and what the verdict stands at (`never compiled`, or
+  `compile-checked only` if a type-check ran), and offer the fallback: they can run the four
+  commands themselves with a `!` prefix and the output lands directly in the conversation.
 - **Never write down a peer's result you have not received.** If the user asks whether it passed and
   nothing has arrived, the answer is "nothing has reached me", not a plausible summary.
 - **Check the house pattern before flagging a risk.** Actor-isolation on an `@Observable` store looks
@@ -528,7 +538,8 @@ drag and capture during the hold.
   that only polls the endpoint it wants cannot tell "not deployed yet" from
   "service is down" — both are non-200, and it will sit there reporting progress
   about a dead service. Poll login (or any known-good route) alongside the thing
-  you are waiting for. This was found the hard way: a green deploy, a watch
+  you are waiting for. The wait is counted and ends at 10 minutes (`orchestrator/run-limits.md`
+  section 2), then you report. This was found the hard way: a green deploy, a watch
   patiently waiting, and the whole API 503 for several minutes.
 - **Deployment is not a merge.** A client feature calling a new endpoint is untestable until the API
   is actually deployed. Probe it: an existing route unauthenticated returns **401**, a route that

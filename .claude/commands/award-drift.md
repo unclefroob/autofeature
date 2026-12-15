@@ -10,6 +10,8 @@ allowed-tools:
   - Read
   - Write
   - Edit
+  - Skill
+  - Workflow
 ---
 
 # AutoFeature — Award Drift Check
@@ -54,7 +56,14 @@ done
 cd "$SVC"
 source scripts/lib/psql.sh
 cp "data/raw/award-text-<CODE>.json" /tmp/award-text-<CODE>-before.json
+pwd    # note this service path
 ```
+
+**Every Bash call is a fresh shell.** `SVC` and the `source` above are gone by the next call; only the
+working directory carries over. So each later call that runs SQL begins with
+`cd "<service path>" && source scripts/lib/psql.sh`, and one that runs an `npm run` script that needs
+`DATABASE_URL` loads `.env` in the same call (`set -a; . ./.env; set +a`). This command works on the local
+database only; a check of the deployed one is promotion, under `award-map` Step 9.5.
 
 Every SQL step below uses `psql_query "<sql>"` from that file, never a bare `psql` invocation — there is
 deliberately no `psql` binary assumed on this machine; see `award-verify.md` Step 1 for why.
@@ -64,10 +73,12 @@ If that file doesn't exist, this award was never fetched — nothing to diff aga
 ## Step 2: Re-fetch and diff
 
 ```bash
-npm run award:fetch -- <CODE>
+mkdir -p .autofeature/logs; git check-ignore -q .autofeature/logs || printf '.autofeature/logs/\n.autofeature/run-state/\n' >> "$(git rev-parse --git-path info/exclude)"
+timeout --signal=TERM --kill-after=15 10m npm run award:fetch -- <CODE> < /dev/null > .autofeature/logs/award-fetch.log 2>&1; echo "exit=$?"
 ```
 
-This overwrites `data/raw/award-text-<CODE>.json` with today's version. Compare:
+(The first line creates the log folder and keeps it out of git. A fetch that hits the limit is reported, not retried in a loop; see
+`orchestrator/run-limits.md`.) This overwrites `data/raw/award-text-<CODE>.json` with today's version. Compare:
 
 ```bash
 python3 - <<'PY'
@@ -175,7 +186,7 @@ the full history for a fresh database to have it. For each affected row, in the 
    `rule_coverage` note to say so and when.
 
 Then `npm run rules:load` (which deletes and reconstructs from the files — now correctly holding both
-the old and new rows) and run `/autofeature:award-verify <CODE> clauses: <the affected list>`, scoped to
+the old and new rows; run it under `timeout`, into a log, as `orchestrator/run-limits.md` sets out) and run `/autofeature:award-verify <CODE> clauses: <the affected list>`, scoped to
 the **new** rows only (Step 2 of that command already filters `operative_to IS NULL`, so the closed
 historical rows are left alone rather than re-litigated).
 

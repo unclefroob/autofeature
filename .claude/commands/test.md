@@ -25,8 +25,8 @@ allowed-tools:
   - TaskCreate
   - TaskUpdate
   - Monitor
-  - mcp__trello__get_card_details
-  - mcp__trello__add_comment_to_card
+  - mcp__trello__get_card
+  - mcp__trello__add_comment
 ---
 
 # AutoFeature Test — Live Acceptance Driver
@@ -38,23 +38,22 @@ browser, or mobile in a simulator/emulator — logs in, walks each flow, and wri
 It complements, and does **not** replace, the headless suite (`agents/test-runner.md` / autofeature
 Step 8). This one clicks the actual buttons.
 
-## $AUTOFEATURE_HOME
+Time limits, waits and retry caps follow `orchestrator/run-limits.md`; the methodology file applies
+them to servers, emulators and builds.
 
-```bash
-# Files ship with the plugin — prefer its root; fall back to an explicit home or dev clone.
-for _d in "$AUTOFEATURE_HOME" "${CLAUDE_PLUGIN_ROOT}" "$HOME/dev/autofeature"; do
-  [ -n "$_d" ] && [ -d "$_d/adapted" ] && { AUTOFEATURE_HOME="$_d"; break; }
-done
-```
+## Plugin files
 
-If no candidate resolves (none contains `adapted/`), abort with:
-`AutoFeature methodology files not found. They ship with the plugin — reinstall it, or for a dev clone set AUTOFEATURE_HOME=/path/to/autofeature.`
+The plugin's files are in `${CLAUDE_PLUGIN_ROOT}`. That path is filled in when this command loads, so
+nothing has to be run to find it. A file read from that folder may still call it `$AUTOFEATURE_HOME`, or
+show an unfilled `CLAUDE_PLUGIN_ROOT` placeholder. Both mean the path above. Neither is a shell
+variable, so write the path out in any shell command that needs it.
+
 
 ---
 
 ## Step 1: Resolve target, scope & credentials
 
-Read `$AUTOFEATURE_HOME/adapted/feature-test.md` and follow **Step 1**. Parse from the arguments
+Read `${CLAUDE_PLUGIN_ROOT}/adapted/feature-test.md` and follow **Step 1**. Parse from the arguments
 (all optional): platform (`web`/`ios`/`android`, auto-detected from the stack if absent), target
 (`url:` / mobile build), scope (`whole` / `branch` / named flows / `manifest:`), and credentials
 (`creds:` / a gitignored `.autofeature/test-credentials.local` / env).
@@ -63,7 +62,7 @@ Read `$AUTOFEATURE_HOME/adapted/feature-test.md` and follow **Step 1**. Parse fr
 the report, or commit a credential; redact to `••••` everywhere; refuse a non-gitignored creds file.
 
 **Credentials mint a session; they are never typed.** Chrome refuses password fields, so read
-`$AUTOFEATURE_HOME/adapted/browser-session.md` and check its three preconditions here — non-production
+`${CLAUDE_PLUGIN_ROOT}/adapted/browser-session.md` and check its three preconditions here — non-production
 target, fixture credentials only, no real person's password. A production target or a human's real
 credential means rung 5 (the user authenticates in their own browser), not a blocked run.
 
@@ -76,11 +75,13 @@ Echo what you're about to test so the user can correct course before driving.
 Confirm the right driving surface is connected for the chosen platform (these MCP tools are deferred —
 load them via ToolSearch as feature-test.md Step 3 describes):
 
-- **Web** → Claude-in-Chrome MCP: `ToolSearch({ query: "claude-in-chrome", max_results: 30 })`, then
-  `list_connected_browsers`. If no browser is connected, ask the user to open Chrome with the Claude
-  extension. (Local build with no server → Claude Preview MCP instead.) Don't degrade to desktop
+- **Web** → Claude-in-Chrome MCP (`mcp__claude-in-chrome__*`): `ToolSearch({ query: "claude-in-chrome", max_results: 30 })`,
+  then `tabs_context_mcp`. If no browser is connected, ask the user to open Chrome with the Claude
+  extension. (Local build with no server → start the dev server per feature-test.md and drive it the
+  same way; the preview tools `mcp__Claude_Preview__*` or the DevTools connector
+  `mcp__chrome-devtools__*` are alternatives where installed.) Don't degrade to desktop
   computer-use — it can't reach the page's JS, which is what the session ladder runs on.
-- **iOS** → `xcrun simctl` available (and the `ios-simulator` skill if installed) for lifecycle +
+- **iOS** → `xcrun simctl` available (there is no `ios-simulator` MCP server) for lifecycle +
   `ToolSearch({ query: "computer-use", max_results: 30 })` → `request_access` for **Simulator** for input.
 - **Android** → `adb`/`emulator` on PATH + computer-use access for the emulator window.
 
@@ -91,7 +92,7 @@ If the required driver isn't available for the chosen platform, surface it and o
 
 ## Step 3: Derive the plan, drive, and report
 
-Continue following `$AUTOFEATURE_HOME/adapted/feature-test.md`:
+Continue following `${CLAUDE_PLUGIN_ROOT}/adapted/feature-test.md`:
 
 - **Step 2 (Build the plan):** review what was built — use the Test Manifest as the spine if one
   exists (`.autofeature/tests/*.md` — format in `feature-test-manifest.md`), and **always** also map

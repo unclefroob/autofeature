@@ -1,6 +1,6 @@
 ---
 status: CUSTOM
-description: Live acceptance-testing methodology for /autofeature:test. Derives its own test plan by reviewing what was built (Test Manifest + code + running surface — a plan is NOT given), then DRIVES the real app like a user — web in a browser (Chrome MCP), or a mobile app in a simulator/emulator (ios-simulator skill / adb + computer-use) — establishing a session WITHOUT typing a password (browser-session.md's rung ladder), walking each flow, and reporting per-flow PASS/FAIL/BLOCKED with screenshots + console/network errors. Complements agents/test-runner.md (which runs HEADLESS unit/integration/e2e suites); this drives the LIVE app. Advisory — hands failures off to /autofeature, never auto-fixes.
+description: Live acceptance-testing methodology for /autofeature:test. Derives its own test plan by reviewing what was built (Test Manifest + code + running surface — a plan is NOT given), then DRIVES the real app like a user — web in a browser (Chrome MCP), or a mobile app in a simulator/emulator (`xcrun simctl` / adb + computer-use) — establishing a session WITHOUT typing a password (browser-session.md's rung ladder), walking each flow, and reporting per-flow PASS/FAIL/BLOCKED with screenshots + console/network errors. Complements agents/test-runner.md (which runs HEADLESS unit/integration/e2e suites); this drives the LIVE app. Advisory — hands failures off to /autofeature, never auto-fixes.
 ---
 
 # Feature Test — Live Acceptance Driver
@@ -137,11 +137,11 @@ main loop. Capture evidence with discipline (below). Per flow, record a verdict:
 ### Web — Chrome MCP
 
 Load: `ToolSearch({ query: "claude-in-chrome", max_results: 30 })`. Key tools:
-`list_connected_browsers`, `navigate`, `find`, `read_page` / `get_page_text`, `form_input`,
+`tabs_context_mcp`, `navigate`, `find`, `read_page` / `get_page_text`, `form_input`,
 `computer` (click/type/screenshot), `file_upload`, `read_console_messages`, `read_network_requests`,
 `tabs_create_mcp`.
 
-1. **Connect:** `list_connected_browsers`. If none, ask the user to open Chrome with the Claude
+1. **Connect:** `tabs_context_mcp` (shows the tabs and whether a browser is connected). If none, ask the user to open Chrome with the Claude
    extension (do **not** fall back to desktop computer-use for a browser — it's read-only there).
 2. **Establish a session once — do not type a password.** Chrome refuses password fields, so
    `form_input` into `#password` no longer completes and a login step built on it blocks every
@@ -161,54 +161,131 @@ Load: `ToolSearch({ query: "claude-in-chrome", max_results: 30 })`. Key tools:
    500 in the network log is a **FAIL**.
 5. **Screenshot** at each flow's key checkpoint and on any failure (`computer` screenshot action).
 
-> Local build with no running server? Use the **Claude Preview** MCP
-> (`ToolSearch({ query: "preview", max_results: 30 })` → `preview_start` on the dev command, then
-> `preview_navigate`/`preview_click`/`preview_fill`/`preview_screenshot`/`preview_console_logs`/
-> `preview_network`) instead of Chrome MCP. Whatever you use to start it, this is a process you must
-> account for in **Step 4.5** below.
+> Local build with no running server? Start the dev server yourself (see **Starting and stopping
+> what a step needs** below) and drive it with Chrome MCP. Where the preview tools are installed
+> (`mcp__Claude_Preview__*`, load with `ToolSearch({ query: "Claude_Preview", max_results: 30 })`)
+> they can start and drive the app instead, and the DevTools connector (`mcp__chrome-devtools__*`:
+> `new_page`, `navigate_page`, `take_snapshot`, `take_screenshot`, `click`, `fill`,
+> `list_console_messages`, `list_network_requests`) can drive it when the Chrome extension is not
+> connected. Whatever you use to start a server, it is a process you must account for in **Step 4.5**.
+
+### Starting and stopping what a step needs
+
+Every Bash call is a fresh shell. A variable set in one call (a process id, a port, a folder) is
+gone in the next, and only the working directory carries over. So anything a later step must stop
+is recorded **in a file**, and every step reads what it needs from the file. Follow
+`orchestrator/run-limits.md` sections 1 and 2.
+
+Keep the records in `.autofeature/run-state/` (kept out of git by the one-line exclude step in
+run-limits section 1; create it with `mkdir -p`). One file per
+thing: `devserver.pgid`, `metro.pgid`, `emulator.pgid`, `simulator.booted` (holds the device name).
+A file exists only for something **this run started**. Something already running has no file, so
+teardown leaves it alone.
+
+**Start a server (port check, own process group, log, record):**
+
+```bash
+mkdir -p .autofeature/run-state .autofeature/logs
+PORT=5173
+if curl -sf -m 2 "http://127.0.0.1:$PORT" > /dev/null; then
+  echo "REUSE: something already serves :$PORT, not starting another"
+else
+  setsid <dev command> < /dev/null > .autofeature/logs/devserver.log 2>&1 &
+  echo $! > .autofeature/run-state/devserver.pgid   # setsid makes the pid the group id
+fi
+```
+
+If the port answers and you did not start it, reuse it and write no file. If the port is taken but
+does not answer like the app, report it and stop. Never start on top of it.
+
+**Wait until ready (counted, 2 minutes, in its own call, with `timeout: 600000` on that call):**
+
+```bash
+for i in $(seq 1 60); do curl -sf -m 2 http://127.0.0.1:5173 > /dev/null && { echo READY; break; }; [ "$i" = 60 ] && echo "NOT READY after 60 checks"; sleep 2; done
+```
+
+If `READY` was not printed: take the last 30 lines of `.autofeature/logs/devserver.log`, stop what
+this step started (the teardown below), mark the flows **BLOCKED (app would not start)**, and
+report. Retry once at most, and only after changing something.
+
+**Stop it (same step, even on FAIL or BLOCKED):**
+
+```bash
+[ -f .autofeature/run-state/devserver.pgid ] && { kill -TERM -- "-$(cat .autofeature/run-state/devserver.pgid)" 2>/dev/null; sleep 3; kill -KILL -- "-$(cat .autofeature/run-state/devserver.pgid)" 2>/dev/null; rm -f .autofeature/run-state/devserver.pgid; }
+```
+
+If the process id file is lost but a port is known, find the owner with `ss -ltnp "sport = :<port>"`
+and stop only that, and only if the log shows this run started it.
+
+On a Mac there is no `setsid` and no `ss`. Start the server as its own Bash call with
+`run_in_background: true`, stop it by stopping that background task, and find a port's owner with
+`lsof -nP -iTCP:<port> -sTCP:LISTEN`.
 
 ### iOS — simulator + computer-use
 
-Lifecycle via `xcrun simctl` (or the **`ios-simulator`** skill if available —
-`Skill({ skill: "ios-simulator", args: "boot + install + launch <build> on <device>" })` — it wraps
-these); **input** via computer-use on the Simulator window.
+Lifecycle via `xcrun simctl` (there is also an `ios-simulator` skill, which wraps these commands,
+if installed; there is no MCP server of that name); **input** via computer-use on the Simulator window.
 
-1. **Boot + launch the app:**
+1. **Boot + launch the app** (each block is its own Bash call, so state goes in files):
    ```bash
    xcrun simctl list devices available | grep -i iphone        # pick a booted/available device
-   # record whether the device was ALREADY booted — only a device you boot is yours to shut down
-   xcrun simctl list devices | grep "iPhone 15" | grep -q Booted && WAS_BOOTED=1 || WAS_BOOTED=0
-   xcrun simctl boot "iPhone 15" 2>/dev/null; open -a Simulator
-   # Expo:        npx expo run:ios            (or press i against a running `expo start`)
-   # bare RN:     npx react-native run-ios
-   # native:      xcodebuild -scheme <S> -destination 'platform=iOS Simulator,name=iPhone 15' build
-   #              && xcrun simctl install booted <built.app> && xcrun simctl launch booted <bundle-id>
+   # only a device you boot is yours to shut down: record it in a file, not a variable
+   mkdir -p .autofeature/run-state
+   if xcrun simctl list devices | grep "iPhone 15" | grep -q Booted; then echo "already booted, leave it";
+   else xcrun simctl boot "iPhone 15" && echo "iPhone 15" > .autofeature/run-state/simulator.booted; fi
+   open -a Simulator
+   # wait for boot, deadline 5 minutes (run-limits section 2); pass timeout: 600000 on this Bash call
+   for i in $(seq 1 150); do xcrun simctl list devices | grep "iPhone 15" | grep -q Booted && { echo BOOTED; break; }; sleep 2; done
    ```
-   If the app won't build/launch → flows are **BLOCKED (app would not launch)**; capture the build
-   error tail (not the full log). If you started a Metro/Expo bundler for this, note its PID — it's a
-   process you must account for in **Step 4.5**.
+   Build and install with a limit and a log, run once, never watch mode, with `timeout: 600000` on
+   the Bash call (or `run_in_background: true` for a build that may run longer; the build limit is
+   20 minutes):
+   ```bash
+   # Expo:        CI=1 timeout --kill-after=15 20m npx expo run:ios < /dev/null > .autofeature/logs/ios-build.log 2>&1; echo "exit=$?"
+   # bare RN:     CI=1 timeout --kill-after=15 20m npx react-native run-ios < /dev/null > .autofeature/logs/ios-build.log 2>&1; echo "exit=$?"
+   # native:      CI=1 timeout --kill-after=15 20m xcodebuild -scheme <S> -destination 'platform=iOS Simulator,name=iPhone 15' build < /dev/null > .autofeature/logs/ios-build.log 2>&1; echo "exit=$?"
+   #              then: xcrun simctl install booted <built.app> && xcrun simctl launch booted <bundle-id>
+   ```
+   If the app won't build/launch (or boot misses its deadline) → flows are **BLOCKED (app would not
+   launch)**; report the last 30 lines of the log (not the full log) and stop what you started. If
+   you started a Metro/Expo bundler for this, use the same pattern as the dev server above (port
+   check first, `setsid`, process group in `.autofeature/run-state/metro.pgid`, counted wait for
+   its port); it is a process you must account for in **Step 4.5**.
 2. **Grant input access:** computer-use needs the Simulator —
    `ToolSearch({ query: "computer-use", max_results: 30 })` then `request_access` for **Simulator**
    (native app → full tier: clicks + typing allowed).
 3. **Drive:** `screenshot` → locate the control → `left_click` at its coordinates → `type` for text
    fields → `scroll` for lists. Re-`screenshot` to confirm each expected state. (If `idb` or Maestro
    is installed, you may use them for taps instead — note which you used.)
-4. **Logs:** `xcrun simctl spawn booted log stream --level=error` (or the Metro/Expo console for RN)
-   — extract only the failing lines for the flow.
+4. **Logs:** bound the stream so it ends by itself, for example
+   `timeout 20 xcrun simctl spawn booted log stream --level=error > .autofeature/logs/ios-flow.log`
+   (or read the Metro/Expo log under `.autofeature/logs/` for RN), then extract only the failing
+   lines for the flow.
 
 ### Android — emulator + computer-use
 
-1. **Boot + install:**
+1. **Boot + install** (separate Bash calls, so state goes in files):
    ```bash
-   adb devices | grep -q device$ && WAS_RUNNING=1 || WAS_RUNNING=0   # an emulator already up is not yours to kill
-   [ "$WAS_RUNNING" = 0 ] && { emulator -list-avds && emulator -avd <avd> -no-snapshot & EMU_PID=$!; }
-   adb wait-for-device
-   # Expo:    npx expo run:android
-   # bare RN: npx react-native run-android
+   # an emulator already up is not yours to kill: only write the file when this run starts one
+   mkdir -p .autofeature/run-state .autofeature/logs
+   if adb devices | grep -q 'device$'; then echo "already running, leave it";
+   else emulator -list-avds; setsid emulator -avd <avd> -no-snapshot < /dev/null > .autofeature/logs/emulator.log 2>&1 &
+        echo $! > .autofeature/run-state/emulator.pgid; fi
+   ```
+   Wait for boot with a deadline of 5 minutes, in its own call with `timeout: 600000`, not a bare `adb wait-for-device`:
+   ```bash
+   for i in $(seq 1 150); do [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && { echo BOOTED; break; }; sleep 2; done
+   ```
+   Build and install once with a limit and a log (build limit 20 minutes, `timeout: 600000` on the
+   Bash call or `run_in_background: true`):
+   ```bash
+   # Expo:    CI=1 timeout --kill-after=15 20m npx expo run:android < /dev/null > .autofeature/logs/android-build.log 2>&1; echo "exit=$?"
+   # bare RN: CI=1 timeout --kill-after=15 20m npx react-native run-android < /dev/null > .autofeature/logs/android-build.log 2>&1; echo "exit=$?"
    # apk:     adb install -r <app>.apk && adb shell am start -n <pkg>/<activity>
    ```
-   Won't build/launch → **BLOCKED**; capture the error tail. If you started the emulator or a
-   Metro/Expo bundler, keep `$EMU_PID`/its PID — it's a process you must account for in **Step 4.5**.
+   Won't boot or build/launch → **BLOCKED**; report the last 30 lines of the log. If you started the
+   emulator or a Metro/Expo bundler, its process group is in `.autofeature/run-state/` (use the dev
+   server pattern for the bundler) and it is a process you must account for in **Step 4.5**.
 2. **Drive:** computer-use `request_access` for the emulator window, then `screenshot` →
    `left_click` / `type` / `scroll`. (Or `adb shell input tap x y` / `input text` as an alternative —
    note which you used.)
@@ -220,7 +297,8 @@ these); **input** via computer-use on the Simulator window.
   in the report. Inline (show) only the few that demonstrate a failure.
 - **Never dump full logs.** Extract the specific failing console line / network entry / stack top
   (≤5 lines) per failure. This mirrors `test-runner.md`'s "keep logs out of context" rule.
-- Bound any raw output with `tail`/`grep`.
+- Bound any raw output with `tail`/`grep` on a finished log file. Never pipe a slow command through
+  them (see `orchestrator/run-limits.md` section 1).
 
 ---
 
@@ -263,22 +341,27 @@ workaround) · **medium** (degraded) · **low** (cosmetic). Credentials are `•
 
 ## Step 4.5: Tear down what you started
 
-Before Step 3 started anything (dev server, Preview MCP session, Metro/Expo bundler, iOS Simulator
-device, Android emulator), it should have checked whether that thing was already running and noted the
-answer. Now act on it:
+Every Bash call is a fresh shell, so teardown cannot rely on a variable set earlier. It reads the
+files in `.autofeature/run-state/` that Step 3 wrote (see **Starting and stopping what a step
+needs**). A file there means this run started the thing. No file means it was already running
+before this run, and it belongs to the user.
 
-- **Stop only what this run started.** A dev server/bundler/simulator/emulator that was already up
-  before Step 3 touched it belongs to the user's own work — leave it running.
-- **Stop everything you did start**, even on FAIL/BLOCKED — teardown is not conditional on a clean run:
-  - Web dev server or Preview MCP session you started: kill the PID you recorded, or call the tool's
-    matching stop (`preview_stop` if the Preview MCP exposes one).
-  - Metro/Expo bundler you started: kill its PID.
-  - iOS Simulator device you booted (`$WAS_BOOTED=0`): `xcrun simctl shutdown <device>`.
-  - Android emulator you started (`$WAS_RUNNING=0`): kill `$EMU_PID`.
-- **When in doubt, don't guess — check first**, the same way Step 3 checked before starting: a `kill`
-  on a PID you didn't record, or a blind `pkill -f node`, can take out something unrelated the user is
-  running. If you lost track of what you started, say so in the report's Notes rather than killing
-  broadly.
+- **Stop only what this run started.** A dev server, bundler, simulator or emulator with no file in
+  `.autofeature/run-state/` is the user's own work. Leave it running.
+- **Stop everything you did start**, even on FAIL/BLOCKED. Teardown is not conditional on a clean run.
+  One call, reading the files:
+  ```bash
+  for f in devserver metro emulator; do
+    [ -f .autofeature/run-state/$f.pgid ] && { g=$(cat .autofeature/run-state/$f.pgid); kill -TERM -- "-$g" 2>/dev/null; sleep 3; kill -KILL -- "-$g" 2>/dev/null; rm -f .autofeature/run-state/$f.pgid; }
+  done
+  [ -f .autofeature/run-state/simulator.booted ] && { xcrun simctl shutdown "$(cat .autofeature/run-state/simulator.booted)"; rm -f .autofeature/run-state/simulator.booted; }
+  ```
+  - A preview-tool session you started: call the tool's matching stop if it has one.
+  - Then confirm: check the ports you used (`ss -ltn "sport = :<port>"`) no longer answer.
+- **When in doubt, don't guess.** If a file is missing but you think you started something, find the
+  owner of its port (`ss -ltnp "sport = :<port>"`) and stop that one process only if the log shows
+  this run started it. Never a blind `pkill -f node`. If you lost track of what you started, say so
+  in the report's Notes rather than killing broadly.
 
 This is the same discipline as the Gradle/Kotlin daemons a build leaves behind: a process spawned to
 answer one question should not go on drawing memory after the question is answered.
@@ -327,7 +410,7 @@ Stop and ask (AskUserQuestion) when:
   highest rung `browser-session.md` supports and verify identity twice before driving. An
   unconfirmed session is BLOCKED, never a walked flow.
 - **Report, don't fix.** Hand failures to `/autofeature`.
-- **Right tool per surface.** Web → Chrome MCP (or Claude Preview for local builds); native sim/emulator
+- **Right tool per surface.** Web → Chrome MCP (or the preview tools / DevTools connector where installed); native sim/emulator
   → computer-use for input + simctl/adb for lifecycle. Don't pixel-hunt a web app, don't expect Chrome
   MCP to drive a simulator.
 

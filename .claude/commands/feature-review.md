@@ -19,17 +19,13 @@ This is **not** the whole-product audit — for gaps & broken flows across the p
 `/autofeature:product-review`. This is **not** the pre-ship code review either. It's design advice,
 before you build.
 
-## $AUTOFEATURE_HOME
+## Plugin files
 
-```bash
-# Files ship with the plugin — prefer its root; fall back to an explicit home or dev clone.
-for _d in "$AUTOFEATURE_HOME" "${CLAUDE_PLUGIN_ROOT}" "$HOME/dev/autofeature"; do
-  [ -n "$_d" ] && [ -d "$_d/adapted" ] && { AUTOFEATURE_HOME="$_d"; break; }
-done
-```
+The plugin's files are in `${CLAUDE_PLUGIN_ROOT}`. That path is filled in when this command loads, so
+nothing has to be run to find it. A file read from that folder may still call it `$AUTOFEATURE_HOME`, or
+show an unfilled `CLAUDE_PLUGIN_ROOT` placeholder. Both mean the path above. Neither is a shell
+variable, so write the path out in any shell command that needs it.
 
-If `$AUTOFEATURE_HOME` doesn't exist, abort with:
-`AutoFeature methodology repo missing. Expected at $AUTOFEATURE_HOME.`
 
 ---
 
@@ -63,7 +59,7 @@ advice will be stack-general, and continue.
 
 ## Step 3: Run the feature-review workflow
 
-Read `$AUTOFEATURE_HOME/adapted/feature-advice.md` and invoke the **Workflow** tool with the script
+Read `${CLAUDE_PLUGIN_ROOT}/adapted/feature-advice.md` and invoke the **Workflow** tool with the script
 it contains, passing:
 
 ```

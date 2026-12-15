@@ -6,7 +6,7 @@ status: CUSTOM
 
 # Scope Gate
 
-The orchestrator runs this **after Step 1 (mode select) and before Step 2 (interrogation)**. Its job: classify the feature so we don't spawn 5 specialists for a one-line config tweak.
+The orchestrator runs this **in Step 3, after Step 2 (interrogation) and before Step 4 (cross-repo detection)**. Its job: classify the feature so we don't spawn 5 specialists for a one-line config tweak.
 
 ## Why
 
@@ -18,8 +18,8 @@ Read the feature request. Pick the smallest tier that honestly fits.
 
 | Tier | Definition | Fan-out |
 |------|------------|---------|
-| **micro** | One file edited. No new tests beyond touching existing ones. No schema, no route, no UI surface added. | None. Linear flow in main context. Skip Steps 3 (Plan agent), 5 fan-out, 7 review fan-out. Still run tests + ship. |
-| **single-layer** | Backend-only OR frontend-only. New endpoint OR new screen, but not both. Single repo. | One specialist agent (the matching architect). Plan agent for Step 3. Single review pass. |
+| **micro** | One file edited. No new tests beyond touching existing ones. No schema, no route, no UI surface added. | None. Linear flow in main context. Skip Step 4.5 (product review), Step 5a (Plan agent), Step 5b fan-out and Step 9a review fan-out. Still run tests + ship. |
+| **single-layer** | Backend-only OR frontend-only. New endpoint OR new screen, but not both. Single repo. | One specialist agent (the matching architect). Plan agent in Step 5a. Single review pass. |
 | **cross-stack** | Backend + frontend in the same repo (full-stack monorepo, or a project with both `server/` and `client/`). | 2-3 specialists in parallel (backend architect + frontend architect, plus mongo-data-modeler if schema work). API contract handled inline by orchestrator (no broker needed for one repo). Full review fan-out. |
 | **cross-repo** | Touches `*-api` AND one or more `*-mobile` / `*-app` / `*-desktop` / `*-cms` / `*-website` siblings. | All relevant architects in parallel + `api-contract-broker` + `mongo-data-modeler` if schema. Coordinated branches. Full review fan-out per repo. |
 

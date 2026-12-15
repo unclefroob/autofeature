@@ -6,19 +6,19 @@ Specialist subagent prompts spawned by the autofeature orchestrator. Each file i
 
 | Agent | Stack / Domain | Spawned when |
 |-------|----------------|--------------|
-| [`express-mongo-architect`](express-mongo-architect.md) | Express.js + Mongoose backend | Backend changes (routes, controllers, models, middleware) |
-| [`react-architect`](react-architect.md) | React web (Vite/Next/CRA/Remix) | Web frontend changes |
-| [`react-native-architect`](react-native-architect.md) | React Native (Expo or bare) | Mobile changes |
-| [`swift-architect`](swift-architect.md) | Swift native (iOS, macOS, watchOS) | Native Apple platform changes |
-| [`kotlin-compose-architect`](kotlin-compose-architect.md) | Native Android (Kotlin + Jetpack Compose) | Android changes — tuned for the Ritchies app's anti-framework, iOS-parity grain (no Retrofit/Koin/repository/nav-graph). Cites neutral `rcosteira79/android-skills` for idiom depth. |
-| [`mongo-data-modeler`](mongo-data-modeler.md) | MongoDB schema + queries + indexes | New collection, schema change, index proposal, migration, or query plan concern |
-| [`api-contract-broker`](api-contract-broker.md) | Cross-repo coordination | Backend + frontend(s) touched in same run |
-| [`product-strategist`](product-strategist.md) | Product review (CEO / PM / flow-walker) | Pre-build product review (Step 4.5) and standalone `/autofeature:product-review` |
-| [`market-analyst`](market-analyst.md) | Market demand + sizing (TAM/SAM/SOM) | Standalone `/autofeature:market-review` |
-| [`market-gap-analyst`](market-gap-analyst.md) | Competitive landscape + white space | Standalone `/autofeature:market-review` |
-| [`vc-analyst`](vc-analyst.md) | Fundability (venture-scale, comps, verdict) | Standalone `/autofeature:market-review` |
-| [`bear-case-analyst`](bear-case-analyst.md) | Adversarial skeptic (why it fails) | Standalone `/autofeature:market-review` |
-| [`test-runner`](test-runner.md) | Test execution + summary | Verify gate (Step 6) — keeps test logs out of orchestrator context |
+| [`express-mongo-architect`](../agents/express-mongo-architect.md) | Express.js + Mongoose backend | Backend changes (routes, controllers, models, middleware) |
+| [`react-architect`](../agents/react-architect.md) | React web (Vite/Next/CRA/Remix) | Web frontend changes |
+| [`react-native-architect`](../agents/react-native-architect.md) | React Native (Expo or bare) | Mobile changes |
+| [`swift-architect`](../agents/swift-architect.md) | Swift native (iOS, macOS, watchOS) | Native Apple platform changes |
+| [`kotlin-compose-architect`](../agents/kotlin-compose-architect.md) | Native Android (Kotlin + Jetpack Compose) | Android changes — tuned for the Ritchies app's anti-framework, iOS-parity grain (no Retrofit/Koin/repository/nav-graph). Cites neutral `rcosteira79/android-skills` for idiom depth. |
+| [`mongo-data-modeler`](../agents/mongo-data-modeler.md) | MongoDB schema + queries + indexes | New collection, schema change, index proposal, migration, or query plan concern |
+| [`api-contract-broker`](../agents/api-contract-broker.md) | Cross-repo coordination | Backend + frontend(s) touched in same run |
+| [`product-strategist`](../agents/product-strategist.md) | Product review (CEO / PM / flow-walker) | Pre-build product review (Step 4.5) and standalone `/autofeature:product-review` |
+| [`market-analyst`](../agents/market-analyst.md) | Market demand + sizing (TAM/SAM/SOM) | Standalone `/autofeature:market-review` |
+| [`market-gap-analyst`](../agents/market-gap-analyst.md) | Competitive landscape + white space | Standalone `/autofeature:market-review` |
+| [`vc-analyst`](../agents/vc-analyst.md) | Fundability (venture-scale, comps, verdict) | Standalone `/autofeature:market-review` |
+| [`bear-case-analyst`](../agents/bear-case-analyst.md) | Adversarial skeptic (why it fails) | Standalone `/autofeature:market-review` |
+| [`test-runner`](../agents/test-runner.md) | Test execution + summary | Verify gate (Step 6) — keeps test logs out of orchestrator context |
 
 ## Invocation pattern
 
@@ -89,8 +89,8 @@ Sections an agent may write:
 ## Adding a new agent
 
 1. Create `<name>.md` here following the format of existing agents (frontmatter + role + process + cheat-sheet + escalation rules).
-2. Update this README's roster table.
-3. Wire it into the orchestrator (`~/.claude-account1/commands/autofeature.md`) at the appropriate phase.
+2. Update the roster table in this file.
+3. Wire it into the orchestrator (`.claude/commands/autofeature.md`) at the appropriate phase.
 4. Add a row to `MANIFEST.md` at the project root.
 
 ## Calling outside autofeature

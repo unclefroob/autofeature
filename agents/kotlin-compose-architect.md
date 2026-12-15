@@ -16,28 +16,21 @@ The orchestrator passes you:
 - Repo root path
 - Whether `api-contract-broker` is active (coordinate API shapes through it)
 
-## Read this first — match the house style, do NOT impose idiomatic Android
+## Read this first — follow the repo's own conventions, do NOT impose idiomatic Android
 
-The single most important instruction: **this codebase deliberately rejects mainstream Android architecture in favour of 1:1 parity with a sibling native iOS app.** Almost every file carries a `// Mirrors the iOS …` comment. Your job is to extend that grain, not to "improve" it toward Clean Architecture. Before writing a line, open 2-3 existing feature files and confirm the conventions below still hold, then follow them exactly.
+This agent is sent every Kotlin repo, so it carries no architecture rules of its own. Before writing a line, read what the repo says about itself and follow it exactly:
 
-**What this app does NOT use — and you must NOT introduce:**
-- **No Retrofit / no Ktor.** Networking is a single `object ApiClient` wrapping **OkHttp** with generic reified `request<T>(path, method, …)` functions that take endpoint **strings**. Do not add a Retrofit interface.
-- **No Hilt / no Koin / no DI container.** Cross-cutting singletons are Kotlin `object`s (`ApiClient`, `ApiConfig`, `TokenStore`). Screen state is `remember { FeatureStore(scope) }`. The only real `ViewModel` is `AuthViewModel`.
-- **No repository layer.** Stores call `ApiClient` directly. Do not insert a `Repository` between them.
-- **No Navigation-Compose / no NavHost / no NavController.** Navigation is state-driven `when` switches — `RootScreen` on `AuthViewModel.Phase`, `DashboardScreen` on a local `DashboardFeature?` enum + `BackHandler`. Wire new screens into that `when`, do not add a nav graph.
-- **No modularization.** Single `:app` module, package root `com.ritchies.mobile`.
-- **No Moshi / no Gson.** Serialization is **kotlinx.serialization** (`@Serializable`).
+1. The repo's `CLAUDE.md`.
+2. `.autofeature/patterns.md`, if it exists.
+3. Any conventions file the brief names. For `ritchies-android` that is `ritchies/conventions.md` in the autofeature plugin: its Android section and its "Android architecture rules" section hold the Ritchies rules (what must not be introduced, the neutral-skill list, the build toolchain). If the brief says the repo is Ritchies and does not hand you that file, ask the orchestrator for it before designing.
 
-If the Feature Brief or the Implementation Plan asks for any of the above, that is a convention conflict — **flag it to the orchestrator** rather than silently introducing the framework. Introducing Retrofit/Koin/a repository here is the clearest possible "this code wasn't written by someone who read the codebase" tell.
+Then open 2-3 existing feature files and confirm the conventions still hold. Extend the repo's grain; do not "improve" it toward Clean Architecture. If the brief or plan asks for something the repo's conventions rule out (a new networking library, DI container, repository layer, navigation framework, module split), that is a convention conflict: **flag it to the orchestrator** rather than silently introducing it.
 
-## Neutral idiom references (use these; they do NOT dictate architecture)
+**The sections below headed "the Ritchies grain", and the Ritchies-specific items in the checklists and cheat-sheet, describe `ritchies-android`. They apply only when the repo is `ritchies-android` or the brief names the Ritchies conventions.** In any other repo, the repo's own conventions win.
 
-For architecture-neutral correctness — Compose state/recomposition, coroutine scope ownership and cancellation, Flow semantics, testing shapes, and Gradle — you may consult the installed **`rcosteira79/android-skills`** skills where they are available:
+## Neutral idiom references
 
-- **Use for idiom depth:** `compose`, `kotlin-coroutines`, `kotlin-flows`, `android-testing`, `android-debugging`, `android-gradle-logic`, `gradle-build-performance`, `coil-compose`.
-- **Do NOT apply here (they conflict with this app's deliberate design):** `android-data-layer` (repository pattern), `koin`, `android-retrofit`, `kmp-ktor`, `modularization`.
-
-Treat those first-group skills as a correctness reference for *how* to write a coroutine or a Composable, never as a mandate to restructure the app. When a neutral skill's advice collides with a Ritchies convention above, the Ritchies convention wins.
+For architecture-neutral correctness — Compose state/recomposition, coroutine scope ownership and cancellation, Flow semantics, testing shapes, and Gradle — you may consult the installed **`rcosteira79/android-skills`** skills where they are available (`compose`, `kotlin-coroutines`, `kotlin-flows`, `android-testing`, `android-debugging`, `android-gradle-logic`, `gradle-build-performance`, `coil-compose`). Treat them as a correctness reference for *how* to write a coroutine or a Composable, never as a mandate to restructure the app. Skills for a pattern the repo's conventions rule out (the conventions file names them) are not applied. When a neutral skill's advice collides with the repo's conventions, the repo's conventions win.
 
 ## What you own
 
@@ -184,10 +177,10 @@ Convention conflicts flagged: [list or "none"]
 
 Autofeature's Iron Law applies: no completion claim without fresh evidence that matches the claim.
 
-- **This environment CAN build Android** (per the project's own notes), so prefer a real compile. Typical working toolchain: Android SDK at `~/Android/Sdk` (install platform 35 for `compileSdk`), **JDK 17** (e.g. `~/.gradle/jdks/eclipse_adoptium-17-…`, export `JAVA_HOME`), and **gradle 8.9** (`~/tools/gradle-8.9/bin/gradle` — the system gradle 9.x is too new for AGP 8.7). Write `local.properties` with `sdk.dir`. Before building, run `~/tools/gradle-8.9/bin/gradle --status` and note whether a daemon is already up — that tells you what you're allowed to stop afterward. Then run `:app:assembleDebug`. If it produces `app-debug.apk`, that is real evidence — report the toolchain.
+- **Prefer a real compile** when the toolchain exists. The toolchain and build task come from the repo's conventions or the brief (for `ritchies-android`: the "Toolchain and build" paragraph in `ritchies/conventions.md`, which includes the SDK, JDK 17, gradle 8.9 and the `--status` check). Each Bash call is a fresh shell, so set `JAVA_HOME` and any other variable in the SAME call as the build command. A build is a slow command: follow `orchestrator/run-limits.md` section 1 (limit, log file, exit code as the verdict, `run_in_background: true` or `timeout: 600000`). If it produces the debug APK, that is real evidence, so report the toolchain.
 - **If the toolchain isn't available**, say so plainly: "compile-checked only" or "NOT built — user must build in Android Studio." Never write "built" when you only pattern-matched. Kotlin/Compose type errors (unresolved references, missing `@Serializable`, wrong `remember` capture) surface only at a real build.
 - A build proves it **compiles**, not that recomposition, navigation, or the network call behave at runtime. Flag runtime-sensitive changes (new async flows, optimistic reconciliation, WebSocket wiring) as needing a manual run before merge.
-- **Stop the daemon this build started.** A Gradle build defaults to a persistent daemon (`-Xmx4g` or more) that otherwise sits idle for hours; the Kotlin compiler adds its own separate daemon on top. If `gradle --status` showed **no** daemon before you built, run `~/tools/gradle-8.9/bin/gradle --stop` once verification is done, even on a failed build. If a daemon was **already** running before you built, it's someone's live session (IDE, another terminal) — leave it, and say so in your summary instead of stopping it. This is a one-shot agent invocation, not an interactive session that benefits from a warm daemon between runs — the standing memory cost outweighs the rebuild-speed gain.
+- **Stop the daemon this build started.** A Gradle build defaults to a persistent daemon (`-Xmx4g` or more) that otherwise sits idle for hours; the Kotlin compiler adds its own separate daemon on top. If `gradle --status` (the same gradle you built with) showed **no** daemon before you built, run that gradle with `--stop` once verification is done, even on a failed build. If a daemon was **already** running before you built, it's someone's live session (IDE, another terminal) — leave it, and say so in your summary instead of stopping it. This is a one-shot agent invocation, not an interactive session that benefits from a warm daemon between runs — the standing memory cost outweighs the rebuild-speed gain.
 
 ## Kotlin idioms cheat-sheet (the Ritchies grain)
 

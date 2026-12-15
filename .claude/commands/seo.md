@@ -23,23 +23,21 @@ allowed-tools:
   - Skill
   - TaskCreate
   - TaskUpdate
-  - mcp__netlify__list_sites
-  - mcp__netlify__get_site
-  - mcp__netlify__list_site_deploys
+  - mcp__netlify__netlify-project-services-reader
+  - mcp__netlify__netlify-deploy-services-reader
   - mcp__trello__add_card_to_list
   - mcp__trello__get_lists
 ---
 
 # AutoFeature SEO — Audit and Fix
 
-## $AUTOFEATURE_HOME
+## Plugin files
 
-```bash
-# Files ship with the plugin — prefer its root; fall back to an explicit home or dev clone.
-for _d in "$AUTOFEATURE_HOME" "${CLAUDE_PLUGIN_ROOT}" "$HOME/dev/autofeature"; do
-  [ -n "$_d" ] && [ -d "$_d/adapted" ] && { AUTOFEATURE_HOME="$_d"; break; }
-done
-```
+The plugin's files are in `${CLAUDE_PLUGIN_ROOT}`. That path is filled in when this command loads, so
+nothing has to be run to find it. A file read from that folder may still call it `$AUTOFEATURE_HOME`, or
+show an unfilled `CLAUDE_PLUGIN_ROOT` placeholder. Both mean the path above. Neither is a shell
+variable, so write the path out in any shell command that needs it.
+
 
 ---
 
@@ -67,8 +65,18 @@ git remote get-url origin 2>/dev/null
 If not a React project: warn that this command is optimised for React/Vite/Netlify but will still attempt a generic audit.
 
 **Netlify site detection:**
-Use `mcp__netlify__list_sites` to match the repo remote URL against `build_settings.repo_url`.
-If matched: set `HAS_NETLIFY=true`, `NETLIFY_SITE_ID`, `NETLIFY_SITE_URL`.
+Match this repo to a Netlify project. The connector no longer returns a project's repository, so
+match on what it does return:
+- If `.netlify/state.json` exists, its `siteId` is the project. Read it with
+  `mcp__netlify__netlify-project-services-reader` (`operation: "get-project"`, `params: { siteId }`).
+- Otherwise call the same tool with `operation: "get-projects"` and
+  `params: { projectNameSearchValue: "<repo name, or the name the repo's notes give>" }`, and compare each
+  result's `name` and `urls.primarySiteUrl` with the repo name and any site URL in `netlify.toml`,
+  the README or CLAUDE.md.
+- One clear match: record it. Several or none: ask which project (CHECKPOINT) or record
+  `HAS_NETLIFY=false` and say why (AUTOMATED). Never guess between two.
+
+If matched: set `HAS_NETLIFY=true`, `NETLIFY_SITE_ID` (the result's `id`), `NETLIFY_SITE_URL` (its `urls.primarySiteUrl`).
 If no `SITE_URL` was provided in args and `HAS_NETLIFY=true`: set `SITE_URL = NETLIFY_SITE_URL`.
 
 ---
@@ -90,8 +98,12 @@ Agent({
   description: "SEO codebase scan",
   subagent_type: "general-purpose",
   model: "sonnet",   // audit analysis — orchestrator/model-tiers.md
-  prompt: "Read and execute $AUTOFEATURE_HOME/adapted/feature-seo-audit.md — Steps 1 only (codebase scan, no live fetch).
+  prompt: "Read and execute ${CLAUDE_PLUGIN_ROOT}/adapted/feature-seo-audit.md — Step 1 (codebase scan)
+  and Step 3 (Netlify check), then the findings list and 'Code checklist' count from Step 4.
+  Do NOT run Step 2 (live fetch) or Step 5; the live check is done separately.
   Repo: [pwd]
+  HAS_NETLIFY: [true|false]  NETLIFY_SITE_ID: [id or none]
+  Follow ${CLAUDE_PLUGIN_ROOT}/orchestrator/run-limits.md.
   Return the full structured findings list with severity tags. Under 600 words."
 })
 ```
@@ -108,11 +120,16 @@ Skill({ skill: "claude-seo:seo-technical", args: SITE_URL })
 
 Skill({ skill: "claude-seo:seo-audit", args: SITE_URL })
   → Full crawl-based audit: up to 500 pages, 15 specialist subagents, health score
-  → Note: this is thorough and may take several minutes
+  → Note: this is thorough and may take several minutes. Never start a second crawl while one is
+    running. Waits follow ${CLAUDE_PLUGIN_ROOT}/orchestrator/run-limits.md section 2; if it will not
+    finish, report what the other two returned and say the crawl did not finish.
 
 Skill({ skill: "claude-seo:seo-page", args: SITE_URL })
   → Deep analysis of the homepage: on-page elements, content, meta, schema
 ```
+
+If the `claude-seo` skills are not installed, run Step 2 of `feature-seo-audit.md` (the plain
+WebFetch check of the live head, robots.txt and sitemap) in one more subagent in its place.
 
 If no SITE_URL: skip 3b. After the codebase scan, surface this message:
 > ⚠️ No live URL — codebase scan only. For a complete audit (what crawlers actually see), re-run with `url: https://yourdomain.com`. The most impactful issues (React SPA rendering, meta tag rendering) require a live URL to confirm.
@@ -121,7 +138,11 @@ If no SITE_URL: skip 3b. After the codebase scan, surface this message:
 
 Combine results from 3a and 3b. Deduplicate — if the same issue appears in both (e.g., "no sitemap"), merge into one finding. Mark source: `[code]` for codebase-only findings, `[live]` for crawl-only, `[both]` for confirmed in both.
 
-Save full merged report to `.autofeature/seo-audit-[YYYY-MM-DD].md`.
+Scores are defined once, in `feature-seo-audit.md` Step 4 "Scoring": the code checklist count
+(`N of 8`) from 3a, and the live 0-100 health score from `claude-seo:seo-audit` when 3b ran. Show
+both, labelled, and never merge them into one number.
+
+Save full merged report to `.autofeature/seo-audit-[YYYY-MM-DD].md` and set `SEO_AUDIT_PATH` to it.
 
 ### 3d. Show summary and offer next steps
 
@@ -143,12 +164,12 @@ Set `FIX_REQUEST = "Fix all critical and high SEO issues found in audit at [SEO_
 Show numbered list of critical + high findings. User selects one or more. Set `FIX_REQUEST = [selected issues]` and proceed to Step 4.
 
 **If C selected:**
-Proceed to Step 3c (Trello card creation).
+Proceed to Step 3e (Trello card creation).
 
 **If D selected:**
 Print the audit path and exit.
 
-### Step 3c: Create Trello Card (if selected)
+### Step 3e: Create Trello Card (if selected)
 
 Ask: "Which Trello list should I add this to?" — call `mcp__trello__get_lists` to show available lists on the active board.
 
@@ -176,7 +197,7 @@ Call `mcp__trello__add_card_to_list` with the formatted card. Confirm success. E
 
 ## Step 4 (FIX MODE): Implement SEO Improvements
 
-Run the full autofeature pipeline (`$AUTOFEATURE_HOME/.claude/commands/autofeature.md`) with:
+Run the full autofeature pipeline (`${CLAUDE_PLUGIN_ROOT}/.claude/commands/autofeature.md`) with:
 
 **Feature request:** `FIX_REQUEST` (from fix: arg or from audit selection) — append the
 `[skip-product-review]` marker so the pre-build product review (Step 4.5) doesn't run a CEO/PM pass
@@ -188,7 +209,7 @@ on an SEO tweak.
 - Skip `mongo-data-modeler` and `express-mongo-architect` — SEO is frontend only
 
 **Step 5 override (Technical Planning):**
-When spawning the Plan subagent, include: "This is an SEO improvement task. Consult `$AUTOFEATURE_HOME/agents/seo-architect.md` for stack-specific patterns."
+When spawning the Plan subagent, include: "This is an SEO improvement task. Consult `${CLAUDE_PLUGIN_ROOT}/agents/seo-architect.md` for stack-specific patterns."
 
 **Step 4a: Pre-implementation enrichment (before seo-architect runs)**
 
@@ -217,6 +238,7 @@ Agent({
   prompt: "[seo-architect.md content]
 
   Mode: implement
+  Follow ${CLAUDE_PLUGIN_ROOT}/orchestrator/run-limits.md for any test, build or server command.
   Feature Brief: [path]
   SEO Audit: [SEO_AUDIT_PATH or 'not available']
   Schema context: [SEO_SCHEMA_CONTEXT or 'not applicable']
@@ -253,7 +275,7 @@ Append to the PR body:
 [List of fixes applied — one line per issue resolved]
 
 ## Before/After
-- SEO health score (seo-audit): [N/100 → expected improvement]
+- Code checklist: [N of 8 → expected] (live 0-100 health score only if a live audit was run)
 - Issues resolved: [C critical, H high, M medium]
 
 ## Verify after deploy

@@ -14,6 +14,8 @@ status: ADAPTED
 
 Invoked when a bug is encountered during feature implementation, or when tests fail and the cause isn't obvious from the error message alone.
 
+Follow `orchestrator/run-limits.md` for every test, build or server command run while investigating (run once with a time limit into a log, no watch mode, stop what you start).
+
 ## Iron Law
 
 **NO FIXES WITHOUT ROOT CAUSE INVESTIGATION FIRST.**
@@ -113,11 +115,11 @@ Before writing ANY fix, verify your hypothesis.
 
 3. **If wrong:** Before forming the next hypothesis, search for the error message (sanitized — strip any PII, IPs, or proprietary data). Return to Phase 1. Do not guess.
 
-4. **3-strike rule:** If 3 hypotheses fail, **STOP**:
+4. **3-strike rule:** If 3 hypotheses fail, **STOP**. The cap is the one in `orchestrator/run-limits.md` section 3 (failed hypotheses for one failure: 3). Keep the count in the `## Limits` block of the checkpoint file, written before each new hypothesis is tried, so a summary or resume does not reset it. The same failure with the same message twice also stops (run-limits section 3), and a failure no code change can fix (missing host, secret, service or device) is reported as blocked, not investigated further. This holds in AUTOMATED mode, where "stop" means write state to the checkpoint and report.
 
    > 3 hypotheses tested, none match. This may be an architectural issue.
    >
-   > A) Continue — I have a new hypothesis: [describe]
+   > A) Continue (only if the user says so) — I have a new hypothesis: [describe]
    > B) Add logging and observe next occurrence
    > C) Escalate — needs someone who knows this area of the system
 

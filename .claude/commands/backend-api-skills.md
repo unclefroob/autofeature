@@ -27,23 +27,20 @@ One command for the shape of a backend API. It **audits** an existing backend ag
 
 This command supersedes `/autofeature:api-standards`, which is now a thin alias that forwards here with the Ritchies profile pre-selected. The refactor pipeline that used to live there is `fix` mode below, generalised past the one repo it was hard-wired to.
 
-## $AUTOFEATURE_HOME + the standard
+## Plugin files + the standard
 
-The methodology files ship with the plugin, so resolve the root from it:
+The plugin's files are in `${CLAUDE_PLUGIN_ROOT}`. That path is filled in when this command loads, so
+nothing has to be run to find it. A file read from that folder may still call it `$AUTOFEATURE_HOME`, or
+show an unfilled `CLAUDE_PLUGIN_ROOT` placeholder. Both mean the path above. Neither is a shell
+variable, so write the path out in any shell command that needs it.
 
-```bash
-# Files ship with the plugin — prefer its root; fall back to an explicit home or dev clone.
-for _d in "$AUTOFEATURE_HOME" "${CLAUDE_PLUGIN_ROOT}" "$HOME/dev/autofeature"; do
-  [ -n "$_d" ] && [ -d "$_d/adapted" ] && { AUTOFEATURE_HOME="$_d"; break; }
-done
-```
 
 Then read, in this order:
 
-1. **`$AUTOFEATURE_HOME/backend/api-standard.md`** — the layering law, the layer contracts, the violation catalogue (V1–V14), the verify gates. Authoritative.
-2. **`$AUTOFEATURE_HOME/backend/stack-profiles.md`** — detection, layer mapping per stack, command discovery.
-3. **`$AUTOFEATURE_HOME/backend/scaffold.md`** — only in `create` mode.
-4. **`$AUTOFEATURE_HOME/ritchies/conventions.md`** (API section) — only when the target is a Ritchies repo. It **adds** repo-specific rules (four-pillar RBAC, `catalog:sync`, grandfathered `auth/` + `chat/`); it does not replace the standard.
+1. **`${CLAUDE_PLUGIN_ROOT}/backend/api-standard.md`** — the layering law, the layer contracts, the violation catalogue (V1–V14), the verify gates. Authoritative.
+2. **`${CLAUDE_PLUGIN_ROOT}/backend/stack-profiles.md`** — detection, layer mapping per stack, command discovery.
+3. **`${CLAUDE_PLUGIN_ROOT}/backend/scaffold.md`** — only in `create` mode.
+4. **`${CLAUDE_PLUGIN_ROOT}/ritchies/conventions.md`** (API section) — only when the target is a Ritchies repo. It **adds** repo-specific rules (four-pillar RBAC, `catalog:sync`, grandfathered `auth/` + `chat/`); it does not replace the standard.
 5. **`<repo>/.autofeature/patterns.md`** if present — the repo's own canon **outranks** the standard on style, naming and helper choice.
 
 Do not paraphrase the standard from memory. Read the file — it changes.
@@ -86,8 +83,8 @@ Agent({
   description: "Backend API standard scan",
   subagent_type: "Explore",
   model: "sonnet",   // layering judgment, not enumeration — orchestrator/model-tiers.md
-  prompt: "Read $AUTOFEATURE_HOME/backend/api-standard.md (the layer contracts and the V1-V14
-  violation catalogue) and $AUTOFEATURE_HOME/backend/stack-profiles.md (the per-stack tells).
+  prompt: "Read ${CLAUDE_PLUGIN_ROOT}/backend/api-standard.md (the layer contracts and the V1-V14
+  violation catalogue) and ${CLAUDE_PLUGIN_ROOT}/backend/stack-profiles.md (the per-stack tells).
   Repo: [target]. Detected profile: [profile line from Step 0].
 
   Audit every domain against V1-V14, using the tells appropriate to THIS stack — `.find(`
@@ -139,18 +136,18 @@ Grep the existing service layer for logic the new domain needs — access resolu
 
 ## Step 6: Generate
 
-Spawn the stack's architect specialist — `express-mongo-architect` for Node. Read `$AUTOFEATURE_HOME/agents/express-mongo-architect.md` and inline it into the prompt.
+Spawn the stack's architect specialist — `express-mongo-architect` for Node. Read `${CLAUDE_PLUGIN_ROOT}/agents/express-mongo-architect.md` and inline it into the prompt.
 
 ```
 Agent({
   description: "Backend create — [domain]",
   subagent_type: "general-purpose",
   model: "sonnet",   // implementation — orchestrator/model-tiers.md
-  prompt: "[inlined $AUTOFEATURE_HOME/agents/express-mongo-architect.md]
+  prompt: "[inlined ${CLAUDE_PLUGIN_ROOT}/agents/express-mongo-architect.md]
 
   Mode: implement. Repo: [target]. Detected profile: [profile line].
-  Standard: [inlined $AUTOFEATURE_HOME/backend/api-standard.md]
-  Blueprint: [Blueprint A or B from $AUTOFEATURE_HOME/backend/scaffold.md]
+  Standard: [inlined ${CLAUDE_PLUGIN_ROOT}/backend/api-standard.md]
+  Blueprint: [Blueprint A or B from ${CLAUDE_PLUGIN_ROOT}/backend/scaffold.md]
   Patterns file: [repo .autofeature/patterns.md, if present — its Canonical entries OVERRIDE
     anything you would infer from sampling existing files]
   Reuse pass found: [what already exists that this domain must import, not re-implement]
@@ -198,10 +195,10 @@ Agent({
   description: "Backend refactor — [domain]",
   subagent_type: "general-purpose",
   model: "sonnet",   // behaviour-preserving refactor — orchestrator/model-tiers.md
-  prompt: "[inlined $AUTOFEATURE_HOME/agents/express-mongo-architect.md]
+  prompt: "[inlined ${CLAUDE_PLUGIN_ROOT}/agents/express-mongo-architect.md]
 
   Mode: REFACTOR — behaviour-preserving. Repo: [target]. Profile: [profile line].
-  Standard: [inlined $AUTOFEATURE_HOME/backend/api-standard.md]
+  Standard: [inlined ${CLAUDE_PLUGIN_ROOT}/backend/api-standard.md]
   Audit findings for this domain: [the V-IDs and file:line evidence from Step 3]
   Baseline: [pre-existing test count, green]
 

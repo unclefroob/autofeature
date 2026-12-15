@@ -29,7 +29,7 @@ cannot see the second case, and not because it is written carelessly — its own
 rows that exist, so a clause with no row is not a finding, it is not an input. A clean run of one is not
 a clean run of both.
 
-Read `$AUTOFEATURE_HOME/awards/clause-audit-workflow.md` in full before Step 5 — it has the Workflow
+Read `${CLAUDE_PLUGIN_ROOT}/awards/clause-audit-workflow.md` in full before Step 5 — it has the Workflow
 script verbatim and the reasoning for the two judgement rules that make the verdicts trustworthy. Do not
 re-derive the mechanism from scratch; invoke that script exactly as written.
 
@@ -73,13 +73,13 @@ intention, something outside any system's reach. *Was this agreement genuine* is
 that. *We never added the field* is not, and filing the second under the first is
 how a finite backlog stops being finite.
 
-## $AUTOFEATURE_HOME
+## Plugin files
 
-```bash
-for _d in "$AUTOFEATURE_HOME" "${CLAUDE_PLUGIN_ROOT}" "$HOME/dev/autofeature"; do
-  [ -n "$_d" ] && [ -d "$_d/awards" ] && { AUTOFEATURE_HOME="$_d"; break; }
-done
-```
+The plugin's files are in `${CLAUDE_PLUGIN_ROOT}`. That path is filled in when this command loads, so
+nothing has to be run to find it. A file read from that folder may still call it `$AUTOFEATURE_HOME`, or
+show an unfilled `CLAUDE_PLUGIN_ROOT` placeholder. Both mean the path above. Neither is a shell
+variable, so write the path out in any shell command that needs it.
+
 
 ## Args
 
@@ -103,7 +103,21 @@ done
 cd "$SVC"
 source scripts/lib/psql.sh
 mkdir -p /tmp/award-clause-audit
+pwd    # the absolute service path, needed again as `service:` in Step 5
+echo "database: ${DATABASE_URL:+$(printf '%s' "$DATABASE_URL" | sed -E 's#^[a-z]+://[^@]*@([^/?]+).*#\1#')}"    # host only, never the password
 ```
+
+**Every Bash call is a fresh shell.** `SVC`, anything `export`ed and the `source`
+above are gone by the next call; only the working directory carries over. So every later call that talks
+to the database (Step 2) starts with `cd "<service path>" && source scripts/lib/psql.sh`. Steps 3 and 4
+use only files and the working directory, so they need no database line. Calls that run `npm run` load
+`.env` in the same call.
+
+**Production runs.** When this is asked for against the deployed database, the local connect line is
+replaced, in EVERY Bash call that reads the database, by the production block in `award-map.md` Step 9.5.
+It sets `DATABASE_URL` inside the call, prints the host and stops unless the host is `127.0.0.1:55433`.
+The output must show that host line; a run whose output shows another host, or none, did not audit
+production and is reported as not done.
 
 **There is deliberately no `psql` binary assumed on this machine** — `scripts/lib/psql.sh` is the
 service's own answer to that, routing every query through a throwaway container (or the host network, if
@@ -220,6 +234,11 @@ grep -rEn '^\s*(describe|it)\(' test/ --include=*.test.ts \
   > /tmp/award-clause-audit/suites.tsv
 ```
 
+The citation loop above is the slow part (one search of `test/` and `src/` per clause, a few hundred in
+all). Run that call under `timeout --signal=TERM --kill-after=15 10m bash -c '...'` with `timeout: 600000`
+on the Bash call, as `orchestrator/run-limits.md` sets out. If it hits the limit, report it and do not
+write a half-built `cites.tsv` into the audit.
+
 `cl 15.7` and `clause 15.7` are the citation conventions this repo actually uses. The trailing
 `([^0-9A-Za-z.]|$)` is load-bearing: without it `cl 15.1` matches `cl 15.10` and the index reports a
 clause tested by a test about its neighbour.
@@ -294,7 +313,7 @@ Workflow({
   script: "<the Workflow script from awards/clause-audit-workflow.md, verbatim>",
   args: {
     award:   "<CODE>",
-    service: "<$SVC, absolute>",
+    service: "<the absolute service path printed by pwd in Step 1>",
     suites:  "/tmp/award-clause-audit/suites.tsv",
     groups:  <the array from the last command in Step 4>
   }

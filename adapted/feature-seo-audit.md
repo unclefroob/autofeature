@@ -7,6 +7,15 @@ description: SEO audit methodology for React/Vite/Netlify projects. Scans codeba
 
 Produces a prioritised SEO findings report for React/Vite/Tailwind sites deployed on Netlify.
 
+**How `.claude/commands/seo.md` uses this file** (so nothing here is dead):
+- Step 1 (codebase scan) and Step 3 (Netlify site check, only if a Netlify site was matched) run
+  together in one subagent (seo.md 3a). Step 4 turns their results into the code-scan findings list.
+- Step 2 (live site check) is the **fallback** for when the `claude-seo` skills are not installed.
+  When they are, seo.md 3b does the live analysis with them and Step 2 is skipped.
+- The next-steps menu (fix, pick one, Trello card, audit only) and the hand-off to the pipeline
+  live in seo.md 3d, not here.
+- Scores: see "Scoring" in Step 4. That is the one place that defines them.
+
 **Findings severity:**
 - 🔴 CRITICAL — prevents crawling or indexing right now
 - 🟡 HIGH — significant ranking impact, low effort to fix
@@ -137,9 +146,10 @@ grep -r 'canonical' src/ --include='*.tsx' --include='*.jsx' --include='*.html' 
 
 ---
 
-## Step 2: Live Site Check (if SITE_URL available)
+## Step 2: Live Site Check (fallback: only if SITE_URL is available and the `claude-seo` skills are not installed)
 
-Use WebFetch to check the actual deployed site. Fetch `<SITE_URL>` and inspect the raw HTML response.
+When `claude-seo:seo-technical`, `seo-audit` and `seo-page` are installed, seo.md 3b runs them
+instead and this step is skipped. Otherwise use WebFetch to check the actual deployed site. Fetch `<SITE_URL>` and inspect the raw HTML response.
 
 ```
 WebFetch({ url: SITE_URL, prompt: "Return the raw <head> section HTML. Do not truncate." })
@@ -163,16 +173,25 @@ WebFetch({ url: SITE_URL + '/sitemap.xml', prompt: "Return the first 500 chars."
 
 ## Step 3: Netlify MCP Check (if HAS_NETLIFY=true)
 
-Use Netlify MCP to read the site's configuration:
-- List environment variables — check if any SEO-relevant vars are set (e.g., `VITE_SITE_URL`, `VITE_API_URL`)
-- Check if the site has a custom domain configured (vs netlify.app subdomain)
-- Check recent deploy status (failed deploys may mean broken sitemap generation)
+seo.md passes `HAS_NETLIFY` and `NETLIFY_SITE_ID` into the subagent. If `HAS_NETLIFY` is not true,
+skip this step and say "Netlify site not matched" in the report. Otherwise read the project with
+`mcp__netlify__netlify-project-services-reader` (`operation: "get-project"`,
+`params: { siteId: NETLIFY_SITE_ID }`):
+- Check if the site has a custom domain configured (`urls.primarySiteUrl` is not a netlify.app address)
+- Check the current deploy's state (`currentDeploy`). For its detail, pass that deploy's id to
+  `mcp__netlify__netlify-deploy-services-reader` (`operation: "get-deploy"`). A failed deploy may mean
+  broken sitemap generation.
+- Check whether the repo's build config sets a site URL (`VITE_SITE_URL` in `netlify.toml` or the
+  repo's env files). Do not list or print the site's secret environment variables.
+
+Add each result to the findings list from Step 1 (a missing custom domain or a failed latest deploy
+is 🟢 MEDIUM, a failed deploy that stops the sitemap building is 🟡 HIGH).
 
 ---
 
 ## Step 4: Compile Findings
 
-Group findings by severity. For each finding, include:
+Group findings from Steps 1 and 3 (and Step 2 if it ran) by severity. For each finding, include:
 - What the issue is
 - Why it matters (one sentence)
 - Recommended fix (specific library or pattern for this stack)
@@ -197,34 +216,30 @@ Scanned: [timestamp]
 ⚪ LOW ([N] issues)
   ...
 
-SEO Score: [N/20 checks passing]
+Code checklist: [N of 8] areas clean (1a-1h)
 ```
+
+### Scoring
+
+There are two scores and they are never mixed.
+
+- **Code checklist** (this file): count the eight areas 1a to 1h. An area is "clean" when it has no
+  🔴 CRITICAL and no 🟡 HIGH finding. Report it as `N of 8`. This is the only score the codebase
+  scan produces, and it is the score that appears in the "Before/After" of a fix PR.
+- **Live health score** (0 to 100): comes only from `claude-seo:seo-audit` when a live URL was
+  audited (seo.md 3b). It is not computed here and is shown next to the code checklist, labelled
+  `live`, when it exists. If there was no live audit, say "not checked".
+
+The Lighthouse "SEO 90+" line in `agents/seo-architect.md`'s verify list is a manual after-deploy
+check, not an audit score.
 
 ---
 
-## Step 5: Fix Proposal
+## Step 5: Next steps (handled by seo.md)
 
-After showing the audit report, offer:
-
-```
-Found [N] SEO issues ([C] critical, [H] high priority).
-
-What would you like to do?
-
-A) Fix all critical + high issues in one autofeature run
-B) Fix a specific issue — [show numbered list]
-C) Generate a Trello card for the SEO work
-D) Audit only — no changes
-```
-
-**If A or B selected:**
-Construct a feature request string summarising the chosen fixes and hand off to the autofeature pipeline. Set:
-- `FEATURE_REQUEST` = "SEO improvements: [list of chosen fixes]"
-- `SEO_AUDIT_PATH` = path to the saved audit report (`.autofeature/seo-audit-[date].md`)
-- The SEO architect agent will be spawned as part of the implementation step
-
-**If C selected:**
-Format a Trello card description with the audit findings and post via `mcp__trello__add_card_to_list` (ask which list first).
+This file does not show a menu or start a fix. After the merged report is saved, seo.md 3d offers
+the choices (fix all critical and high, fix one, Trello card, audit only) and, for a fix, hands
+`FIX_REQUEST` and `SEO_AUDIT_PATH` to the pipeline and the SEO architect.
 
 ---
 

@@ -26,7 +26,7 @@ This command has been **superseded by `/autofeature:backend-api-skills`**, which
 
 ## What to do
 
-Read `$AUTOFEATURE_HOME/.claude/commands/backend-api-skills.md` and run it, with these defaults applied:
+Read `${CLAUDE_PLUGIN_ROOT}/.claude/commands/backend-api-skills.md` and run it, with these defaults applied:
 
 1. **Target:** prefer `ritchies-platform-api` — whether invoked from it or from a sibling directory.
 
@@ -38,7 +38,7 @@ Read `$AUTOFEATURE_HOME/.claude/commands/backend-api-skills.md` and run it, with
    [ -z "$API" ] && { echo "Run from ritchies-platform-api or its parent dir."; exit 1; }
    ```
 
-2. **Profile:** Ritchies. Read `$AUTOFEATURE_HOME/ritchies/conventions.md` (API section) **in addition to** `backend/api-standard.md` — it adds the repo-specific rules (four-pillar RBAC via `auth/resolver`, `auth/audit` on admin mutations, `catalog:sync` as a deploy step, `auth/` + `chat/` grandfathered as domain modules, CI gating on typecheck + jest + build).
+2. **Profile:** Ritchies. Read `${CLAUDE_PLUGIN_ROOT}/ritchies/conventions.md` (API section) **in addition to** `backend/api-standard.md` — it adds the repo-specific rules (four-pillar RBAC via `auth/resolver`, `auth/audit` on admin mutations, `catalog:sync` as a deploy step, `auth/` + `chat/` grandfathered as domain modules, CI gating on typecheck + jest + build).
 
 3. **Argument mapping** — this command's old grammar, translated:
 

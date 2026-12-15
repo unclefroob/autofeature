@@ -38,17 +38,13 @@ This is **product** review, not engineering review. For correctness/security/tes
 review inside `/autofeature`. To review just **one feature** you're considering (an opinion + how to
 build it) rather than the whole product, use `/autofeature:feature-review`.
 
-## $AUTOFEATURE_HOME
+## Plugin files
 
-```bash
-# Files ship with the plugin — prefer its root; fall back to an explicit home or dev clone.
-for _d in "$AUTOFEATURE_HOME" "${CLAUDE_PLUGIN_ROOT}" "$HOME/dev/autofeature"; do
-  [ -n "$_d" ] && [ -d "$_d/adapted" ] && { AUTOFEATURE_HOME="$_d"; break; }
-done
-```
+The plugin's files are in `${CLAUDE_PLUGIN_ROOT}`. That path is filled in when this command loads, so
+nothing has to be run to find it. A file read from that folder may still call it `$AUTOFEATURE_HOME`, or
+show an unfilled `CLAUDE_PLUGIN_ROOT` placeholder. Both mean the path above. Neither is a shell
+variable, so write the path out in any shell command that needs it.
 
-If `$AUTOFEATURE_HOME` doesn't exist, abort with:
-`AutoFeature methodology repo missing. Expected at $AUTOFEATURE_HOME.`
 
 ---
 
@@ -94,7 +90,7 @@ artifact).
 
 ## Step 3: Run the product-review workflow
 
-Read `$AUTOFEATURE_HOME/adapted/feature-product-review.md` and invoke the **Workflow** tool with the
+Read `${CLAUDE_PLUGIN_ROOT}/adapted/feature-product-review.md` and invoke the **Workflow** tool with the
 script it contains, passing:
 
 ```
@@ -140,7 +136,7 @@ D) Report only — no changes
 ## Step 5 (FIX MODE): Build the fix via the autofeature pipeline
 
 Hand `FIX_REQUEST` to the full autofeature pipeline
-(`$AUTOFEATURE_HOME/.claude/commands/autofeature.md`):
+(`${CLAUDE_PLUGIN_ROOT}/.claude/commands/autofeature.md`):
 
 - **Append `[skip-product-review]`** to the feature request so the pre-build product review
   (Step 4.5) does **not** recurse on a fix this review just generated.

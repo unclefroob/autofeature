@@ -1,5 +1,5 @@
 ---
-adapted-from: source/review.md, /run/media/ryan/Files/dev/autofeature/adapted/feature-review-checklist.md
+adapted-from: source/review.md, adapted/feature-review-checklist.md
 changes: |
   - Removed gstack bin references entirely
   - Removed {{PLACEHOLDERS}}
@@ -16,27 +16,37 @@ status: ADAPTED
 
 # Pre-Ship Code Review
 
-Review the diff against main for structural issues that unit tests don't catch. Fix-first — not read-only.
+Review the diff against the base branch for structural issues that unit tests don't catch. Fix-first — not read-only.
+
+When the pipeline runs this (`autofeature.md` Step 9a), the passes below run as separate agents in
+parallel. Run on its own, one reviewer can work through them in order. The checks are the same either way.
+
+## Base branch
+
+Repos differ (`main`, `master`, or `staging` for pull requests). Use the base-branch snippet from
+`$AUTOFEATURE_HOME/adapted/feature-ship.md` ("Base branch" section). Each Bash call is a fresh
+shell, so **paste the snippet at the top of every Bash call below that uses `$BASE`**. If it had to
+choose between `staging` and a default branch with nothing saying which, say which it picked and why.
 
 ---
 
 ## Step 1: Check branch
 
 ```bash
+# (base-branch snippet from feature-ship.md goes here)
 git branch --show-current
-git fetch origin main --quiet
-git diff origin/main --stat
+git diff "origin/$BASE" --stat
 ```
 
-If on main with no diff: stop — "Nothing to review."
+If on the base branch with no diff: stop — "Nothing to review."
 
 ---
 
 ## Step 2: Get the full diff
 
 ```bash
-git fetch origin main --quiet
-git diff origin/main
+# (base-branch snippet from feature-ship.md goes here)
+git diff "origin/$BASE"
 ```
 
 **Read the entire diff before flagging anything.** Do not flag issues already resolved in the diff.
@@ -45,9 +55,9 @@ git diff origin/main
 
 ## Step 3: Critical and Informational Pass
 
-Read `/run/media/ryan/Files/dev/autofeature/adapted/feature-review-checklist.md` and apply all categories against the diff:
+Read `$AUTOFEATURE_HOME/adapted/feature-review-checklist.md` and apply all categories against the diff:
 
-1. **Pass 1 (Critical):** SQL & Data Safety, Race Conditions, Security (Auth & Input), Injection Vectors, Cryptographic Issues, Secrets Exposure, Swift/Kotlin critical, Enum Completeness
+1. **Pass 1 (Critical):** Mongoose & Data Safety, SQL & Data Safety (only when the repo uses SQL), Race Conditions, Security (Auth & Input), Injection Vectors, Cryptographic Issues, Secrets Exposure, Swift/Kotlin critical, Enum Completeness
 2. **Pass 2 (Informational):** Node/TypeScript, React, React Native, Swift, Kotlin, Completeness Gaps, CI/CD
 3. **Testing Pass:** Missing negative-path tests, missing edge-case coverage, test isolation, flakiness risk, coverage gaps
 
@@ -57,11 +67,12 @@ For the Enum Completeness check: use Grep to find all consumers of sibling value
 
 ## Step 4: Design Pass (frontend only)
 
-Read `/run/media/ryan/Files/dev/autofeature/adapted/feature-design-check.md`.
+Read `$AUTOFEATURE_HOME/adapted/feature-design-check.md`.
 
 **Detect if frontend files changed:**
 ```bash
-git diff origin/main --name-only | grep -E '\.(tsx|jsx|ts|js|css|scss|sass|less|html|swift|xml)$' | grep -v -E '(test|spec|__tests__|\.test\.|\.spec\.)'
+# (base-branch snippet from feature-ship.md goes here)
+git diff "origin/$BASE" --name-only | grep -E '\.(tsx|jsx|ts|js|css|scss|sass|less|html|swift|xml)$' | grep -v -E '(test|spec|__tests__|\.test\.|\.spec\.)'
 ```
 
 If frontend files are in the diff: run all 6 design check categories. Otherwise skip silently.
@@ -70,7 +81,7 @@ If frontend files are in the diff: run all 6 design check categories. Otherwise 
 
 ## Step 4b: DX Pass (developer-facing features only)
 
-Read `/run/media/ryan/Files/dev/autofeature/adapted/feature-devex-check.md`.
+Read `$AUTOFEATURE_HOME/adapted/feature-devex-check.md`.
 
 This pass checks developer experience quality for features that expose developer-facing surfaces:
 - API endpoints, REST routes, GraphQL schema, webhooks
@@ -107,8 +118,8 @@ Auto-fixed N issues. M need your input:
    Fix: Add requireAuth() middleware
    → A) Fix  B) Skip
 
-2. [CRITICAL] src/db/posts.ts:88 — SQL string interpolation
-   Fix: Use parameterized query
+2. [CRITICAL] src/services/posts.ts:88 — Mongo filter built straight from req.query
+   Fix: Pick and validate the allowed fields before querying
    → A) Fix  B) Skip
 
 RECOMMENDATION: Fix both.
@@ -119,6 +130,14 @@ If ≤ 3 ASK items: individual AskUserQuestion calls are fine.
 ### 5d: Apply approved fixes
 
 Apply fixes for items where user chose Fix.
+
+### 5e: Re-test and re-review are capped
+
+After fixes, the tests are run again (run once, with a limit, into a log, per
+`$AUTOFEATURE_HOME/orchestrator/run-limits.md` section 1). If that turns up something to fix, the
+cycle is review, fix, re-test, and it runs **at most 2 rounds** (run-limits section 3, counted in
+the checkpoint file's `review_rounds`). Same failure twice means stop. After round 2, stop and
+report what is still open instead of starting a third round.
 
 ---
 

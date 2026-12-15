@@ -23,7 +23,7 @@ read and every rule is reachable; none of them prove a rule's `days_of_week`, `t
 `kind` actually says what the clause it cites says. This command answers that question the way payroll
 systems answer "was this figure entered correctly": independently, twice, before trusting it.
 
-Read `$AUTOFEATURE_HOME/awards/verify-workflow.md` in full before Step 2 — it has the Workflow script
+Read `${CLAUDE_PLUGIN_ROOT}/awards/verify-workflow.md` in full before Step 2 — it has the Workflow script
 verbatim and the reasoning for the design. Do not re-derive the mechanism from scratch; invoke that
 script exactly as written.
 
@@ -46,13 +46,13 @@ that. *We never added the field* is not, and filing the second under the first i
 how a finite backlog stops being finite.
 
 
-## $AUTOFEATURE_HOME
+## Plugin files
 
-```bash
-for _d in "$AUTOFEATURE_HOME" "${CLAUDE_PLUGIN_ROOT}" "$HOME/dev/autofeature"; do
-  [ -n "$_d" ] && [ -d "$_d/awards" ] && { AUTOFEATURE_HOME="$_d"; break; }
-done
-```
+The plugin's files are in `${CLAUDE_PLUGIN_ROOT}`. That path is filled in when this command loads, so
+nothing has to be run to find it. A file read from that folder may still call it `$AUTOFEATURE_HOME`, or
+show an unfilled `CLAUDE_PLUGIN_ROOT` placeholder. Both mean the path above. Neither is a shell
+variable, so write the path out in any shell command that needs it.
+
 
 ## Args
 
@@ -81,7 +81,22 @@ done
 [ -z "$SVC" ] && { echo "Run from rosterio-compliance-service or its parent."; exit 1; }
 cd "$SVC"
 source scripts/lib/psql.sh
+pwd    # note this service path
+echo "database: ${DATABASE_URL:+$(printf '%s' "$DATABASE_URL" | sed -E 's#^[a-z]+://[^@]*@([^/?]+).*#\1#')}"    # host only, never the password
 ```
+
+**Every Bash call is a fresh shell.** `SVC`, anything `export`ed and the `source`
+above are gone by the next call; only the working directory carries over. So every later call that talks
+to the database (Step 2, 2a and the Step 5 record) starts with
+`cd "<service path>" && source scripts/lib/psql.sh`, and Step 5's `npm run` loads `.env` in the same call.
+Values the gate needs (`COUNTED`, `PULLED`) are printed in the call that computes them, and the next step
+works from the printed numbers, not from a variable.
+
+**Production runs.** When `award-map` Step 9.5 (or the user) asks for this against the deployed database,
+the local connect line above is replaced, in EVERY Bash call of the run, by the production block in
+`award-map.md` Step 9.5. It sets `DATABASE_URL` inside the call, prints the host, and stops unless the host
+is `127.0.0.1:55433`. The first call's output must show that host line. A production run whose output
+shows another host, or none, did not check production and must be reported as not done.
 
 **There is deliberately no `psql` binary assumed on this machine** — `scripts/lib/psql.sh` is the
 service's own answer to that, routing every query through a throwaway container (or the host network,
@@ -233,6 +248,7 @@ SELECT count(*) FROM (
 ) t")
 
 PULLED=$(jq 'length' /tmp/award-verify-rows.json)
+echo "COUNTED=$COUNTED PULLED=$PULLED"    # print both: the next call cannot see these variables
 ```
 
 Then name every row in the difference, one line each, with the reason it is not in the JSON. One branch
@@ -328,6 +344,10 @@ If invoked standalone (not from `award-map`), append the findings to
 overwriting anything already there.
 
 ## Step 5: Record the run, which is not optional
+
+Run this in one Bash call that begins with the connect line (`cd "<service path>" && source
+scripts/lib/psql.sh`, plus `.env` loaded, or the production block for a production run), so the record is
+written to the same database that was checked.
 
 ```bash
 npm run verified -- <CODE> \

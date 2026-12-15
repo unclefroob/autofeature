@@ -3,7 +3,7 @@ name: patterns
 description: |
   Coding-pattern census, canon, and enforcement — extract the repo's de-facto conventions into .autofeature/patterns.md and keep code converged on them.
   Audit mode (default): censuses the repo per dimension (layering, validation, auth/scoping, errors, data access, dates, logging, naming, tests), names each variant + the dominant one, flags drift with file:line evidence, and drafts .autofeature/patterns.md (canonical forms, banned variants, canonical-helper registry).
-  Establish mode: resolves the open ⚖ decisions with you, finalizes patterns.md to ACTIVE, and wires enforcement (eslint ratchet rules, husky pre-push, optional CI, dead-scaffolding removal).
+  Establish mode: resolves the open ⚖ decisions with you, finalizes patterns.md to ACTIVE, and wires enforcement (eslint ratchet rules, husky pre-push, local pre-ship check, dead-scaffolding removal).
   Check mode: diff-scoped conformance of the current branch against patterns.md — also runs inside every /autofeature pre-ship review.
   Fix mode: converges one drift area via the autofeature pipeline (never edits inline).
   The main pipeline reads patterns.md in every run: specialists get it as PATTERNS_FILE (canon overrides repo sampling), and ship write-backs keep it current.
@@ -22,8 +22,8 @@ allowed-tools:
   - AskUserQuestion
   - Agent
   - Skill
-  - mcp__trello__addCard
-  - mcp__trello__getLists
+  - mcp__trello__add_card_to_list
+  - mcp__trello__get_lists
 ---
 
 # AutoFeature Patterns — Audit, Establish, Check, Fix
@@ -32,17 +32,13 @@ Extract the canon, don't invent one. The methodology (dimensions, canon selectio
 rubric, patterns.md format, procedures) lives in `adapted/feature-patterns-audit.md` — this command
 orchestrates it. Read that file in full before executing any mode.
 
-## $AUTOFEATURE_HOME
+## Plugin files
 
-```bash
-# Files ship with the plugin — prefer its root; fall back to an explicit home or dev clone.
-for _d in "$AUTOFEATURE_HOME" "${CLAUDE_PLUGIN_ROOT}" "$HOME/dev/autofeature"; do
-  [ -n "$_d" ] && [ -d "$_d/adapted" ] && { AUTOFEATURE_HOME="$_d"; break; }
-done
-```
+The plugin's files are in `${CLAUDE_PLUGIN_ROOT}`. That path is filled in when this command loads, so
+nothing has to be run to find it. A file read from that folder may still call it `$AUTOFEATURE_HOME`, or
+show an unfilled `CLAUDE_PLUGIN_ROOT` placeholder. Both mean the path above. Neither is a shell
+variable, so write the path out in any shell command that needs it.
 
-If `$AUTOFEATURE_HOME` doesn't exist, abort with:
-`AutoFeature methodology repo missing. Expected at $AUTOFEATURE_HOME.`
 
 ---
 
@@ -72,7 +68,7 @@ Agent({
   description: "Patterns surface map",
   subagent_type: "Explore",
   model: "sonnet",  // floor — orchestrator/model-tiers.md
-  prompt: "Read the 'Audit procedure' step 1 of $AUTOFEATURE_HOME/adapted/feature-patterns-audit.md
+  prompt: "Read the 'Audit procedure' step 1 of ${CLAUDE_PLUGIN_ROOT}/adapted/feature-patterns-audit.md
   and produce the surface map for the repo at [pwd]:
   - src/ structure (top 2 levels) with file counts per layer directory
   - language (TS/JS/mixed), framework + validation + logging deps from package.json
@@ -98,7 +94,7 @@ Agent({
   description: "Patterns census — [group]",
   subagent_type: "general-purpose",
   model: "sonnet",   // census judgment — orchestrator/model-tiers.md
-  prompt: "Read $AUTOFEATURE_HOME/adapted/feature-patterns-audit.md in full — dimensions table,
+  prompt: "Read ${CLAUDE_PLUGIN_ROOT}/adapted/feature-patterns-audit.md in full — dimensions table,
   canon selection rules, severity rubric. You own census group [A|B|C|D]: dimensions [list].
   Repo: [pwd]. Surface map: [2a result].
 
@@ -144,7 +140,7 @@ D) Audit only — stop here
 ```
 
 **A** → proceed to Step 3. **B** → show drift areas; user picks; proceed to Step 5 with it as
-`FIX_SCOPE`. **C** → `mcp__trello__getLists`, ask which list, card titled
+`FIX_SCOPE`. **C** → `mcp__trello__get_lists`, ask which list, card titled
 `Patterns establish — [repo]` with the decisions list + `AUDIT_PATH`. Exit. **D** → print paths, exit.
 
 ---
@@ -161,12 +157,15 @@ Establish is **always interactive** — never run it from inside a pipeline.
 4. **Enforcement menu** (per methodology; ask once which items to apply, default = ratchet + husky):
    - eslint `no-restricted-*` rules for expressible Banned variants (messages point at patterns.md)
    - husky pre-push: lint + typecheck
-   - CI workflow (lint + typecheck + tests) — recommend explicitly if the repo has **no CI at all**
+   - local check before shipping — run `/autofeature:patterns check` before each ship (the pipeline
+     already runs it in its pre-ship review). Do not add a CI workflow or GitHub Actions: the repo
+     owner runs checks locally and does not want CI.
    - dead-scaffolding removal — one commit each, fresh zero-usage grep evidence in the commit body
    - doc pointer from the repo's architecture/CLAUDE doc to patterns.md
 5. **Branch + commits:** work on `patterns/establish-[YYYY-MM-DD]`, bisectable commits
-   (canon file → ratchet → hooks/CI → deletions). Run the repo's lint + typecheck + test commands;
-   paste real output. Present the diff summary. Push / PR only if the user says so.
+   (canon file → ratchet → hooks → deletions). Run the repo's lint + typecheck + test commands once
+   each, with a time limit, into a log under `.autofeature/logs/` (follow
+   `${CLAUDE_PLUGIN_ROOT}/orchestrator/run-limits.md` section 1); paste the real end of each log. Present the diff summary. Push / PR only if the user says so.
 
 ---
 
@@ -183,8 +182,10 @@ Agent({
   subagent_type: "general-purpose",
   model: "sonnet",   // orchestrator/model-tiers.md
   prompt: "Read [PATTERNS_FILE] and the 'Check procedure' in
-  $AUTOFEATURE_HOME/adapted/feature-patterns-audit.md.
-  Repo: [pwd]. Scope: files changed vs [base branch] (fall back to staged changes).
+  ${CLAUDE_PLUGIN_ROOT}/adapted/feature-patterns-audit.md.
+  Repo: [pwd]. Scope: files changed vs the base branch (work it out with the snippet in
+  ${CLAUDE_PLUGIN_ROOT}/adapted/feature-ship.md "Base branch", inside the same Bash call as the diff;
+  fall back to staged changes).
 
   Check ONLY the changed files, ONLY against: Canonical/Banned entries for the dimensions each
   file touches, the canonical-helper registry (did the diff re-derive a registered question?),

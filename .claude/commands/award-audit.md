@@ -67,8 +67,11 @@ count for every one, including zero, so a clean check is distinguishable from on
 that did not run.
 
 ```bash
-source scripts/lib/psql.sh
+cd "<service path>" && source scripts/lib/psql.sh
 ```
+
+Every Bash call is a fresh shell, so the `source` above is gone by the next call. Start every call
+that runs one of the queries below with that same line.
 
 **A `Pending:` with no capture design.** The finding this command exists for.
 

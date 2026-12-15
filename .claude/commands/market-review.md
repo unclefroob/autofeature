@@ -30,17 +30,13 @@ investment memo with a clear verdict.
 For internal product quality use `/autofeature:product-review`; for a single feature's build advice
 use `/autofeature:feature-review`. This command is the business/market lens.
 
-## $AUTOFEATURE_HOME
+## Plugin files
 
-```bash
-# Files ship with the plugin — prefer its root; fall back to an explicit home or dev clone.
-for _d in "$AUTOFEATURE_HOME" "${CLAUDE_PLUGIN_ROOT}" "$HOME/dev/autofeature"; do
-  [ -n "$_d" ] && [ -d "$_d/adapted" ] && { AUTOFEATURE_HOME="$_d"; break; }
-done
-```
+The plugin's files are in `${CLAUDE_PLUGIN_ROOT}`. That path is filled in when this command loads, so
+nothing has to be run to find it. A file read from that folder may still call it `$AUTOFEATURE_HOME`, or
+show an unfilled `CLAUDE_PLUGIN_ROOT` placeholder. Both mean the path above. Neither is a shell
+variable, so write the path out in any shell command that needs it.
 
-If `$AUTOFEATURE_HOME` doesn't exist, abort with:
-`AutoFeature methodology repo missing. Expected at $AUTOFEATURE_HOME.`
 
 ---
 
@@ -67,7 +63,7 @@ don't search"), set `webResearch = false` — the memo will flag all figures as 
 
 ## Step 2: Run the market-review workflow
 
-Read `$AUTOFEATURE_HOME/adapted/market-review.md` and invoke the **Workflow** tool with the script it
+Read `${CLAUDE_PLUGIN_ROOT}/adapted/market-review.md` and invoke the **Workflow** tool with the script it
 contains, passing:
 
 ```

@@ -23,7 +23,7 @@ Before asking anything, understand what already exists.
 
 1. Read `CLAUDE.md` if it exists — it contains project conventions, test commands, and architecture notes.
 2. Run `git log --oneline -20` to understand recent history.
-3. Run `git diff origin/main --stat 2>/dev/null` to see current state.
+3. Run `git status --short` and `git diff --stat 2>/dev/null` to see current state.
 4. **Detect tech stack:**
    ```bash
    # Node.js backend
@@ -33,7 +33,7 @@ Before asking anything, understand what already exists.
    # React Native
    [ -f package.json ] && cat package.json | grep '"react-native"' && echo "REACT_NATIVE"
    # Swift / iOS
-   ls *.xcodeproj 2>/dev/null || ls *.xcworkspace 2>/dev/null || ls Package.swift 2>/dev/null && echo "SWIFT"
+   ls *.xcodeproj 2>/dev/null || ls *.xcworkspace 2>/dev/null || ls Package.swift 2>/dev/null && echo "SWIFT_IOS"
    # Kotlin / Android
    ls build.gradle 2>/dev/null || ls build.gradle.kts 2>/dev/null && echo "KOTLIN_ANDROID"
    ```

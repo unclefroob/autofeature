@@ -43,7 +43,8 @@ into a unicorn deck.
 ## Method — live web research
 
 When enabled, **use `WebSearch` and `WebFetch`**:
-- "[category] startup funding 2025/2026", "[competitor] raises seed/Series A", "[space] seed valuation",
+- "[category] startup funding <current year>" and the same for the year before (take both years from
+  today's date when you run, never from memory), "[competitor] raises seed/Series A", "[space] seed valuation",
   recent funding-news aggregators, benchmark reports (e.g. typical seed metrics, SaaS multiples).
 - Cite every comp and benchmark (URL + note + year). Mark unsourced figures low confidence — funding
   data is the easiest thing to get wrong; do not fabricate amounts or valuations.

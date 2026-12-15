@@ -17,6 +17,8 @@ allowed-tools:
   - Glob
   - AskUserQuestion
   - Agent
+  - Skill
+  - Workflow
 ---
 
 # AutoFeature — Close an Award's Backlog
@@ -33,15 +35,14 @@ never to leave it waiting. Name the channel — the `employee-facts` list a Staf
 form fills in, or the `RequiredInput` prompts a finding raises — and where
 neither fits, specify the record concretely enough to build.
 
-`$AUTOFEATURE_HOME/awards/data-requirements.md` has both channels and their
+`${CLAUDE_PLUGIN_ROOT}/awards/data-requirements.md` has both channels and their
 shapes. It introduces no new mechanism, because the service has both already and
 the product renders both.
 
-## $AUTOFEATURE_HOME
+## Plugin files
 
-Same resolution as `award-map`: the directory holding `awards/` alongside this
-command. Read `$AUTOFEATURE_HOME/awards/gap-axes.md` and
-`$AUTOFEATURE_HOME/awards/service-conventions.md` before Step 3.
+Read `${CLAUDE_PLUGIN_ROOT}/awards/gap-axes.md` and
+`${CLAUDE_PLUGIN_ROOT}/awards/service-conventions.md` before Step 3.
 
 ## Args
 
@@ -78,6 +79,22 @@ each changes what the command must do:
 Resolve the service exactly as `award-map` Step 0 does — the same directory
 probe, the same `scripts/lib/psql.sh` (there is no system `psql` on this
 machine). Then:
+
+**Every Bash call is a fresh shell.** The service path, anything `export`ed and
+anything `source`d in one call is gone in the next; only the working directory carries over. So every Bash
+call below that touches the database starts with `cd "<service path>" && source scripts/lib/psql.sh`, and
+loads `.env` in that same call when it runs an `npm run` script (`set -a; . ./.env; set +a`). Slow
+commands (`npm test`, `npm run verify`, builds, loads) follow `orchestrator/run-limits.md`: run under
+`timeout`, write to a log under `.autofeature/logs/` instead of piping through `tail`, and give the Bash
+call `timeout: 600000` or `run_in_background: true`. For example:
+
+```bash
+mkdir -p .autofeature/logs; git check-ignore -q .autofeature/logs || printf '.autofeature/logs/\n.autofeature/run-state/\n' >> "$(git rev-parse --git-path info/exclude)"
+CI=1 timeout --signal=TERM --kill-after=15 30m npm test < /dev/null > .autofeature/logs/close-test.log 2>&1; echo "exit=$?"
+```
+
+This command works on the local database. If it is ever pointed at the deployed one, that is promotion
+and belongs to `award-map` Step 9.5, including its production block that prints the database host.
 
 1. `git status --porcelain` clean, or the user confirms the tree.
 2. Database up and loaded; `npm run verify` and `npm test` both green. Record the
@@ -175,8 +192,13 @@ would need — a list somebody can schedule in the other repo, not a shrug.
 
 ### The checkpoint
 
+Run it the Step 0 way (a limit, a log, the exit code as the verdict), with `timeout: 600000` or
+`run_in_background: true` on the Bash call:
+
 ```bash
-npm run rules:load && npm run closure -- <CODE> && npm test
+CI=1 timeout --signal=TERM --kill-after=15 30m bash -c \
+  'npm run rules:load && npm run closure -- <CODE> && npm test' \
+  < /dev/null > .autofeature/logs/close-checkpoint.log 2>&1; echo "exit=$?"
 ```
 
 Axis 8 at zero means the award is ACCOUNTED and the backlog is complete. Present:
@@ -214,6 +236,8 @@ After each clause:
 ```bash
 npm run rules:load && npm run closure -- <CODE> && npm test
 ```
+
+Run it in the limited, logged form from Step 0 (`timeout`, output to a log, `exit=` printed).
 
 `npm test` is in that chain deliberately. An earlier loop ran only
 `rules:load && closure` and pushed a commit with five failing tests, because
@@ -254,6 +278,9 @@ editing this tree", which was its three siblings.
 npm run rules:load && npm run verify && npm run closure -- <CODE> && npm test && npm run typecheck
 for a in <every other mapped award>; do npm run closure -- "$a"; done
 ```
+
+Same limits as Step 0: wrap it in `timeout` (30 minutes), send it to a log, read the end of the log
+afterwards, and treat `exit=124` or `exit=137` as `orchestrator/run-limits.md` says.
 
 Required:
 

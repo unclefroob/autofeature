@@ -23,12 +23,15 @@ allowed-tools:
   - TaskCreate
   - TaskUpdate
   - Monitor
-  - mcp__trello__get_card_details
-  - mcp__trello__get_card_checklists
-  - mcp__trello__add_comment_to_card
+  - TaskStop
+  - mcp__trello__get_card
+  - mcp__trello__get_acceptance_criteria
+  - mcp__trello__get_checklist_items
+  - mcp__trello__add_comment
   - mcp__chrome-devtools__new_page
   - mcp__chrome-devtools__navigate_page
-  - mcp__chrome-devtools__resize_page
+  - mcp__chrome-devtools__emulate
+  - mcp__chrome-devtools__evaluate_script
   - mcp__chrome-devtools__take_screenshot
   - mcp__chrome-devtools__take_snapshot
   - mcp__chrome-devtools__click
@@ -38,21 +41,21 @@ allowed-tools:
 
 # AutoFeature — Ritchies Platform Orchestrator
 
-This runs the **standard autofeature pipeline** (`$AUTOFEATURE_HOME/.claude/commands/autofeature.md`) with Ritchies-specific overrides. **Read `autofeature.md` and follow it end to end**, applying the overrides in this file at the steps named below. Everything not overridden here (Builder Principles, Model Efficiency / model tiers, resume, interrogation, scope-gate, review, ship, test-manifest) behaves exactly as in the base command.
+This runs the **standard autofeature pipeline** (`${CLAUDE_PLUGIN_ROOT}/.claude/commands/autofeature.md`) with Ritchies-specific overrides. **Read `autofeature.md` and follow it end to end**, applying the overrides in this file at the steps named below. Everything not overridden here (Builder Principles, Model Efficiency / model tiers, resume, interrogation, scope-gate, review, ship, test-manifest) behaves exactly as in the base command.
 
-## $AUTOFEATURE_HOME
+## Plugin files
 
-Resolve it the same way the base command does:
-```bash
-for _d in "$AUTOFEATURE_HOME" "${CLAUDE_PLUGIN_ROOT}" "$HOME/dev/autofeature"; do
-  [ -n "$_d" ] && [ -d "$_d/adapted" ] && { AUTOFEATURE_HOME="$_d"; break; }
-done
-```
-If none resolves, abort with the base command's message.
+The plugin's files are in `${CLAUDE_PLUGIN_ROOT}`. That path is filled in when this command loads, so
+nothing has to be run to find it. A file read from that folder may still call it `$AUTOFEATURE_HOME`, or
+show an unfilled `CLAUDE_PLUGIN_ROOT` placeholder. Both mean the path above. Neither is a shell
+variable, so write the path out in any shell command that needs it.
+
+
+**Each Bash call is a fresh shell.** A variable set in one call is gone in the next; only the working directory carries over.
 
 ## Ritchies context — load first
 
-Before Step 2, **read `$AUTOFEATURE_HOME/ritchies/conventions.md` in full** and treat it as authoritative for every architect prompt below. Key facts it establishes:
+Before Step 2, **read `${CLAUDE_PLUGIN_ROOT}/ritchies/conventions.md` in full** and treat it as authoritative for every architect prompt below. Key facts it establishes:
 - The platform is an **internal employee portal** (not a storefront). Domain today: auth/RBAC, announcements, chat, capability-gated dashboard.
 - Auth is **8-digit employee number** + JWT access/refresh with single-flight 401 refresh. API base `https://ritchies-platform-api-dev.azurewebsites.net`, endpoints `/api/<domain>`, plain-JSON responses, `{ "error": … }` errors.
 - Authorization = **four-pillar scoped RBAC**; **capabilities are the authority**, the 1-7 level is a preset/label. Clients gate on `GET /api/me/permissions`.
@@ -60,7 +63,7 @@ Before Step 2, **read `$AUTOFEATURE_HOME/ritchies/conventions.md` in full** and 
 
 ## New Step 1.5: Design Ingestion (run BEFORE interrogation)
 
-Ritchies features arrive as **Claude-design HTML exports**, and the flows are only legible when the HTML is **rendered**, not read as text. **Read `$AUTOFEATURE_HOME/ritchies/design-ingest.md` and follow its Phase 1** before Step 2:
+Ritchies features arrive as **Claude-design HTML exports**, and the flows are only legible when the HTML is **rendered**, not read as text. **Read `${CLAUDE_PLUGIN_ROOT}/ritchies/design-ingest.md` and follow its Phase 1** before Step 2:
 
 - **Ask every run:** "Path to the design export for this feature? (a file or the folder of `.dc.html` screens)". If the user provides nothing, note that ingest is skipped and proceed from their text description only.
 - **Render, don't parse** (Chrome DevTools MCP): open each screen at a phone viewport, `take_screenshot` every frame, `take_snapshot` for structure, and `click` through interactive elements to reveal loading/empty/error/sheet states. Prefer the `- Standalone.html` variant; group role/level variants (`… Team Member` vs `… Manager`, `Levels 1-3` vs `4 plus`).
@@ -87,6 +90,8 @@ for r in "$API" "$WEB" "$IOS" "$AND" "$RECRUIT_API" "$CAREERS"; do
   [ -d "$r/.git" ] && echo "found: $r" || echo "MISSING: $r"
 done
 ```
+These variables last only for this one call. Note the printed paths and use the literal repo paths afterwards; any later call that needs `$API`, `$WEB` and the rest sets them again at its top.
+
 If a repo the feature needs is missing, tell the user which and ask whether to proceed with the ones present. This is always a **cross-repo** run (contract broker is active), even when only one client is chosen — an API is always in scope.
 
 ### Which API owns the feature — decide this BEFORE any architect is spawned
@@ -127,12 +132,12 @@ A recruitment feature that also needs a new capability key, a dashboard tile, or
    |---|---|---|
    | Web | `react-architect` | `ritchies-platform-web` |
    | iOS | `swift-architect` | `ritchies-mobile` |
-   | Android | `kotlin-compose-architect` (`$AUTOFEATURE_HOME/agents/kotlin-compose-architect.md`) | `ritchies-android` |
+   | Android | `kotlin-compose-architect` (`${CLAUDE_PLUGIN_ROOT}/agents/kotlin-compose-architect.md`) | `ritchies-android` |
    | Careers (public) | `react-architect` | `ritchies-careers-web` |
 
    **For a recruitment feature the client picker is Web and/or Careers only** — do not offer iOS or Android, and say why if asked. "Web" there means the Recruitment module inside `ritchies-platform-web` (the CRM and Administration), and "Careers" means the public careers site and applicant portal. They consume DIFFERENT surfaces of the same API (`internalApp` and `publicApp`) and must not share an axios instance or a token store: one carries a platform employee token, the other an applicant token issued by the recruitment API.
 
-   Dispatch exactly like the base command: read the architect `.md`, inline it into an `Agent` spawn (`subagent_type: "general-purpose"`, `model:` per `orchestrator/model-tiers.md`), pass Brief path + Plan + repo root + "`api-contract-broker` active" + the conventions doc + **the Design Flow Map path + screenshots dir** (from Step 1.5, when a design was ingested). Send all chosen-client spawns in **one message** for parallelism.
+   Dispatch exactly like the base command: read the architect `.md`, inline it into an `Agent` spawn (`subagent_type: "general-purpose"`, `model:` per `orchestrator/model-tiers.md`), pass Brief path + Plan + repo root + "`api-contract-broker` active" + the conventions doc + **the Design Flow Map path + screenshots dir** (from Step 1.5, when a design was ingested). Send all chosen-client spawns in **one message** for parallelism. The `kotlin-compose-architect` serves every Kotlin repo and carries no Ritchies rules of its own, so for Android always give it the path to `${CLAUDE_PLUGIN_ROOT}/ritchies/conventions.md` (resolved to the literal path) and tell it to follow the Android section and the "Android architecture rules" section in full. Also give any agent that runs builds or servers the full path `${CLAUDE_PLUGIN_ROOT}/orchestrator/run-limits.md` and tell it to follow that file. An agent working inside an app repo cannot find it by a relative path.
 
 **Parity rule:** when both iOS and Android are picked, tell each architect to mirror the other field-for-field (identical DTO keys, domain shapes, tile keys, capability strings). When both are built, they must consume the same contract the web client does.
 
@@ -167,7 +172,7 @@ For the API and each chosen client, spawn the same architect in `implement` mode
 - **API:** enforce **route → controller → service → model** — business logic in `src/services/<domain>Service.ts` (HTTP-agnostic function module), controllers stay thin (inline zod parse → resolve access → call service → shape response → `try/catch → next`). **Reuse existing services** (`auth/resolver`, `auth/audit`, `chat/service`, `announcementsService`, `services/format` — the backend-api-skills refactor landed, so import rather than re-inline) and **extract shared helpers** into `src/services/*` rather than duplicating. New capability keys need `catalog:sync` run per environment before any preset holds them. `errorHandler` stays last in `app.ts`; route gates via `requireCapabilityHeld`/`requireAnyCapabilityHeld`; scoped caps checked in service/handler via `can()`. **Any envelope that reports a limit or policy to clients must read the same persisted store the enforcement path reads** — a readout built from module constants will drift from what the server actually enforces, and any transport-level ceiling (multer `fileSize`) must be ≥ the largest value an admin can set. Write both the service unit test and the route supertest. CI gates on **typecheck + jest + build** — all must pass.
 - **Web:** one `lib/<domain>.ts` (axios + types + helpers), page in `pages/app|admin/`, `<Route>` + `RequireCapability` in `App.tsx`, capability key in `lib/access.ts`. Follow the **settled-result idiom** (loading derived, no sync setState in effects — the lint rule is an error). Vitest exists: give new `lib/` logic a test. Accents via `lib/brand.ts` + `onBrand()`, marks via `components/Logo.tsx`.
 - **iOS:** `Features/<Name>/` with `@Observable <Name>Store`, `(level, capabilities, onClose)` view, wire into `DashboardView` + `AccessModel`; `xcodegen generate` after adding files; Swift Testing decode test.
-- **Android:** the `kotlin-compose-architect` grain — no Retrofit/Koin/repository/nav-graph; `remember { <Feature>Store(scope) }`; wire into `DashboardScreen` `when` + `AccessModel`; mirror iOS.
+- **Android:** the Android architecture rules in `ritchies/conventions.md` — no Retrofit/Koin/repository/nav-graph; `remember { <Feature>Store(scope) }`; wire into `DashboardScreen` `when` + `AccessModel`; mirror iOS.
 
 ## Override — Step 8: verification (honest, per repo)
 
@@ -189,18 +194,39 @@ is almost never the most valuable. Order of work is:
 **"The API is not deployed" is NEVER a reason to skip step 1.** Run one locally.
 It takes about two minutes and every repo already has what it needs:
 
+Start it in two separate Bash calls, each with `run_in_background: true`, and each beginning with `cd <API repo path> &&` because both run from the API repo. Each call is a fresh shell, so nothing set in one reaches the other. First check ports 27077 and 3100: a Mongo or API already there is reused, never started on top of.
+
+Call 1, the in-memory Mongo (`mongodb-memory-server` is already a dependency). It listens on :27077 and prints `MONGO_READY`:
+
 ```bash
-# in-memory Mongo (mongodb-memory-server is already a dependency)
-node .dev-mongo.mjs &        # MongoMemoryServer on :27077, prints MONGO_READY
-# the API, with .env.local sourced for the mandatory JWT secrets
-PORT=3100 MONGODB_URI=mongodb://127.0.0.1:27077/ritchies \
-  CATALOG_SYNC_ON_BOOT=on \        # publishes any NEW capability key
-  <FEATURE>_SEED_ON_BOOT=on \      # seeds the feature's own fixtures
-  LEVEL_USERS_SEED_ON_BOOT=on SEED_LEVEL_PASSWORD=local1234 \
-  npx tsx src/index.ts
+node .dev-mongo.mjs
 ```
+
+Call 2, the API. `.env.local` supplies the mandatory JWT secrets, so it is sourced in this same call. Every setting sits on the command itself, with no comments between the continued lines (a comment after a backslash breaks the line, and the settings after it never reach the API):
+
+```bash
+set -a; . ./.env.local; set +a
+PORT=3100 \
+MONGODB_URI=mongodb://127.0.0.1:27077/ritchies \
+CATALOG_SYNC_ON_BOOT=on \
+<FEATURE>_SEED_ON_BOOT=on \
+LEVEL_USERS_SEED_ON_BOOT=on \
+SEED_LEVEL_PASSWORD=local1234 \
+npx tsx src/index.ts
+```
+
+`CATALOG_SYNC_ON_BOOT` publishes any NEW capability key, `<FEATURE>_SEED_ON_BOOT` seeds the feature's own fixtures, and `LEVEL_USERS_SEED_ON_BOOT` with `SEED_LEVEL_PASSWORD` creates the level accounts.
+
+Then wait for it with a counted loop (pass `timeout: 600000` on the call), per `orchestrator/run-limits.md` section 2 (local server ready: 2 minutes). If the deadline passes, read the last 30 lines of the API's output, stop what you started and report. Do not wait on.
+
+```bash
+for i in $(seq 1 60); do curl -s -m 2 -o /dev/null http://127.0.0.1:3100/ && { echo READY; break; }; [ "$i" = 60 ] && echo "NOT READY after 60 checks"; sleep 2; done
+```
+
+When verification is finished, stop both background tasks you started (the API and the Mongo) with `TaskStop`, then check that ports 3100 and 27077 no longer answer. Leave alone anything that was already running before this step.
+
 Accounts are `11111111`…`77777777` / `local1234`. Point each client at it:
-- **Android:** `./gradlew :app:assembleDebug -PapiBaseUrl=http://10.0.2.2:3100`
+- **Android:** `./gradlew :app:assembleDebug -PapiBaseUrl=http://10.0.2.2:3100` (a slow command, run per "Per repo" below; emulator boot has a 5-minute deadline from `orchestrator/run-limits.md` section 2, and the emulator you start is stopped when you finish)
 - **iOS:** launch argument `-api_base_url http://127.0.0.1:3100` — `APIConfig`
   reads that UserDefaults key first, so NO rebuild is needed, and the simulator
   reaches the host's localhost directly. DEBUG accepts plain http.
@@ -461,12 +487,14 @@ cannot see.
 - **Web:** `npm run typecheck` + `npm run lint` (0 errors) + `npm test` (vitest) + `vite build` — all four, locally; SWA CI only builds.
 - **iOS: run `/autofeature:ritchies-ios-test`.** This machine has no Xcode and never will, so iOS verification is a hand-off to a Claude session on the Mac; that skill covers picking the right session (**by machine name, never by project name**), what to send, demanding the compile result before anything else, and the simulator pass. It ends in one of four verdicts and forbids warming one into another.
 
+  The wait for the Mac session's reply has a 20-minute deadline (`orchestrator/run-limits.md` section 2); `ritchies-ios-test.md` says what to do when it passes.
+
   If no Mac is reachable, fall back to `swiftc -typecheck` and report **"compile-checked only"** — never "tested on simulator". Be aware `swiftc` is blind to the project file, so a newly added file that never made it into the target still passes. Default to **"never compiled"** when no compiler ran at all; that is an accurate gap, and it is worth more than a confident guess.
-- **Android:** this environment **can** build — try `:app:assembleDebug` with SDK + JDK17 + gradle-8.9 (see the architect's Verification section). If the toolchain isn't present, say "compile-checked only / NOT built." Never inflate.
+- **Android:** this environment **can** build — try `:app:assembleDebug` with SDK + JDK17 + gradle-8.9 (toolchain details are in `ritchies/conventions.md`, Android section). If the toolchain isn't present, say "compile-checked only / NOT built." Never inflate. A Gradle build is a slow command: follow `orchestrator/run-limits.md` section 1 (20-minute limit, output to a log file, `run_in_background: true` or `timeout: 600000` on the Bash call, exit code as the verdict, stop the daemon you started).
 
 ## New Step 10.6: Design Parity (after ship, only if a design was ingested)
 
-If Step 1.5 produced a Design Flow Map, run **Phase 2 of `$AUTOFEATURE_HOME/ritchies/design-ingest.md`** to verify the built app matches the design (reusing the `adapted/feature-test.md` / `/autofeature:test` machinery):
+If Step 1.5 produced a Design Flow Map, run **Phase 2 of `${CLAUDE_PLUGIN_ROOT}/ritchies/design-ingest.md`** to verify the built app matches the design (reusing the `adapted/feature-test.md` / `/autofeature:test` machinery):
 - Drive the built app at the access level(s) the design targets — web via Chrome DevTools MCP, iOS in the simulator, Android in the emulator — and `take_screenshot` of each screen/state the Flow Map listed.
 - Compare each built screen against its `design-shots/<feature>/` reference: layout, the elements the Flow Map named, the correct per-level variant, and the states (empty/error/loading). Report **per-screen PASS / DIVERGES (what differs) / MISSING**.
 - Advisory only — hand divergences back to the user or into a follow-up run; do not silently rewrite the app or the design to force a match. Brand/token exactness defers to the `ritchies-design` skill. Note honestly which platforms you could actually drive (e.g. iOS may be compile-only with no simulator).

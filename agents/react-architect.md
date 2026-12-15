@@ -137,7 +137,7 @@ file is silent (or none is passed), the rules below apply.
 ```
 
 ### 3. Implement mode
-TDD per the orchestrator's Step 5 cycle. Component tests with RTL. Return:
+Work test-first (RED → verify RED → GREEN → verify GREEN → REFACTOR). Component tests with RTL. Return:
 
 ```markdown
 ## Frontend Implementation Summary
