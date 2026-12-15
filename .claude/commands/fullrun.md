@@ -7,6 +7,7 @@ description: |
   Pipeline: interrogate → scope-gate → plan → branch → implement (parallel specialists) → test → review → ship → deploy-verify.
   Requires Railway MCP and/or Netlify MCP connected in Claude Code settings.
   Invoke as: /autofeature:fullrun [mode:] <feature description>
+model: opus
 allowed-tools:
   - Bash
   - Read
@@ -17,6 +18,7 @@ allowed-tools:
   - AskUserQuestion
   - WebSearch
   - Agent
+  - SendMessage
   - Workflow
   - Skill
   - TaskCreate
@@ -35,6 +37,8 @@ allowed-tools:
   - mcp__netlify__netlify-project-services-reader
   - mcp__netlify__netlify-deploy-services-reader
 ---
+
+**Models.** Every agent this command spawns names its model and passes `run_in_background: false`, per `${CLAUDE_PLUGIN_ROOT}/orchestrator/model-tiers.md`. Fable is used only when the request says `model: fable`. If your environment says you are running on a Fable model, say once: "This session is on Fable, so the orchestration follows Fable after this turn. Agents stay on Sonnet and Opus." Then carry on.
 
 # AutoFeature FullRun — With Deploy Verification
 

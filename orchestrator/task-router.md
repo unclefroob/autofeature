@@ -2,7 +2,7 @@
 name: task-router
 purpose: Triage a free-form request to the right intent, target repo, command/skill/specialist and model tier — before anything assumes it is a feature build
 status: CUSTOM
-description: Read by /autofeature (Step 0.75) and /autofeature:do. Classifies the request's INTENT (build, fix, investigate, audit, test, review, award), resolves the TARGET (which repo and surface "the ios app" means), picks the ROUTE from a table of existing commands and specialists, and assigns a MODEL per orchestrator/model-tiers.md. Emits a Route Card, then dispatches. Investigate requests run the stack's architect in read-only survey mode rather than the build pipeline.
+description: Read by /autofeature (Step 0.75) and /autofeature:do. Classifies the request's INTENT (build, fix, investigate, audit, test, review, award), resolves the TARGET (which repo and surface "the ios app" means), picks the ROUTE from a table of existing commands and specialists, and assigns a MODEL per orchestrator/model-tiers.md. Emits a Route Card, then dispatches. Investigate requests go to the read-only stack-surveyor agent rather than the build pipeline.
 ---
 
 # Task Router
@@ -107,48 +107,44 @@ First matching row wins. Every route is something that already exists — this t
 
 ### 3a. Specialist survey
 
-For `investigate`/`audit` with no dedicated command. The specialist who would **build** in this
-stack is the one who knows what good looks like in it, so the survey uses the same agent file,
-read-only.
+For `investigate`/`audit` with no dedicated command. The survey is done by the registered agent
+`autofeature:stack-surveyor`. Its tools are Read, Glob and Grep, so it is read-only by its tool list,
+not by instruction. The specialist who would **build** in this stack is the one who knows what good
+looks like in it, so the surveyor loads that stack's architect file for its standards. It reads the
+file itself. Do not read an agent file into this conversation and do not paste one into a prompt.
 
-| STACK | Agent file |
-|-------|-----------|
-| `swift` | `agents/swift-architect.md` |
-| `kotlin-compose` | `agents/kotlin-compose-architect.md` |
-| `react-native` | `agents/react-native-architect.md` |
-| `react` | `agents/react-architect.md` |
-| `express-mongo` | `agents/express-mongo-architect.md` (+ `mongo-data-modeler.md` when the question is about the data) |
+| STACK | Standards the surveyor loads |
+|-------|------------------------------|
+| `swift` | swift-architect |
+| `kotlin-compose` | kotlin-compose-architect |
+| `react-native` | react-native-architect |
+| `react` | react-architect |
+| `express-mongo` | express-mongo-architect (+ mongo-data-modeler when the question is about the data) |
 
 Several stacks in scope (e.g. "compare styles on iOS and Android") → one survey per stack, spawned in
-parallel, then a short comparison written by the orchestrator.
-
-Spawn the agent per `docs/agents.md` (agent file inlined into a `general-purpose` prompt) with this
-job block appended — it overrides the agent's `design`/`implement` sections:
+parallel in one message, then a short comparison written by the orchestrator.
 
 ```
-Mode: survey — READ-ONLY. Do not edit, create, commit or branch. Do not run builds that write to
-the repo. You are reporting what exists, not proposing a build.
-
-Repo: [TARGET_REPO]
-Question (verbatim): [user request]
-Surface: [SURFACE or "infer from the question"]
-Patterns file: [path + status, or none]
-Ritchies conventions: [$AUTOFEATURE_HOME/ritchies/conventions.md — only for ritchies-* repos]
-
-Deliver, under 1200 words:
-1. Answer — 3–6 sentences answering the question as asked.
-2. How it works today — the mechanism, with file:line for each claim. Name the source of truth
-   (theme file, token enum, asset catalog, design-system module) or state that there isn't one.
-3. Consistency — the canonical pattern, the variants, and a COUNT for each (e.g. "Color.brand used
-   in 41 files; hardcoded Color(red:…) in 17"). Counts come from grep, not estimates; give the grep.
-4. Findings — ranked 🔴 / 🟡 / 🟢, each with file:line and why it matters for a user or maintainer.
-   Judge against your agent file's standards and the platform baseline you would build to.
-5. Suggested next steps — at most 3, each a ready-to-run /autofeature… prompt. Do not do them.
-
-Every claim cites a file. Anything you could not verify, mark "unverified" — do not round it up.
+Agent({
+  run_in_background: false,
+  description: "Survey [SURFACE] in [repo name]",
+  subagent_type: "autofeature:stack-surveyor",
+  model: "[Step 4: sonnet, or opus for a high-risk survey]",
+  prompt: "Repo: [TARGET_REPO]
+  Stack: [STACK]
+  Question (verbatim): [user request]
+  Surface: [SURFACE or 'infer from the question']
+  Patterns file: [path + status, or none]
+  Conventions: [${CLAUDE_PLUGIN_ROOT}/ritchies/conventions.md — only for ritchies-* repos]
+  [the matching surface checklist lines from below]"
+})
 ```
 
-**Surface checklists** — add the matching lines to the job block so the survey covers the obvious
+The report format (answer, how it works today, consistency with counts, ranked findings, next steps,
+under 1200 words, every claim citing a file) is in the agent's own instructions. Don't repeat it in
+the prompt.
+
+**Surface checklists** — add the matching lines to the prompt so the survey covers the obvious
 ground rather than whatever it opened first:
 
 - **styles / theming / design system** — where colours, type, spacing, radii, shadows are defined
@@ -169,20 +165,22 @@ ground rather than whatever it opened first:
 
 ## Step 4: Model
 
-Take tiers from `orchestrator/model-tiers.md` — floor Sonnet, no Haiku — and apply these for routed
-work:
+Take tiers from `orchestrator/model-tiers.md` (floor Sonnet, ceiling Opus unless the request says
+`model: fable`) and apply these for routed work. **Every route gets a named model.** The card never
+says "session model" or leaves the line blank.
 
 | Route | Model | Why |
 |-------|-------|-----|
 | Specialist survey, one stack | `sonnet` | Code comprehension and enumeration — the base-tier workhorse |
 | Specialist survey, parallel stacks | `sonnet` each; the comparison is written in the orchestrator loop | No extra agent for a paragraph |
 | Survey whose findings will **decide** a high-risk change (auth, permissions, payments, award/pay calculations — E2 surfaces) | `opus` | Same judgement bar as E2 design work |
-| Routed to a command (`/autofeature:*`) | the command's own tiers — pass through any `model:` override | Every command already reads model-tiers.md |
-| Routed to a Skill (`patterns`, `copy`, `seo`, …) run in-context | **session model** | Skills can't take `model:`. Say so on the card when the session is Opus and the work is sonnet-tier, so the user can `/model sonnet` first |
+| Routed to a command (`/autofeature:*`) | `sonnet`, written on the card as "sonnet — the command's own tiers apply". Pass through any `model:` override | Every command reads model-tiers.md, and its agents name their own models. Sonnet is the base they start from |
+| Routed to a Skill run in-conversation | `sonnet`, written as "sonnet — runs in this conversation" | A Skill can't take `model:`. It runs on the model in this command's header for this turn |
 | A survey that fails its gate (no file citations, wrong repo, edited files) | failure escalation per model-tiers.md: retry on sonnet with the failure, then opus, then stop | |
 
-A request-level override (`model: economy|balanced|quality|opus|sonnet`) wins over this table, exactly
-as in model-tiers.md.
+A request-level override (`model: economy|balanced|quality|fable|opus|sonnet`) wins over this table,
+exactly as in model-tiers.md. `fable` appears on a card only when the request itself said
+`model: fable`. The model of the session the command was launched from never changes the card.
 
 ---
 
@@ -194,11 +192,16 @@ Emit before dispatching:
 ## Route
 **Intent:** investigate (high)
 **Target:** ~/dev/ritchies-mobile — swift · surface: styles
-**Route:** Specialist survey — agents/swift-architect.md, read-only
+**Route:** Specialist survey — autofeature:stack-surveyor (swift-architect standards), read-only
 **Model:** sonnet — single-stack survey (base tier)
 **Writes:** none — report only
 **Next:** offered after the report (e.g. a `/autofeature` run to converge on the tokens)
 ```
+
+The **Model** line always starts with a model name (`sonnet` or `opus`, or `fable` when the request
+asked for it), then the reason. The **Route** line names the command, agent or methodology file the
+way the Step 3 table writes it (`adapted/feature-investigate.md`, not "investigate first"), so the
+reader can open it.
 
 **Ask** (one AskUserQuestion, all open points batched) when any of:
 - intent confidence is `low`;
@@ -214,11 +217,12 @@ never stop for confirmation — the survey is cheaper than the question.
   remaining request as its arguments (the same way `review.md` dispatches). Don't reimplement it.
 - `build`/`fix` via `/autofeature` → continue at `autofeature.md` Step 1 with `FEATURE_REQUEST`
   unchanged.
-- Specialist survey → spawn per 3a with `model:` from Step 4. Present the agent's report as returned,
+- Specialist survey → spawn `autofeature:stack-surveyor` per 3a with `model:` from Step 4. Present the agent's report as returned,
   after checking it cited files and edited nothing (`git -C "$TARGET_REPO" status --porcelain` is
   unchanged from before the spawn). Save it to `$TARGET_REPO/.autofeature/surveys/[slug]-[date].md`
   only if `.autofeature/` already exists there; don't create the directory in someone's app repo for a
   question.
 
-**After a report**, offer the suggested next steps as options (each a ready-to-run prompt). Picking
-one re-enters this router with that prompt, so it's triaged like any other request.
+**After a report**, offer the suggested next steps with `AskUserQuestion` (each option a
+ready-to-run prompt, plus "Nothing for now"). Picking one re-enters this router with that prompt, so
+it's triaged like any other request.

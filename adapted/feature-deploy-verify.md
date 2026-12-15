@@ -73,11 +73,13 @@ Read that deploy with `mcp__netlify__netlify-deploy-services-reader`
 (`{ operation: "get-deploy", params: { deployId } }`) and report its state and error message. If the
 connector is not available, give the user the link instead.
 
-**Still going after 10 minutes.** Write the state to the checkpoint, report the last line printed, and ask:
+**Still going after 10 minutes.** Write the state to the checkpoint, report the last line printed, and ask. Ask with `AskUserQuestion`, not a typed menu: a typed menu ends the turn and hands the run to the session's model. Print this first:
 > Netlify deploy is still in progress after 10 minutes.
-> A) Wait another 5 minutes (one more run of the same call, once only)
-> B) Skip Netlify verification and include partial results in PR
-> C) Stop entirely
+
+Then one question with these choices:
+- **Wait 5 more minutes** — one more run of the same call, once only
+- **Skip Netlify check** — include partial results in the PR
+- **Stop entirely** — end the run here
 
 This holds in AUTOMATED mode too: do not wait again on your own.
 
@@ -134,14 +136,12 @@ Railway: [RAILWAY_SERVICE_NAME] → ✗ [error summary]
 Run the golden-path Playwright test against the real preview URL — not localhost.
 
 ```
-Read $AUTOFEATURE_HOME/agents/test-runner.md
 Agent({
+  run_in_background: false,
   description: "E2E smoke test against Netlify preview",
-  subagent_type: "general-purpose",
+  subagent_type: "autofeature:test-runner",
   model: "sonnet",  // floor — orchestrator/model-tiers.md
-  prompt: "[test-runner.md content]
-
-  Job: Run the Playwright golden-path test against the Netlify preview URL.
+  prompt: "Job: Run the Playwright golden-path test against the Netlify preview URL.
   Override the Playwright baseURL to: [NETLIFY_PREVIEW_URL]
   Run only the golden path test file written during implementation (Step 7c).
   Mode: e2e.

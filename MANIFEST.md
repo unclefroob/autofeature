@@ -67,7 +67,7 @@ The Claude Code custom command. No gstack source — written from scratch to orc
 
 | File | Status | Description |
 |------|--------|-------------|
-| `.claude/commands/autofeature.md` | `CUSTOM` | Main orchestration. Reads adapted files + agents/ + orchestrator/ at runtime. Supports automated + checkpoint modes. Pipeline: interrogate → scope-gate → product-review (pre-build) → plan → branch → implement (parallel) → test → review → ship → emit test manifest (Step 10.5). |
+| `.claude/commands/autofeature.md` | `CUSTOM` | Main orchestration. Reads adapted files + orchestrator/ at runtime and spawns the registered agents by name (`autofeature:<agent>`), continuing the same agent from design to implement. Supports automated + checkpoint modes. Pipeline: interrogate → scope-gate → product-review (pre-build) → plan → branch → implement (parallel) → test → review → ship → emit test manifest (Step 10.5). |
 | `.claude/commands/fullrun.md` | `CUSTOM` | Extends autofeature with Railway + Netlify MCP deploy verification. Adds platform detection (Step 2), a counted deploy wait + E2E smoke against real preview URLs (Step 10.6), and PR body preview URL injection. Does not modify autofeature.md. |
 | `.claude/commands/seo.md` | `CUSTOM` | SEO audit + fix command. Audit mode: scans codebase + live site via WebFetch + Netlify MCP, scores against React/Vite/Netlify checklist, produces prioritised findings. Fix mode: implements improvements via autofeature pipeline using seo-architect specialist. Supports Trello card creation for audit findings. |
 | `.claude/commands/product-review.md` | `CUSTOM` | Standalone CEO/PM/flow-walker product review. Runs the product-review Workflow (map → 3 lenses → verify → synthesize) over the whole product (`audit`), a proposed feature (`feature:`), or jumps straight to a fix (`fix:`). Reports prioritized gaps & broken flows, then offers to spin top fixes into autofeature runs or Trello cards. |
@@ -97,7 +97,7 @@ The Claude Code custom command. No gstack source — written from scratch to orc
 
 ## Specialist Agents (`agents/`)
 
-Self-contained subagent prompts. Spawned via the `Agent` tool (subagent_type=`general-purpose`) by reading the file and passing its content inline. No install step — files stay portable.
+Registered plugin agents. Spawned by name with the `Agent` tool (`subagent_type: "autofeature:<name>"`); each file's header sets its tools, model, effort and turn limit. The spawn prompt carries only the job.
 
 | File | Status | Description |
 |------|--------|-------------|
@@ -105,7 +105,7 @@ Self-contained subagent prompts. Spawned via the `Agent` tool (subagent_type=`ge
 | `agents/react-architect.md` | `CUSTOM` | Web frontend specialist: components, hooks, routing, forms, React Query, RTL tests |
 | `agents/react-native-architect.md` | `CUSTOM` | Mobile specialist: screens, navigation, Platform.OS, permissions, native modules, lists |
 | `agents/swift-architect.md` | `CUSTOM` | Native Apple platform specialist (Swift, SwiftUI) for iOS, macOS and watchOS |
-| `agents/kotlin-compose-architect.md` | `CUSTOM` | Native Android (Kotlin + Jetpack Compose) specialist tuned for the Ritchies app's deliberate anti-framework, iOS-parity grain: OkHttp string-path `ApiClient` (no Retrofit), `remember { <Feature>Store(scope) }` state holders (no Hilt/Koin/repository), `when`-driven nav wired into `DashboardScreen` (no Navigation-Compose), co-located `@Serializable` DTO+domain+`toDomain()`. Cites the neutral `rcosteira79/android-skills` (compose/coroutines/flows/testing/gradle) for idiom depth; explicitly skips their architectural skills. Builds via `:app:assembleDebug` (SDK+JDK17+gradle-8.9). |
+| `agents/kotlin-compose-architect.md` | `CUSTOM` | Native Android (Kotlin + Jetpack Compose) specialist. Stack-generic since 1.55.0: it detects the repo's own style and matches it. Cites the neutral `rcosteira79/android-skills` (compose/coroutines/flows/testing/gradle) for idiom depth. The Ritchies app's rules live in `ritchies/android-conventions.md`. |
 | `agents/mongo-data-modeler.md` | `CUSTOM` | Schema design, index strategy, query plan review, migration plan |
 | `agents/api-contract-broker.md` | `CUSTOM` | Cross-repo contract reconciliation when backend + frontend(s) are touched in one run |
 | `agents/seo-architect.md` | `CUSTOM` | SEO specialist — implements prerendering (vite-plugin-prerender/vite-ssg), react-helmet-async per-route meta tags, sitemap, robots.txt, Netlify canonical redirects/_headers, JSON-LD structured data; flags OG image, copy, and dynamic route decisions to user |
@@ -115,6 +115,8 @@ Self-contained subagent prompts. Spawned via the `Agent` tool (subagent_type=`ge
 | `agents/vc-analyst.md` | `CUSTOM` | Market-review persona — fundability: venture-scale test, business model/unit economics sketch, stage traction bar, sourced comparable raises, partner objections, verdict (stage/check/valuation/milestones, or alt funding if not VC) |
 | `agents/bear-case-analyst.md` | `CUSTOM` | Market-review persona — adversarial skeptic. Builds the case to pass, stress-tests the other analysts' claims (inflated TAMs, graveyards, illusory moats, cherry-picked comps), names kill-shots, writes an 18-month pre-mortem. The quality gate against happy-path market analysis |
 | `agents/test-runner.md` | `CUSTOM` | Test execution proxy — keeps multi-MB test logs out of orchestrator context, returns <2KB summary |
+| `agents/planner.md` | `CUSTOM` | Planning agent (Read, Glob, Grep, Edit, Write) — follows `adapted/feature-plan.md`, writes `## Implementation Plan` into the Feature Brief itself and returns a 300-word summary with its open questions, so the plan is not typed out twice |
+| `agents/stack-surveyor.md` | `CUSTOM` | Read-only survey agent (Read, Glob, Grep) — answers "how does this repo do X" questions from `/autofeature:do`, judged against the matching architect's standards, with file:line citations |
 | `docs/agents.md` | `CUSTOM` | Roster, invocation pattern, parallel fan-out usage. Kept outside `agents/` so it is not registered as an agent. |
 
 ---
@@ -139,6 +141,7 @@ Project-specific reference consumed by `.claude/commands/ritchies.md`.
 |------|--------|-------------|
 | `ritchies/design-ingest.md` | `CUSTOM` | Claude-design HTML ingestion methodology, read by `/autofeature:ritchies` Step 1.5 + 10.6. Phase 1 (Ingest): RENDER the exports (Chrome DevTools MCP — the flows are only legible rendered, not grepped) at a phone viewport, screenshot every frame + `take_snapshot` for structure, click through interactive elements to reveal loading/empty/error/sheet states, group role/level variants, and emit a **Design Flow Map** (`.autofeature/designs/<feature>-design-<date>.md` + `design-shots/`) = ordered screens, states, access-level variant table, UI-implied data model, open design questions. Phase 2 (Parity): after ship, drive the built app + screenshot the same flows + report per-screen PASS/DIVERGES/MISSING (advisory). Prefers `- Standalone.html`; never guesses flows or picks between design options. |
 | `ritchies/conventions.md` | `CUSTOM` | Per-repo conventions for the four Ritchies repos — shared invariants (employee-number JWT auth, four-pillar RBAC, `/api/<domain>` plain-JSON, capability-authority + 1-7 level), the exact new-feature file footprint in each repo, the Announcements reference feature, and the Brand standard (style guide V15 as authority, one blue `#0039A6` everywhere, sourced accents with computed foregrounds, SOON honesty rules), the cross-client UX state standard, and the per-repo test conventions (all four repos have tests). Fed to every architect the ritchies command spawns. |
+| `ritchies/android-conventions.md` | `CUSTOM` | The `ritchies-android` rules that used to sit in the Kotlin agent: OkHttp string-path `ApiClient` (no Retrofit), `remember { <Feature>Store(scope) }` state holders (no Hilt/Koin/repository), `when`-driven nav wired into `DashboardScreen` (no Navigation-Compose), co-located `@Serializable` DTO+domain+`toDomain()`, build via `:app:assembleDebug` (SDK+JDK17). `ritchies/conventions.md` wins where the two disagree. |
 
 ---
 
@@ -198,7 +201,7 @@ Decision logic the orchestrator reads at runtime. Edit to change scope/coordinat
 → Edit the relevant `orchestrator/*.md` file
 
 **To add a new specialist agent:**
-1. Create `agents/<name>.md` following the format of existing agents
+1. Create `agents/<name>.md` with a header that names `description`, `tools`, `model`, `effort` and `maxTurns` (`claude plugin validate .` must pass with no warnings)
 2. Add it to the `docs/agents.md` roster
 3. Wire it into `.claude/commands/autofeature.md` at the appropriate phase
 4. Add a row to this MANIFEST

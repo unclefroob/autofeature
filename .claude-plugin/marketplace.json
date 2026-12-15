@@ -1,5 +1,6 @@
 {
   "name": "autofeature",
+  "description": "The autofeature plugin for Claude Code: build, test and review a feature from one prompt.",
   "owner": {
     "name": "unclefroob",
     "url": "https://github.com/unclefroob"
@@ -9,7 +10,7 @@
       "name": "autofeature",
       "source": "./",
       "description": "Build a feature end-to-end from a single prompt \u2014 interrogate, plan, implement, test, review, ship \u2014 with requests triaged first so a question doesn't trigger a full pipeline.\nIncludes review lenses, live acceptance testing across web/iOS/Android, backend-standards enforcement, and a per-repo coding-pattern canon.\nPlus a cross-repo Ritchies platform builder and Australian modern-award interpretation, model-tiered for cost.",
-      "version": "1.54.0"
+      "version": "1.55.0"
     }
   ]
 }

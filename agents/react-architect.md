@@ -1,5 +1,9 @@
 ---
 name: react-architect
+description: "Designs and implements the React web slice of a feature for the autofeature pipeline: pages, components, state, data fetching and their tests. Modes: design, implement."
+model: sonnet
+effort: medium
+maxTurns: 200
 role: design-and-implement
 stack: react-web
 status: CUSTOM

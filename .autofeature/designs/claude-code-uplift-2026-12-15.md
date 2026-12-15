@@ -406,6 +406,86 @@ Then the same dry run launched from a Fable session with no `model:` in the requ
 usage must show no agent on Fable. Run it once more with `model: fable` and confirm the judgement
 steps did use it, so the first result is shown to be the policy and not a blind check.
 
+### Phase 2 results
+
+Done 15 December as 1.55.0, on the branch `uplift/phase-2`.
+
+**Validate.** Passed with no warnings. All 16 agents (the 14, plus the two added below) have a
+description, a tool list, a model, an effort level and a turn limit.
+
+**Router cases.** 16 cases, three runs each, on Sonnet. 16 pass every run on the final text, for
+$5.65. The first pass on this version was 14 of 16. Both misses were wording, one in the Route
+Card and one in a case's own grading, and both are fixed.
+
+**Two agents the plan did not list.**
+- A read-only stack surveyor. Survey mode used to hand the survey to the stack's architect with
+  "do not edit" in the brief. It now goes to an agent that has no edit tools at all. The router
+  case that looked for the architect's name was changed to look for the surveyor's.
+- A planner. See "Tokens" below for why.
+
+**Preloaded skills.** The Swift agent's header lists the installed iOS skills. A control run with
+the list removed could not answer a question that only those skills answer, and the run with the
+list could.
+
+**Test runner memory.** A second run in the same scratch repo read the baseline the first run
+left and reported against it. The first try read the repo's `tests: 5` as a count of tests, so the
+text now says the numbers are minutes.
+
+**Fable only when asked.** The same dry run each time: a small feature across an API and a web
+front end in a scratch repo, stopped after design.
+
+| Run | Main conversation | Agents | Fable in the usage | Cost |
+|-----|-------------------|--------|--------------------|------|
+| From a Fable session, nothing asked, first try | 11 messages, all Opus | 5, all Sonnet | none | $2.27 |
+| The same, second try | 4 messages on Fable | 30 messages, all Sonnet | $2.02 of it | $3.66 |
+| The same, after the fix below | 34 messages, all Opus | 25 messages, all Sonnet | none | $1.93 |
+| `model: fable` in the request | all Opus | planner on Fable, the other four on Sonnet | $1.51 of it | $3.20 |
+
+**The leak the second try found.** No agent ever ran on Fable. The main conversation did. Three
+designers were started in the background, and when a background agent finishes, its notice starts
+a new turn. A new turn runs on the session's model, not the command's. The fix is one rule,
+written into `model-tiers.md` and every spawn in the pipeline: each agent call asks to run in the
+foreground. Leaving the setting out is not enough, because the default is also the background.
+The third row is the rerun on the final text, and the fourth shows the policy is a choice and not
+a blind spot, because Fable does run when the request names it.
+
+**Tokens used by the main conversation.** The plan said this number must drop. On the first
+build of 1.55.0 it did not.
+
+| | 1.54.0 (two runs) | 1.55.0 before the planner (two runs) | 1.55.0 with the planner (three runs) |
+|--|-------------------|--------------------------------------|--------------------------------------|
+| Growth of the conversation at the plan step | 18.4k, 15.2k | 19.8k, 47.0k | 2.0k, 2.3k, 2.1k |
+| Size of the plan as it came back | 25k to 32k characters | the same | about 2.6k characters |
+| Largest the conversation got | 115.6k, 133.1k | 114.9k, 139.0k | 108.0k, 100.2k, 98.4k |
+| Words written by the main model (Opus output) | 19.2k, 21.6k | 19.1k, 22.8k | 14.4k, 10.6k, 12.0k |
+| Cost of the run | $2.26, $2.55 | $2.27, $2.65 | $2.10, $3.66 (the run that drifted onto Fable), $1.93 |
+
+Spawning agents by name saved what the agents read, not what the main conversation held, because
+the built-in planning agent still handed its whole plan back into the conversation. So the plan
+step moved to an agent of the plugin's own that writes the plan into the Feature Brief and
+returns a short summary. That is the drop. The conversation is still about 85k tokens before
+planning starts, nearly all of it the command file and the methodology files it reads. Phase 4
+is the fix for that.
+
+**Known limits.**
+- Continuing an agent with a message always ends the turn, because the answer arrives as a
+  notice. On a Fable session that did not ask for Fable, the pipeline therefore starts a fresh
+  foreground agent for the implement step and the first retry, and loses that agent's scan of the
+  repo. On a Sonnet or Opus session it continues the agent as planned, and the orchestration
+  after it runs on the session's model, which the policy allows.
+- A workflow also reports back by notice. So the last step of the commands that run one (product
+  review, market review, the award commands) follows the session's model. Phase 3 makes that step
+  thin, with the script building the finished report.
+- The main conversation now runs on Opus for the pipeline commands whatever the session is on.
+  From a Sonnet session that costs more than before. From a Fable session it costs less.
+- Nothing in a hook can see which model the main conversation is on, so phase 5 cannot enforce
+  this part. The dry run above is the check.
+
+**Not checked.** The implement, verify, review and ship steps were not run on 1.55.0. Every dry
+run stopped after design. Continuing an agent by message was tried by itself, not inside a full
+run. The "try once on Fable" option after a failure on Opus was not reached. The award and
+Ritchies commands were not run. Each row above is one run, so the costs are not averages.
+
 ## Phase 3. Shipped scripts and saved workflows
 
 **Scripts in `bin/`**, on the path whenever the plugin is on:

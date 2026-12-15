@@ -4,6 +4,7 @@ description: |
   Alias — superseded by /autofeature:backend-api-skills. Forwards there with the Ritchies API profile pre-selected and, with no argument, in fix mode (the behaviour-preserving route → controller → service → model refactor this command used to own).
   Kept so existing muscle memory and any scripted invocations keep working. New work should call /autofeature:backend-api-skills directly.
   Invoke as: /autofeature:api-standards [audit | <domain> | all] [mode:checkpoint|automated]
+model: sonnet
 allowed-tools:
   - Bash
   - Read
@@ -19,6 +20,8 @@ allowed-tools:
   - TaskUpdate
   - Monitor
 ---
+
+**Models.** Every agent this command spawns names its model and passes `run_in_background: false`, per `${CLAUDE_PLUGIN_ROOT}/orchestrator/model-tiers.md`. Fable is used only when the request says `model: fable`. If your environment says you are running on a Fable model, say once: "This session is on Fable, so the orchestration follows Fable after this turn. Agents stay on Sonnet and Opus." Then carry on.
 
 # AutoFeature — API Standards (alias)
 

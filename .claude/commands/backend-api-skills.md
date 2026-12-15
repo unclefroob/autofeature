@@ -5,6 +5,7 @@ description: |
   Enforces route → controller → service → model with HTTP-agnostic services, reuse-before-extract, resource-scoped authorization, and a two-tier test split. Stack-adaptive: Express+Mongoose is the reference, but it detects the repo's actual framework/ORM/validator/test runner and maps the layers onto it.
   Modes: audit (report only) · create (greenfield skeleton or one domain slice) · fix (behaviour-preserving refactor, identical-green gated).
   Invoke as: /autofeature:backend-api-skills [audit | create [<domain>] | fix [<domain>|all]] [mode:checkpoint|automated]
+model: sonnet
 allowed-tools:
   - Bash
   - Read
@@ -20,6 +21,8 @@ allowed-tools:
   - TaskUpdate
   - Monitor
 ---
+
+**Models.** Every agent this command spawns names its model and passes `run_in_background: false`, per `${CLAUDE_PLUGIN_ROOT}/orchestrator/model-tiers.md`. Fable is used only when the request says `model: fable`. If your environment says you are running on a Fable model, say once: "This session is on Fable, so the orchestration follows Fable after this turn. Agents stay on Sonnet and Opus." Then carry on.
 
 # AutoFeature — Backend API Skills
 
@@ -80,6 +83,7 @@ Delegate the scan so the orchestrator's context stays clean; keep only the repor
 
 ```
 Agent({
+  run_in_background: false,
   description: "Backend API standard scan",
   subagent_type: "Explore",
   model: "sonnet",   // layering judgment, not enumeration — orchestrator/model-tiers.md
@@ -136,16 +140,15 @@ Grep the existing service layer for logic the new domain needs — access resolu
 
 ## Step 6: Generate
 
-Spawn the stack's architect specialist — `express-mongo-architect` for Node. Read `${CLAUDE_PLUGIN_ROOT}/agents/express-mongo-architect.md` and inline it into the prompt.
+Spawn the stack's architect specialist by name — `express-mongo-architect` for Node. It is a registered agent, so its header supplies the standards.
 
 ```
 Agent({
+  run_in_background: false,
   description: "Backend create — [domain]",
-  subagent_type: "general-purpose",
+  subagent_type: "autofeature:express-mongo-architect",
   model: "sonnet",   // implementation — orchestrator/model-tiers.md
-  prompt: "[inlined ${CLAUDE_PLUGIN_ROOT}/agents/express-mongo-architect.md]
-
-  Mode: implement. Repo: [target]. Detected profile: [profile line].
+  prompt: "Mode: implement. Repo: [target]. Detected profile: [profile line].
   Standard: [inlined ${CLAUDE_PLUGIN_ROOT}/backend/api-standard.md]
   Blueprint: [Blueprint A or B from ${CLAUDE_PLUGIN_ROOT}/backend/scaffold.md]
   Patterns file: [repo .autofeature/patterns.md, if present — its Canonical entries OVERRIDE
@@ -192,12 +195,11 @@ For each in-scope domain, spawn the stack's architect with a **REFACTOR** job.
 
 ```
 Agent({
+  run_in_background: false,
   description: "Backend refactor — [domain]",
-  subagent_type: "general-purpose",
+  subagent_type: "autofeature:express-mongo-architect",
   model: "sonnet",   // behaviour-preserving refactor — orchestrator/model-tiers.md
-  prompt: "[inlined ${CLAUDE_PLUGIN_ROOT}/agents/express-mongo-architect.md]
-
-  Mode: REFACTOR — behaviour-preserving. Repo: [target]. Profile: [profile line].
+  prompt: "Mode: REFACTOR — behaviour-preserving. Repo: [target]. Profile: [profile line].
   Standard: [inlined ${CLAUDE_PLUGIN_ROOT}/backend/api-standard.md]
   Audit findings for this domain: [the V-IDs and file:line evidence from Step 3]
   Baseline: [pre-existing test count, green]

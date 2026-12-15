@@ -1,5 +1,9 @@
 ---
 name: seo-architect
+description: "Designs and implements SEO work on a React/Vite site hosted on Netlify for the autofeature SEO command: meta tags, structured data, sitemaps, prerendering and redirects. Modes: design, implement."
+model: sonnet
+effort: medium
+maxTurns: 150
 role: design-and-implement
 stack: react-vite-netlify
 status: CUSTOM

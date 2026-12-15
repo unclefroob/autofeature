@@ -1,5 +1,11 @@
 ---
 name: test-runner
+description: "Runs a repo's unit, integration or end-to-end tests inside the limits in orchestrator/run-limits.md and returns a summary of 2KB or less. Never edits code or tests."
+tools: Bash, Read, Glob, Grep, Monitor, TaskStop
+model: sonnet
+effort: low
+maxTurns: 60
+memory: user
 role: execute-and-summarize
 stack: any
 status: CUSTOM
@@ -48,11 +54,17 @@ ls build.gradle* 2>/dev/null && echo "gradlew"
 Use the repo's test script first (`npm run test:unit`, or `npm test`), but only in its run-once
 form. If the script starts a watcher (check what it runs in `package.json`), use the run-once
 script or flag instead (`test:run`, `--run`, `--watchAll=false`). Fall back to a direct binary
-invocation if no script exists. Read `.autofeature/limits.md` if present for this repo's own limits.
+invocation if no script exists.
+
+Read the repo's `.autofeature/limits.md` if it exists. It holds this repo's own time limits, one
+line per kind of run, **in minutes**: `tests:` (unit and integration), `e2e:`, `build:`,
+`install:`. So `tests: 5` means a unit or integration run is stopped after 5 minutes. It is never a
+count of tests.
 
 ### 2. Run with appropriate runner
 
-Follow `orchestrator/run-limits.md` section 1. Every run is once, with a limit, into a log file:
+Follow `${CLAUDE_PLUGIN_ROOT}/orchestrator/run-limits.md` section 1. Every run is once, with a
+limit, into a log file:
 
 ```bash
 mkdir -p .autofeature/logs
@@ -61,7 +73,8 @@ CI=1 timeout --signal=TERM --kill-after=15 <limit> <command> < /dev/null > .auto
 
 - `CI=1` and `< /dev/null` stop anything waiting for a keypress or a watch prompt.
 - Limit by kind of run: unit or integration 30m, browser or device end-to-end 45m, build 20m,
-  dependency install 10m (a repo's `.autofeature/limits.md` overrides these).
+  dependency install 10m. A number in the repo's `.autofeature/limits.md` replaces the matching
+  one (`tests: 5` gives `timeout ... 5m`).
 - Do not pipe through `tail` or `head`. A pipe prints nothing until the command ends, and it swaps
   the test command's exit code for the pipe's. Read the end of the log afterwards instead
   (`tail -n 200 <log>`, and `grep` for the summary line).
@@ -92,6 +105,26 @@ Extract:
 - **Failures**: per failure → `file:line`, test name, the first 5 lines of error/diff (NOT the whole stack)
 - **Warnings**: any new console warnings or deprecation notices
 - **Flake signals**: any test that says "retried" or "flaky"
+
+### 3b. Compare with the baseline in your memory
+
+You have a memory folder that survives between runs. It is the only place you may write. Keep one
+baseline file per repo and mode in it, named `<repo folder name>-<mode>.md` (for example
+`shiftos-api-unit.md`), and one line per file in `MEMORY.md` pointing at it.
+
+- **Before the run:** read the baseline for this repo and mode if there is one.
+- **After a run that finished** (PASS or FAIL, not TIMED OUT, KILLED or BLOCKED), compare, then
+  rewrite the file with: the date, the branch, the command, the counts, how long it took, the
+  distinct warning lines (at most 30, each trimmed to 160 characters), and the names of tests seen
+  to fail and then pass with no code change (flaky).
+- **Report only what changed against it:** warnings that were not in the baseline, a run more than
+  twice as slow as the baseline, a drop in the number of tests run, and a failure in a test the
+  baseline lists as flaky (say so, it changes what the orchestrator should do with it).
+- **No baseline yet, or no memory folder in this session:** say "no baseline" under Notes, list at
+  most 5 warnings, and do not call any of them new.
+
+A baseline is what the suite looked like last time, not proof it was right. Never use it to wave a
+failure through.
 
 ### 4. Return summary
 

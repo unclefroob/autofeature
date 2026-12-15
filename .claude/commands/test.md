@@ -11,6 +11,7 @@ description: |
     /autofeature:test branch                   → test only what changed on the current branch
     /autofeature:test manifest: .autofeature/tests/<slug>-<date>.md
     /autofeature:test                          → ask what to test, then derive the plan
+model: sonnet
 allowed-tools:
   - Bash
   - Read
@@ -28,6 +29,8 @@ allowed-tools:
   - mcp__trello__get_card
   - mcp__trello__add_comment
 ---
+
+**Models.** Every agent this command spawns names its model and passes `run_in_background: false`, per `${CLAUDE_PLUGIN_ROOT}/orchestrator/model-tiers.md`. Fable is used only when the request says `model: fable`. If your environment says you are running on a Fable model, say once: "This session is on Fable, so the orchestration follows Fable after this turn. Agents stay on Sonnet and Opus." Then carry on.
 
 # AutoFeature Test — Live Acceptance Driver
 
@@ -96,7 +99,7 @@ Continue following `${CLAUDE_PLUGIN_ROOT}/adapted/feature-test.md`:
 
 - **Step 2 (Build the plan):** review what was built — use the Test Manifest as the spine if one
   exists (`.autofeature/tests/*.md` — format in `feature-test-manifest.md`), and **always** also map
-  the live surface (delegate the read-heavy mapping to an `Explore` subagent; drive from the main
+  the live surface (delegate the read-heavy mapping to an `Explore` subagent with `model: "sonnet"`; drive from the main
   loop). Synthesize an ordered flow list filtered to the scope; show it, then drive.
 - **Step 2.5 (Session):** for web, establish auth per `adapted/browser-session.md` — highest supported
   rung, then **both** verification signals before any flow runs. An unconfirmed session is

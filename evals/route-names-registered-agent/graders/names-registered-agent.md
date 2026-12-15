@@ -1,5 +1,5 @@
 ---
 type: regex
-pattern: '\*\*Route:\*\*[^\n]*autofeature:swift-architect'
+pattern: '\*\*Route:\*\*[^\n]*autofeature:stack-surveyor[^\n]*swift'
 flags: i
 ---

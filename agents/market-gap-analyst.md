@@ -1,5 +1,10 @@
 ---
 name: market-gap-analyst
+description: "Researches competitors and white space for a product idea and returns sourced findings with a confidence level. Read-only: it can read the repo and the web, nothing else."
+tools: Read, Glob, Grep, WebSearch, WebFetch
+model: sonnet
+effort: medium
+maxTurns: 50
 role: research
 domain: competitive-landscape-and-whitespace
 status: CUSTOM

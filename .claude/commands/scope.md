@@ -5,13 +5,17 @@ description: |
   Runs only the scope-gate step: micro | single-layer | cross-stack | cross-repo.
   Use it to preview how /autofeature would size a feature, decide how many specialists a change needs, or sanity-check before a full run.
   Invoke as: /autofeature:scope <feature description>
+model: sonnet
 allowed-tools:
   - Bash
   - Read
   - Grep
   - Glob
   - Agent
+  - AskUserQuestion
 ---
+
+**Models.** Every agent this command spawns names its model and passes `run_in_background: false`, per `${CLAUDE_PLUGIN_ROOT}/orchestrator/model-tiers.md`. Fable is used only when the request says `model: fable`. If your environment says you are running on a Fable model, say once: "This session is on Fable, so the orchestration follows Fable after this turn. Agents stay on Sonnet and Opus." Then carry on.
 
 # AutoFeature — Scope Gate (standalone)
 
@@ -40,6 +44,7 @@ grep/glob in main context:
 
 ```
 Agent({
+  run_in_background: false,
   description: "Scope-gate context scan",
   subagent_type: "Explore",
   model: "sonnet",  // floor — orchestrator/model-tiers.md

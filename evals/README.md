@@ -18,8 +18,8 @@ claude plugin eval . --trust-plugin --ablation none --model sonnet -j 4 --no-pub
 - `--ablation none` skips the no-plugin comparison, which means nothing for a slash command.
 - `--no-publish` keeps the report on this machine. Results land in `evals/results/` (ignored by git).
 - One run of one case costs about 11 cents on Sonnet.
-- Cases tagged `known-fail-1.53` fail on 1.53.0 on purpose. They show the suite can fail, and
-  each names the phase of the uplift that turns it green.
+- Cases tagged `known-fail-1.53` failed on 1.53.0 on purpose. They showed the suite can fail, and
+  each names the phase of the uplift that turned it green. All of them should pass from 1.55.0.
 
 To add a case, copy a folder, change the request in `prompt.md`, and write one grader file per
 thing that must be true. Bash, Write and Edit are not available inside a case, and each run starts

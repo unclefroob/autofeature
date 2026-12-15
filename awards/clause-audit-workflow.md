@@ -248,7 +248,7 @@ const auditorPrompt = (g) => `You are auditing the ${AWARD} modern award against
 
 phase('Audit')
 const results = await parallel(GROUPS.map((g) => () =>
-  agent(auditorPrompt(g), { label: `audit:${g.sections.join(',')}`, phase: 'Audit', schema: CLAUSE_SCHEMA })
+  agent(auditorPrompt(g), { label: `audit:${g.sections.join(',')}`, phase: 'Audit', schema: CLAUSE_SCHEMA, model: 'sonnet' })
 ))
 
 // A group whose auditor died resolves to null. Filtering the nulls away — which the first
@@ -309,7 +309,7 @@ const synthesis = await agent(`You are synthesizing a clause-level coverage audi
   `Flag the clause instead of accepting the verdict.\n` +
   `- A 'tested' verdict whose evidence names a file but no describe/it has not been checked. Flag it.\n\n` +
   `Return via StructuredOutput.`,
-  { label: 'synthesize', phase: 'Synthesize', schema: SYNTH_SCHEMA, effort: 'high' })
+  { label: 'synthesize', phase: 'Synthesize', schema: SYNTH_SCHEMA, model: 'sonnet', effort: 'high' })
 
 return {
   award: AWARD,

@@ -9,6 +9,7 @@ description: |
     /autofeature:seo                          → audit current directory
     /autofeature:seo url: https://example.com → audit + check live site
     /autofeature:seo fix: <description>       → implement specific SEO improvement
+model: sonnet
 allowed-tools:
   - Bash
   - Read
@@ -28,6 +29,8 @@ allowed-tools:
   - mcp__trello__add_card_to_list
   - mcp__trello__get_lists
 ---
+
+**Models.** Every agent this command spawns names its model and passes `run_in_background: false`, per `${CLAUDE_PLUGIN_ROOT}/orchestrator/model-tiers.md`. Fable is used only when the request says `model: fable`. If your environment says you are running on a Fable model, say once: "This session is on Fable, so the orchestration follows Fable after this turn. Agents stay on Sonnet and Opus." Then carry on.
 
 # AutoFeature SEO — Audit and Fix
 
@@ -95,6 +98,7 @@ Spawn as a subagent to keep findings out of main context:
 
 ```
 Agent({
+  run_in_background: false,
   description: "SEO codebase scan",
   subagent_type: "general-purpose",
   model: "sonnet",   // audit analysis — orchestrator/model-tiers.md
@@ -146,27 +150,29 @@ Save full merged report to `.autofeature/seo-audit-[YYYY-MM-DD].md` and set `SEO
 
 ### 3d. Show summary and offer next steps
 
-After the audit report is shown, ask:
+After the audit report is shown, print this lead-in first:
 
 ```
 Found [N] SEO issues ([C] critical, [H] high, [M] medium).
-
-A) Fix all critical + high issues now  ← recommended if C > 0
-B) Fix a specific issue                 ← pick from numbered list
-C) Create a Trello card for this work
-D) Audit only — no changes
 ```
 
-**If A selected:**
+Then ask with `AskUserQuestion`, not a typed menu: a typed menu ends the turn and hands the run to the session's model. One question, four choices:
+
+- **Fix critical + high now** (recommended if C > 0): fix every critical and high issue.
+- **Fix one issue**: pick from the numbered list.
+- **Create a Trello card**: file this work as a card.
+- **Audit only**: no changes.
+
+**If "Fix critical + high now" selected:**
 Set `FIX_REQUEST = "Fix all critical and high SEO issues found in audit at [SEO_AUDIT_PATH]"` and proceed to Fix Mode (Step 4).
 
-**If B selected:**
+**If "Fix one issue" selected:**
 Show numbered list of critical + high findings. User selects one or more. Set `FIX_REQUEST = [selected issues]` and proceed to Step 4.
 
-**If C selected:**
+**If "Create a Trello card" selected:**
 Proceed to Step 3e (Trello card creation).
 
-**If D selected:**
+**If "Audit only" selected:**
 Print the audit path and exit.
 
 ### Step 3e: Create Trello Card (if selected)
@@ -209,7 +215,7 @@ on an SEO tweak.
 - Skip `mongo-data-modeler` and `express-mongo-architect` — SEO is frontend only
 
 **Step 5 override (Technical Planning):**
-When spawning the Plan subagent, include: "This is an SEO improvement task. Consult `${CLAUDE_PLUGIN_ROOT}/agents/seo-architect.md` for stack-specific patterns."
+When spawning the planner, add this line to its prompt: "This is an SEO improvement task. Read `${CLAUDE_PLUGIN_ROOT}/agents/seo-architect.md` for stack-specific patterns."
 
 **Step 4a: Pre-implementation enrichment (before seo-architect runs)**
 
@@ -232,12 +238,11 @@ Spawn `seo-architect` as the primary implementer. If `react-architect` is also n
 [single message]
 
 Agent({
+  run_in_background: false,
   description: "SEO implementation",
-  subagent_type: "general-purpose",
+  subagent_type: "autofeature:seo-architect",
   model: "sonnet",   // architect impl — orchestrator/model-tiers.md
-  prompt: "[seo-architect.md content]
-
-  Mode: implement
+  prompt: "Mode: implement
   Follow ${CLAUDE_PLUGIN_ROOT}/orchestrator/run-limits.md for any test, build or server command.
   Feature Brief: [path]
   SEO Audit: [SEO_AUDIT_PATH or 'not available']
@@ -248,12 +253,11 @@ Agent({
 })
 
 Agent({  ← only if component-level changes needed
+  run_in_background: false,
   description: "React component SEO wiring",
-  subagent_type: "general-purpose",
+  subagent_type: "autofeature:react-architect",
   model: "sonnet",   // architect impl — orchestrator/model-tiers.md
-  prompt: "[react-architect.md content]
-
-  Mode: implement
+  prompt: "Mode: implement
   Job: Add <Helmet> blocks to the page components listed in the Feature Brief.
   Follow the pattern established by seo-architect in this same run.
   Feature Brief: [path]

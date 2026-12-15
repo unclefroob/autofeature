@@ -5,6 +5,7 @@ description: |
   Also flags when the FWC pay database itself may be stale, which the text diff alone cannot see.
   Manual trigger, not a cron — award variations are infrequent, so this is meant to be run when you have reason to suspect one landed, not on a schedule.
   Invoke as: /autofeature:award-drift <AWARD_CODE>
+model: sonnet
 allowed-tools:
   - Bash
   - Read
@@ -13,6 +14,8 @@ allowed-tools:
   - Skill
   - Workflow
 ---
+
+**Models.** Every agent this command spawns names its model and passes `run_in_background: false`, per `${CLAUDE_PLUGIN_ROOT}/orchestrator/model-tiers.md`. Fable is used only when the request says `model: fable`. If your environment says you are running on a Fable model, say once: "This session is on Fable, so the orchestration follows Fable after this turn. Agents stay on Sonnet and Opus." Then carry on.
 
 # AutoFeature — Award Drift Check
 

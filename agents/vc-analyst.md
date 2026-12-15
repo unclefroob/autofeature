@@ -1,5 +1,10 @@
 ---
 name: vc-analyst
+description: "Judges whether a product idea is fundable, the way an investor would, and returns a sourced verdict. Read-only: it can read the repo and the web, nothing else."
+tools: Read, Glob, Grep, WebSearch, WebFetch
+model: sonnet
+effort: medium
+maxTurns: 50
 role: research
 domain: fundability-and-investment
 status: CUSTOM

@@ -7,7 +7,10 @@ description: |
   Invoke as:
     /autofeature:feature-review <feature description>
     /autofeature:feature-review            → reviews the feature under discussion in this conversation
+model: sonnet
 ---
+
+**Models.** Every agent this command spawns names its model and passes `run_in_background: false`, per `${CLAUDE_PLUGIN_ROOT}/orchestrator/model-tiers.md`. Fable is used only when the request says `model: fable`. If your environment says you are running on a Fable model, say once: "This session is on Fable, so the orchestration follows Fable after this turn. Agents stay on Sonnet and Opus." Then carry on.
 
 # AutoFeature Feature Review — Opinion + Build Advice
 
