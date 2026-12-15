@@ -18,22 +18,21 @@ done
   it can build anybody.
 - **3000** — shiftos-manager. `npm start`. Slow to boot.
 
-Whichever ports came back **DOWN**, note them — those are the processes this run is
-starting, and the only ones Step 5 is allowed to stop. A port already **up** belongs
-to whatever the user was already running; never touch it. Start each one as its own Bash call with
-`run_in_background: true`, and write down which background task belongs to which port in
-`.autofeature/run-state/award-ui.started` (one `port task-id` line each, after `mkdir -p .autofeature/run-state`)
-so Step 5 can read it back. Do not record the PID of `npm run ...`: that is npm's own process, and
-killing it can leave the real server holding the port.
-
-**Wait for each with a counted loop, never an open-ended one**, per `orchestrator/run-limits.md`
-section 2 (a local server gets 2 minutes):
+Whichever ports came back **DOWN** are the processes this run starts, and the only ones Step 5
+is allowed to stop. A port already **up** belongs to whatever the user was already running; never
+touch it. Start each DOWN one with `af-serve`, which records it, waits for its port (a local server
+gets 2 minutes, `orchestrator/run-limits.md` section 2) and stops the whole process group later, so
+npm's own process id never matters. One Bash call each, with `timeout: 600000`:
 
 ```bash
-for i in $(seq 1 60); do (exec 3<>/dev/tcp/127.0.0.1/3000) 2>/dev/null && { echo READY; break; }; [ "$i" = 60 ] && echo "NOT READY after 60 checks"; sleep 2; done
+af-serve add   --name shiftos-mongo --stop 'podman stop shiftos-mongo'   # only after podman start, only if it was DOWN
+af-serve start --name shiftos-api --port 5112 --cwd <shiftos-api> --deadline 120 -- npm run dev
+af-serve start --name compliance --port 3200 --cwd <rosterio-compliance-service> --deadline 120 -- npm run dev
+af-serve start --name manager --port 3000 --cwd <shiftos-manager> --deadline 180 -- npm start
 ```
 
-If the port is still closed afterwards, read the last 30 lines of that process's output, stop what this
-run started, and report it. Do not start a second copy on top of it.
+`NOT READY` prints the last 30 log lines and stops that one. Report it, stop what this run started
+(`af-serve stop --mine`), and do not start a second copy on top of it. `PORT TAKEN` means something
+else holds the port: report it.
 
 The manager reads `REACT_APP_API_URL` from its `.env`, which points at 5112.

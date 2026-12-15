@@ -51,10 +51,8 @@ What `af-run` does, so no step has to remember to:
 | `STOPPED FROM OUTSIDE` | 128 + signal | The shell call was cancelled. The process tree was stopped with it. |
 
 It needs only `python3`, so it works the same on a Mac, where `timeout` and `setsid` are missing.
-A server that has to stay up is not a job for `af-run`: start it the way
-`adapted/feature-test.md` does (its own process group with the id recorded in a file, or on a Mac
-its own Bash call with `run_in_background: true`), wait for it with `af-wait` (section 2) and
-stop it in the same step.
+A server that has to stay up is not a job for `af-run`. Start it with `af-serve` (below), which
+waits for it with `af-wait` and keeps the list of what to stop.
 
 **Limits.** Sized from real runs, where a healthy test run takes under 3 minutes at the median
 and 1 in 10 takes more than 5.
@@ -108,7 +106,32 @@ gives up (`Gave up after`), report that and stop. Do not retry in a loop.
 
 **Stop what you started.** Every server, emulator, proxy or daemon a step starts is stopped by
 that step before it returns, by process group and not just the parent. Before starting a server,
-check its port. One already there is reused or reported, never started on top of.
+check its port. One already there is reused or reported, never started on top of. `af-serve` does
+all of that:
+
+```bash
+af-serve start --name api --port 3001 --ready url:http://127.0.0.1:3001/health -- npm run dev
+af-serve add --name simulator --stop 'xcrun simctl shutdown "iPhone 15"'   # not a process it started
+af-serve stop api          # or --mine for everything this session started
+af-serve list --mine
+```
+
+| Line | Exit code | Meaning |
+|------|-----------|---------|
+| `READY` | 0 | Started and answering. |
+| `REUSED` | 0 | Already answering, not started, not recorded, so never stopped by this run. |
+| `PORT TAKEN` | 3 | Something holds the port and does not answer. Report it. |
+| `NOT READY` | 124 or 1 | Deadline passed or it died. The log tail is printed and it was stopped. |
+| `COULD NOT START` | 121 | Command not found. |
+
+The plugin also stops a session's servers when the agent that started them finishes, when the
+session ends, and, through a small watcher, when the session is killed outright. Something that
+must outlive the session takes `--keep` (or `CLAUDE_KEEP_ALIVE=1`) and is only ever stopped by
+name. A step still stops its own servers: the plugin is the safety net, not the plan.
+
+**Build in a working copy, not the user's folder.** A run's code changes happen in a second
+working copy beside the repo (`af-worktree`, autofeature Step 6). The user's checkout, branch and
+uncommitted files are never switched, stashed or reset.
 
 ## 2. Waiting
 
@@ -140,6 +163,9 @@ af-wait url http://127.0.0.1:3000/health --deadline 120
 - Give the wait's shell call room, as for any slow command. The default limit on a shell call
   is 120 seconds, which is no longer than the default deadline. A wait of up to 9 minutes passes
   `timeout: 600000`. A longer one is an agent's job, not the main loop's (section 1).
+- A wait longer than 9 minutes (a deploy, pull request checks) runs with `run_in_background: true`
+  or under `Monitor`, and the step acts on the finished notice. In a pipeline's main loop on a
+  session whose model the run did not ask for, hand it to an agent instead (section 1).
 - Keep the names of test tools out of a wait command's text. The memory queue matches on the
   text and will hold a harmless wait as if it were a test run.
 
@@ -185,10 +211,14 @@ reset them. A run with no checkpoint file yet creates one for this.
   is different this time. If nothing is, stop.
 - **A failure that no change to the code can fix is not retried at all.** A test that needs a
   host, a secret, a service or a device this machine does not have is reported as blocked.
+- **The same command failing the same way three times is refused.** The plugin counts it across
+  the whole session, not per agent, and refuses a fourth run until a person has said something.
 - **No way out by weakening the test.** Skipping, deleting or loosening a test that existed
   before the run does not count as passing, unless changing that test was the request. A fix that
   touches anything the tests lean on (a helper, a stand-in server, a fixture file) is named in the
-  report with the file and why the assertions still check the same thing.
+  report with the file and why the assertions still check the same thing. `af-test-diff` lists
+  deleted, skipped and cut-down tests against the base branch, and the plugin sends a run back once
+  when it finishes with one it did not name.
 - **An agent that stops at its turn limit** is messaged once to report what it has. It is not
   started again from nothing.
 
@@ -197,3 +227,23 @@ reset them. A run with no checkpoint file yet creates one for this.
 At any limit in this file the run writes its state to the checkpoint, reports what it was doing,
 what it tried and the last log lines, and waits. This holds in AUTOMATED mode too. A limit is
 never a prompt to try something cleverer.
+
+Waiting means a question, not a message that ends the turn: send a `PushNotification` (when the
+tool is there) with one line on what stopped, then ask with `AskUserQuestion`.
+
+## 5. What the plugin checks by itself
+
+The plugin ships hooks (`hooks/hooks.json`) that hold these rules even when a step forgets them.
+They act only in a session where an autofeature command has started (the `checks` setting, set
+with `/plugin configure autofeature`, can make that `always` or `off`); stopping leftovers always happens.
+
+| Check | When | What happens |
+|-------|------|--------------|
+| A spawned agent names no model, or names Fable when the request did not say `model: fable` | before the spawn | refused, with the reason |
+| The same command failed the same way three times | before the fourth run | refused until a person speaks |
+| A reply says tests pass with no test run since the last code edit, or the last run failed | when the agent or the session finishes | sent back once to run them or say where they ran |
+| Tests from before the run deleted, skipped or cut down, and not named | when the session finishes | sent back once |
+| The conversation is about to be summarised | before the summary | a checkpoint is written and the step file and checkpoint are named in the summary |
+| An agent or the session ends, or the session is killed | after | what it started with `af-serve` is stopped |
+
+Each refusal says why. None is a reason to find a way round it.

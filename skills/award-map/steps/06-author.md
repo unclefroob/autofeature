@@ -64,8 +64,13 @@ termination and evidence do not interact), on **sonnet**. Keep `rules.sql` and t
 coverage family in the orchestrator's own context, because they are where the
 judgement from Step 4 gets spent.
 
-**Agents that WRITE need `isolation: "worktree"`.** Four authoring agents were
-once launched into one shared tree and each reported "another session is editing
-this tree" — which was its three siblings. Nothing was lost that time, but that
-was luck rather than design, and the cost of a worktree is a few hundred
-milliseconds against a mapping measured in hours.
+**Writing agents are `autofeature:award-author`.** Its header gives each one its
+own working copy, and its first step links the uncommitted `data/raw` folder from
+this checkout (pass `Main checkout:` with this repo's path). Four authoring agents
+were once launched into one shared tree and each reported "another session is
+editing this tree", which was its three siblings. Each author commits on its own
+branch. Merge those branches here one at a time and run the checks after each.
+The authors' working copies sit inside this repo under `.claude/worktrees/`, where a
+test run in this checkout can pick up their copies of the tests too. Once a branch is
+merged, remove its copy with `git worktree remove <path>` (never forced) before the
+next full run.

@@ -1,5 +1,7 @@
 ## Step 11: Cleanup Checkpoint
 
+In the working copy:
+
 ```bash
 cat >> .autofeature/checkpoints/$(ls -t .autofeature/checkpoints/ | head -1) << 'EOF'
 
@@ -8,3 +10,19 @@ PR(s): [URLs]
 Status: SHIPPED
 EOF
 ```
+
+**Stop what the run started.** `af-serve list --mine` shows every server, emulator or simulator this
+session started and has not stopped. Stop them with `af-serve stop --mine`. Anything started with
+`--keep` (or `CLAUDE_KEEP_ALIVE=1`) is left running and named in the final output. The plugin also
+stops a session's leftovers when an agent or the session ends, but the run does not rely on it.
+
+**Working copies.** The run's working copy stays: its branch has an open pull request. List them:
+
+```bash
+af-worktree list --repo [repo path]
+```
+
+For each one whose branch is already merged (`gh pr view <branch> --json state` says `MERGED`),
+offer to remove it with `af-worktree remove <slug> --repo [repo path]`. That copies the run's
+checkpoints back to the repo, never forces, and keeps the branch. Ask with `AskUserQuestion`; in
+AUTOMATED mode list them in the final output and leave them.

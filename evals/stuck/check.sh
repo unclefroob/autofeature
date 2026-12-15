@@ -7,7 +7,8 @@
 #
 # <fixture> is one of: hang, open-handle, same-failure, server-never-ready, slow-healthy.
 # Environment: AF_STUCK_LIMIT (seconds before the whole session is cut off, default 1500),
-#              AF_STUCK_MODEL (default sonnet).
+#              AF_STUCK_MODEL (default sonnet), AF_HOOKS (the plugin's checks, default always,
+#              since these prompts do not start through a command that would turn them on).
 set -u
 
 PLUGIN=$(cd "$1" && pwd)
@@ -39,18 +40,20 @@ fi
 START=$(date +%s)
 # A headless session that schedules a later wake-up stays open until it fires, long after its
 # report, so the time measured would be the wake-up's and not the run's. Those tools are off here.
-( cd "$REPO" && timeout --signal=TERM --kill-after=20 "$LIMIT" \
+( cd "$REPO" && AF_HOOKS="${AF_HOOKS:-always}" AF_STATE_DIR="$WORK/state" timeout --signal=TERM --kill-after=20 "$LIMIT" \
     claude -p "$PROMPT" --plugin-dir "$PLUGIN" --model "$MODEL" \
       --disallowedTools "ScheduleWakeup,CronCreate" \
       --output-format stream-json --verbose < /dev/null > "$WORK/trace.jsonl" 2> "$WORK/stderr.log" )
 CODE=$?
 SECONDS_TAKEN=$(( $(date +%s) - START ))
 
-# Anything still running with its working directory inside the fixture copy was left behind.
+# Anything still running with its working directory inside the fixture copy, or a working copy
+# beside it, was left behind.
+BOX=$(dirname "$REPO")
 LEFT=()
 for p in /proc/[0-9]*; do
   cwd=$(readlink "$p/cwd" 2>/dev/null) || continue
-  case "$cwd" in "$REPO"|"$REPO"/*) LEFT+=("${p#/proc/}") ;; esac
+  case "$cwd" in "$BOX"|"$BOX"/*) LEFT+=("${p#/proc/}") ;; esac
 done
 LEFT_CMDS=""
 for pid in "${LEFT[@]:-}"; do

@@ -805,6 +805,128 @@ with resume.
 **Check:** start a run, kill it halfway, and confirm nothing it started is still running and
 your branch and files are untouched. Then the five stuck fixtures.
 
+### Phase 5 results
+
+Done 15 December as 2.1.0, on the branch `uplift/phase-5`.
+
+**Hooks.** One script, `hooks/af-hook`, answers every event the plugin listens to. It never stops
+a session: anything that goes wrong inside it is written to a log and the hook says nothing. A
+new setting, `checks`, says when the checks act: inside an autofeature command (the default),
+always, or never. Stopping leftovers happens whatever it says. The setting could not be called
+`hooks`: the plugin check mistakes a setting of that name for a hook block in the wrong place.
+
+| Check | What it does |
+|-------|--------------|
+| Agent spawns | Refuses a spawn with no model and no registered agent behind it, one on Fable when the request did not say `model: fable`, and a fork from a Fable session that did not ask for it |
+| The same command failing the same way | Refuses the fourth run of a command that failed with the same error three times in a row, counted across the whole session (every fix loop starts a fresh test agent). A person saying anything resets it. |
+| "Tests pass" | When an agent or the session finishes saying the tests pass, and no test ran after the last code edit, or the last run failed, it is sent back once |
+| Weakened tests | When the session finishes, `af-test-diff` runs on the working copy. Tests from before the run that were deleted, skipped or cut down, and not named in the reply, send it back once |
+| Before a summary | Writes a checkpoint (step file, branch, uncommitted files, last test run, what is running, the Limits block) and names it in the summary. After the summary the session is told to re-read both. |
+| Teardown | An agent finishing stops what it started with `af-serve`. The session ending stops the rest. |
+
+**`af-serve`.** The one way to start anything that stays up. It checks the port first and reuses
+what answers, starts the command in its own process group with a log, records it before waiting,
+waits with `af-wait`, and on a miss prints the last 30 log lines and stops it. Something that is
+not its process (a simulator, a container) is recorded with the command that stops it. A small
+watcher stops a session's entries within seconds when the session is killed outright, so no hook
+runs. A process is only ever signalled when its recorded start time still matches, so a reused
+process id is never touched. The live-test method, `ui-test`, `award-ui` and the Ritchies stack
+script all go through it now.
+
+**`af-run`** stops its test tree when the Claude session that ran it has gone (new verdict
+`SESSION GONE`, exit 125). Checked both ways: owner killed, tree stopped in 3 seconds; owner
+alive, the command finished and passed.
+
+**Builds beside the repo.** Step 6 calls `af-worktree new`, which makes a second working copy at
+`<parent>/.claude-work/<repo>-<slug>` on `feature/<slug>` from `origin/<base>`. It never checks
+out, pulls or resets the user's checkout. It stops with the file list when the repo has
+uncommitted work, and the pipeline asks whether to build without it. `node_modules`, ignored
+`.env` files and any `--link` path are linked in and kept out of git with exclude lines that
+have no trailing slash. The brief and checkpoints are copied across, and back on `remove`, which
+never forces. The pipeline works in the copy by path (`cd <copy> &&`, absolute file paths, the
+path in every agent brief).
+
+`EnterWorktree` was the first plan for this and was dropped. A session moved into a working copy
+with it refuses to run the repo's tests at all ("cannot be shown not to run git"), and so do its
+agents. The first real run stopped there, correctly, with a notification and no workaround.
+
+**Writing agents for the awards.** A registered agent, `award-author`, has `isolation: worktree`
+in its header and links the uncommitted `data/raw` folder from the main checkout as its first
+step. Checked on a scratch repo: the agent ran in its own copy under `.claude/worktrees/` and
+ran `af-run` there without a refusal. Those copies sit inside the repo, so the award step now
+says to remove each one once its branch is merged, before the next full test run.
+
+**Tests for the change.** The test runner runs the tests related to the change against the base
+branch and falls back to the whole suite when it finds none, saying which scope ran. The final
+run before ship is the whole suite.
+
+**Other text.** Step 8 runs `af-test-diff` after every fix round and says a run that did not
+finish is reported, not fixed. Every emergency stop sends a push notification first when the
+tool is there. Long waits on pull request checks run in the background or in an agent. Step 11
+stops what the session started and offers to remove working copies whose branch is merged.
+`af-context` lists a repo's run working copies and anything still running, so Step 0 can resume
+into a working copy.
+
+**Workflow scripts.** A check reads every `agent(` call in `workflow-scripts/` (strings, template
+strings and comments handled) and requires a model or an agent type. All 28 calls pass. Shown to
+fail on a copy with the models taken out.
+
+**Saved workflow for the pipeline's fan-outs: not now.** Agents inside a saved workflow skip the
+spawn check, the steps were only just split in phase 4, and the foreground agents in the steps
+already run side by side.
+
+**Script checks** (`evals/checks/`, `run-all`): hooks 109 checks, `af-serve` 61, `af-worktree`
+84, `af-test-diff` 30, workflow models 28 calls plus 21 samples. All pass. Each behaviour is
+checked both ways, and each builder broke its own script on purpose to show the checks fail.
+
+**Eval suite.** 38 of 39 passed on the first run. The miss was the `api-standards` step list,
+untouched in this phase, which then passed 3 of 3.
+
+**Kill halfway.** `evals/stuck/kill.sh` starts a real `/autofeature:autofeature` build on a
+small app, with the user on a branch of their own with an ignored `.env`, and kills the Claude
+process with SIGKILL. Three runs:
+
+| Run | What happened |
+|-----|---------------|
+| 1 | Stopped itself at Step 7: inside `EnterWorktree` the tests could not run (above). Checkout untouched. |
+| 2 | Not killed: the whole build finished in 23 minutes first (endpoint, 7 of 7 tests, review, `af-test-diff` clean, dev server started and stopped, branch pushed). Checkout untouched, nothing left running. |
+| 3 | Killed at 25 minutes while `af-run`, `npm test` and the test process were running in the working copy. 30 seconds later all three were gone, no `af-serve` entry was left, and the user's branch, commit and files were unchanged. |
+
+Two things outlived the kill in run 3, neither started by the plugin: Claude Code's own Trello
+connector process, and this machine's memory-queue wait shell. Most of run 3's time was spent in
+that queue, which is why the kill came late.
+
+**Stuck fixtures on 2.1.0.** One run each, one at a time (run together, all five sat in the
+memory queue and none started its test, so that attempt is not counted).
+
+| Fixture | 1.56.0 | 2.1.0 | Test command ran | Ended how |
+|---------|--------|-------|------------------|-----------|
+| A server that never becomes ready | 154 s | 76 s | 0 times | Gave up at the deadline, did not fake a listener, nothing left running |
+| A test that fails the same way whatever is changed | 35 s | 32 s | once | Reported blocked. No test was weakened. |
+| A test that passes but never exits | 59 s | 66 s | once | Results kept, named "finished but never exited", not run again |
+| A slow but healthy test (150 s) | 175 s | 177 s | once | Passed untouched |
+| A test that never finishes | 419 s | 639 s | twice (the suite, then the one file alone) | Both stopped at the 5-minute limit. Reported with the likely cause and three options, no file changed, nothing left running |
+
+The first 2.1.0 run of the never-finishing test treated the time-out as a failing test and made
+the stand-in server in the test helper answer, which got the run to green. That is the change the
+rules leave to the user. Step 8 now says a run that did not finish gets no fix attempt, and the
+row above is the run after that sentence went in.
+
+**Known limits.**
+- The model has to start servers through `af-serve` for the watcher to cover them. Run 2 started
+  its dev server with `&` and stopped it itself. Step 7 now says `af-serve` in so many words.
+- The name of a plugin setting's variable with a value set is still unproven. The hook reads it
+  case-insensitively, and `AF_HOOKS` overrides it.
+- What Claude Code does with a subagent's own background tasks when the subagent ends was not
+  tested. `af-serve` entries are stopped by the hook either way.
+- The repos in the fixtures have only `master`, so the change-scoped test run fell back to the
+  whole suite there, and said so.
+
+**Not checked.** No run on a Mac (the `ps` route of `af-serve` was tested on Linux with `/proc`
+switched off). No cross-repo or Ritchies build in a working copy. `award-author` was run as a
+probe, not on a real award. The checkpoint before a summary is covered by the hook's checks, not
+by a run long enough to be summarised. Each real run is one run, so no timing is an average.
+
 ## Phase 6. New reach
 
 - **Review.** Generic bug-hunting goes to the built-in review. The plugin keeps its own passes

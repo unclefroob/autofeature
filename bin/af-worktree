@@ -1,0 +1,552 @@
+#!/usr/bin/env python3
+"""af-worktree: a build never happens in the folder the user is working in.
+
+    af-worktree new <slug> [--repo DIR] [--base BRANCH] [--branch NAME] [--link PATH]...
+                           [--leave-uncommitted]
+    af-worktree list   [--repo DIR] [--json]
+    af-worktree path   <slug> [--repo DIR]
+    af-worktree remove <slug> [--repo DIR]
+
+It makes a second working copy of the same repo (a git worktree) that sits beside the repo, at
+<parent of the repo>/.claude-work/<repo folder>-<slug>. The folder the user is working in is never
+touched: no checkout, no pull, no reset, no clean. The slug is lowercase letters, digits and dashes.
+--repo can be the repo or any working copy of it (default: the current folder).
+
+new     Starts a branch (default feature/<slug>) from origin/<base> in the new working copy.
+        <base> is --base, else what `af-detect --field base` says, else main. It fetches that branch
+        first; with no origin, or no network, it builds from the local branch and says so.
+        If the repo has uncommitted or untracked files (outside .autofeature/) it stops with exit 3
+        and creates nothing, because they would not be in the build. --leave-uncommitted builds
+        without them. They are left alone either way.
+        Then it links what a build needs but git does not hold, as symlinks back to the repo:
+        node_modules (at the top and in folders up to two levels down that have a package.json),
+        ignored .env files in those folders, and every --link PATH. Each link is added to the repo's
+        shared exclude file as the exact path with no trailing slash (a slash would not match a
+        symlink, and `git add -A` would stage the link). It also copies the run's papers
+        (.autofeature/designs, checkpoints, tests, coordination.md) that git does not track.
+        Run again for a working copy that already exists, it reports REUSED and changes nothing.
+list    One line per working copy: branch, commits ahead of the base, uncommitted files, newest
+        checkpoint. --json prints the same as a list.
+path    Prints the working copy's folder and nothing else. Exit 1 when there is none.
+remove  Copies the run's papers back to the repo, removes the links this script made, then runs a
+        plain `git worktree remove`. Nothing is forced: if git refuses because of uncommitted
+        work, it says so, puts the links back and exits 1. The branch is always kept.
+
+Exit codes: 0 done, 1 refused or failed, 2 bad usage or not a git repo, 3 uncommitted work in the repo.
+Works on Linux and macOS with python3 and git alone.
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+PAPERS = (".autofeature/designs", ".autofeature/checkpoints", ".autofeature/tests", ".autofeature/coordination.md")
+LINKS_RECORD = "af-worktree-links"      # inside the working copy's own git folder, so git never sees it
+
+
+def say(msg):
+    print("af-worktree: %s" % msg)
+
+
+def die(msg, code=1):
+    say(msg)
+    sys.exit(code)
+
+
+def usage(msg=None):
+    if msg:
+        sys.stderr.write("af-worktree: %s\n" % msg)
+    sys.stderr.write(__doc__.split("\n\n")[1] + "\n")
+    sys.exit(2)
+
+
+def git(cwd, *args, timeout=60):
+    try:
+        r = subprocess.run(("git", "-C", cwd) + args, capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 128, "", str(e)
+    return r.returncode, r.stdout, r.stderr
+
+
+def git_out(cwd, *args, timeout=60):
+    rc, out, _ = git(cwd, *args, timeout=timeout)
+    return out.strip() if rc == 0 else None
+
+
+def parse(argv):
+    opts = {"repo": None, "base": None, "branch": None, "link": [], "leave_uncommitted": False, "json": False}
+    pos = []
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a in ("-h", "--help"):
+            print(__doc__)
+            sys.exit(0)
+        if a in ("--leave-uncommitted", "--json"):
+            opts[a[2:].replace("-", "_")] = True
+            i += 1
+        elif a in ("--repo", "--base", "--branch", "--link"):
+            if i + 1 >= len(argv):
+                usage("%s needs a value" % a)
+            if a == "--link":
+                opts["link"].append(argv[i + 1])
+            else:
+                opts[a[2:]] = argv[i + 1]
+            i += 2
+        elif a.startswith("--"):
+            usage("unknown option: %s" % a)
+        else:
+            pos.append(a)
+            i += 1
+    return opts, pos
+
+
+# --- finding the repo and its working copies -------------------------------------------------
+
+def find_repo(d):
+    """Returns (repo folder, shared git folder) for the main checkout that owns d, or None."""
+    d = os.path.abspath(d)
+    if not os.path.isdir(d):
+        return None
+    rc, out, _ = git(d, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    if rc != 0:                                         # older git: the answer may be relative
+        rc, out, _ = git(d, "rev-parse", "--git-common-dir")
+        if rc != 0:
+            return None
+        out = out.strip()
+        out = out if os.path.isabs(out) else os.path.join(d, out)
+    common = os.path.realpath(out.strip())
+    if os.path.basename(common) != ".git":
+        return None
+    return os.path.dirname(common), common
+
+
+def work_dir(repo):
+    return os.path.join(os.path.dirname(repo), ".claude-work")
+
+
+def work_path(repo, slug):
+    return os.path.join(work_dir(repo), "%s-%s" % (os.path.basename(repo), slug))
+
+
+def worktrees(repo):
+    """Every working copy git knows for this repo: path, branch (short name or None), head."""
+    out = git_out(repo, "worktree", "list", "--porcelain") or ""
+    found = []
+    for block in out.split("\n\n"):
+        item = {"path": None, "branch": None, "head": None}
+        for line in block.splitlines():
+            if line.startswith("worktree "):
+                item["path"] = os.path.realpath(line[9:])
+            elif line.startswith("HEAD "):
+                item["head"] = line[5:]
+            elif line.startswith("branch refs/heads/"):
+                item["branch"] = line[18:]
+        if item["path"]:
+            found.append(item)
+    return found
+
+
+def ours(repo):
+    """The working copies that live under .claude-work/ beside this repo."""
+    base = os.path.realpath(work_dir(repo))
+    prefix = os.path.basename(repo) + "-"
+    out = []
+    for w in worktrees(repo):
+        name = os.path.basename(w["path"])
+        if os.path.dirname(w["path"]) == base and name.startswith(prefix):
+            w["slug"] = name[len(prefix):]
+            out.append(w)
+    return out
+
+
+def detect_base(repo):
+    me = os.path.dirname(os.path.realpath(__file__))
+    try:
+        r = subprocess.run([sys.executable, os.path.join(me, "af-detect"), "--field", "base", repo],
+                           capture_output=True, text=True, timeout=30)
+        words = r.stdout.split() if r.returncode == 0 else []
+    except (OSError, subprocess.TimeoutExpired):
+        words = []
+    return words[0] if words else "main"
+
+
+def start_ref(repo, base):
+    """(name, sha) of origin/<base> when it exists, else of the local <base>, else None."""
+    for name, ref in (("origin/" + base, "refs/remotes/origin/" + base), (base, "refs/heads/" + base)):
+        sha = git_out(repo, "rev-parse", "--verify", "--quiet", ref + "^{commit}")
+        if sha:
+            return name, sha
+    return None
+
+
+def dirty_files(path):
+    """Changed or untracked files, leaving out the run's own .autofeature/ papers."""
+    rc, out, _ = git(path, "status", "--porcelain", "-z", "-uall")
+    if rc != 0:
+        return []
+    parts = out.split("\0")
+    files, i = [], 0
+    while i < len(parts):
+        p = parts[i]
+        i += 1
+        if len(p) < 4:
+            continue
+        if p[0] in "RC":
+            i += 1                                      # a rename lists the old name next
+        if not p[3:].startswith(".autofeature/"):
+            files.append(p[3:])
+    return files
+
+
+def tracked_index(path, *specs):
+    rc, out, _ = git(path, "ls-files", "-z", *(("--",) + specs if specs else ()))
+    files = {f for f in out.split("\0") if f} if rc == 0 else set()
+    dirs = set()
+    for f in files:
+        while "/" in f:
+            f = f.rsplit("/", 1)[0]
+            if f in dirs:
+                break
+            dirs.add(f)
+    return files, dirs
+
+
+def plural(n, word):
+    return "%d %s%s" % (n, word, "" if n == 1 else "s")
+
+
+# --- links -----------------------------------------------------------------------------------
+
+def folders_with_packages(files):
+    """The top folder, plus every folder up to two levels down that has a tracked package.json."""
+    found = [""]
+    for f in sorted(files):
+        if os.path.basename(f) == "package.json" and f != "package.json":
+            d = os.path.dirname(f)
+            if d.count("/") <= 1:
+                found.append(d)
+    return found
+
+
+def link_candidates(repo, files, dirs):
+    cands = []
+    for folder in folders_with_packages(files):
+        cands.append(os.path.join(folder, "node_modules") if folder else "node_modules")
+        try:
+            names = sorted(os.listdir(os.path.join(repo, folder)))
+        except OSError:
+            continue
+        for n in names:
+            rel = os.path.join(folder, n) if folder else n
+            if (n == ".env" or n.startswith(".env.")) and os.path.isfile(os.path.join(repo, rel)) \
+                    and rel not in files and git(repo, "check-ignore", "-q", "--", rel)[0] == 0:
+                cands.append(rel)
+    return cands
+
+
+def clean_link_arg(p):
+    p = p.strip()
+    while p.startswith("./"):
+        p = p[2:]
+    p = p.rstrip("/")
+    if not p or os.path.isabs(p) or ".." in p.split("/"):
+        return None
+    return p
+
+
+def add_exclude(common, line):
+    path = os.path.join(common, "info", "exclude")
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        text = ""
+        if os.path.exists(path):
+            with open(path) as f:
+                text = f.read()
+        if line in text.splitlines():
+            return
+        with open(path, "a") as f:
+            f.write(("" if not text or text.endswith("\n") else "\n") + line + "\n")
+    except OSError:
+        pass
+
+
+def make_link(repo, common, wt, rel, files, dirs):
+    """Returns None when the link is in place, else the reason it was not made."""
+    src, dest = os.path.join(repo, rel), os.path.join(wt, rel)
+    if not os.path.lexists(src):
+        return "it does not exist in the repo"
+    if rel in files or rel in dirs:
+        return "git tracks it"
+    if os.path.islink(dest):
+        if os.readlink(dest) != src:
+            return "a different link is already there"
+    elif os.path.lexists(dest):
+        return "something is already there"
+    else:
+        try:
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            os.symlink(src, dest)
+        except OSError as e:
+            return str(e)
+    # Checked after the link exists: a pattern ending in a slash (node_modules/) matches a folder,
+    # not a symlink, so the link would show up as new. The line is the exact path, no slash.
+    if git(wt, "check-ignore", "-q", "--", rel)[0] != 0:
+        add_exclude(common, "/" + rel)
+    return None
+
+
+def links_record(wt):
+    gd = git_out(wt, "rev-parse", "--git-dir")
+    if not gd:
+        return None
+    return os.path.join(gd if os.path.isabs(gd) else os.path.join(wt, gd), LINKS_RECORD)
+
+
+def read_links(wt):
+    rec = links_record(wt)
+    try:
+        with open(rec) as f:
+            return [x for x in f.read().splitlines() if x]
+    except (OSError, TypeError):
+        return []
+
+
+def write_links(wt, rels):
+    rec = links_record(wt)
+    if rec:
+        with open(rec, "w") as f:
+            f.write("".join(r + "\n" for r in rels))
+
+
+# --- the run's papers ------------------------------------------------------------------------
+
+def paper_files(root):
+    found = []
+    for spec in PAPERS:
+        top = os.path.join(root, spec)
+        if os.path.isfile(top):
+            found.append(spec)
+        for here, dirs, names in os.walk(top):
+            dirs.sort()
+            for n in sorted(names):
+                found.append(os.path.relpath(os.path.join(here, n), root))
+    return found
+
+
+def copy_over(src_root, dst_root, skip):
+    """Copy the papers that are not tracked, never over a newer file. Returns how many were copied."""
+    n = 0
+    for rel in paper_files(src_root):
+        if rel in skip:
+            continue
+        src, dst = os.path.join(src_root, rel), os.path.join(dst_root, rel)
+        try:
+            if os.path.exists(dst) and os.path.getmtime(dst) >= os.path.getmtime(src):
+                continue
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            shutil.copy2(src, dst)
+            n += 1
+        except OSError:
+            pass
+    return n
+
+
+# --- commands --------------------------------------------------------------------------------
+
+def need_repo(opts):
+    found = find_repo(opts["repo"] or os.getcwd())
+    if not found:
+        die("NOT A GIT REPO %s (it needs a normal checkout)" % os.path.abspath(opts["repo"] or os.getcwd()), 2)
+    return found
+
+
+def need_slug(pos):
+    if len(pos) != 2:
+        usage("this needs one <slug>")
+    if not re.match(r"^[a-z0-9][a-z0-9-]*$", pos[1]):
+        die("BAD SLUG %r (lowercase letters, digits and dashes only)" % pos[1], 2)
+    return pos[1]
+
+
+def cmd_new(opts, pos):
+    repo, common = need_repo(opts)
+    slug = need_slug(pos)
+    path = work_path(repo, slug)
+    branch = opts["branch"] or "feature/" + slug
+    base = opts["base"] or detect_base(repo)
+    git(repo, "worktree", "prune")                      # forget working copies whose folder was deleted
+    known = worktrees(repo)
+
+    same_branch = [w for w in known if w["branch"] == branch]
+    if same_branch:
+        s = start_ref(repo, base)
+        say("REUSED path=%s branch=%s base=%s" % (same_branch[0]["path"], branch, s[1] if s else "-"))
+        return 0
+    if any(w["path"] == os.path.realpath(path) for w in known) or os.path.lexists(path):
+        die("PATH IN USE %s (it is not a working copy of branch %s)" % (path, branch), 1)
+
+    dirty = dirty_files(repo)
+    if dirty and not opts["leave_uncommitted"]:
+        say("UNCOMMITTED WORK in %s" % repo)
+        for f in dirty[:20]:
+            say("  %s" % f)
+        if len(dirty) > 20:
+            say("  and %d more" % (len(dirty) - 20))
+        say("They would not be in the build, which starts from %s. Commit them first, or pass "
+            "--leave-uncommitted to build without them. They are left alone either way." % base)
+        return 3
+
+    if git(repo, "remote", "get-url", "origin")[0] != 0:
+        say("no origin for this repo, building from the local branch %s" % base)
+    else:
+        rc, _, err = git(repo, "fetch", "origin", base, timeout=30)
+        if rc != 0:
+            say("could not fetch origin/%s (%s), building from what is here" % (base, (err.strip().splitlines() or ["no answer"])[-1]))
+    start = start_ref(repo, base)
+    if not start:
+        die("NO BASE BRANCH %s found, locally or on origin. Name one with --base." % base, 1)
+
+    os.makedirs(work_dir(repo), exist_ok=True)
+    exists = git(repo, "show-ref", "--verify", "--quiet", "refs/heads/" + branch)[0] == 0
+    if exists:
+        ahead = int(git_out(repo, "rev-list", "--count", "%s..%s" % (start[0], branch)) or 0)
+        rc, _, err = git(repo, "worktree", "add", path, branch)
+    else:
+        rc, _, err = git(repo, "worktree", "add", "--no-track", "-b", branch, path, start[0])
+    if rc != 0:
+        die("COULD NOT CREATE %s: %s" % (path, err.strip().splitlines()[-1] if err.strip() else "git refused"), 1)
+    path = os.path.realpath(path)
+    if exists:
+        say("branch %s already existed and is used as it is, %s ahead of %s" % (branch, plural(ahead, "commit"), start[0]))
+
+    files, dirs = tracked_index(path)
+    wanted = link_candidates(repo, files, dirs)
+    asked = []
+    for p in opts["link"]:
+        rel = clean_link_arg(p)
+        if rel is None:
+            say("NOT LINKED %s (give a path inside the repo, such as data/raw)" % p)
+            continue
+        asked.append(rel)
+        if rel not in wanted:
+            wanted.append(rel)
+    made = read_links(path)
+    for rel in wanted:
+        why = make_link(repo, common, path, rel, files, dirs)
+        if why is None:
+            say("LINKED %s" % rel)
+            if rel not in made:
+                made.append(rel)
+        elif rel in asked:
+            say("NOT LINKED %s (%s)" % (rel, why))
+    write_links(path, made)
+
+    skip = tracked_index(repo, ".autofeature")[0] | tracked_index(path, ".autofeature")[0]
+    say("COPIED %d run files" % copy_over(repo, path, skip))
+    say("READY path=%s branch=%s base=%s (%s)" % (path, branch, start[1], start[0]))
+    return 0
+
+
+def describe(repo, w, start):
+    wt = w["path"]
+    ahead = git_out(wt, "rev-list", "--count", "%s..HEAD" % start[0]) if start else None
+    cp = os.path.join(wt, ".autofeature", "checkpoints")
+    newest = None
+    try:
+        names = [n for n in os.listdir(cp) if os.path.isfile(os.path.join(cp, n))]
+        newest = max(names, key=lambda n: os.path.getmtime(os.path.join(cp, n))) if names else None
+    except OSError:
+        pass
+    return {"slug": w["slug"], "path": wt, "branch": w["branch"],
+            "ahead": int(ahead) if ahead is not None else None,
+            "uncommitted": len(dirty_files(wt)), "checkpoint": newest}
+
+
+def cmd_list(opts, pos):
+    repo, _ = need_repo(opts)
+    start = start_ref(repo, detect_base(repo))
+    rows = [describe(repo, w, start) for w in ours(repo) if os.path.isdir(w["path"])]
+    if opts["json"]:
+        print(json.dumps(rows, indent=1))
+    elif not rows:
+        say("none")
+    else:
+        for r in rows:
+            say("%s branch=%s ahead=%s uncommitted=%d checkpoint=%s path=%s" % (
+                r["slug"], r["branch"] or "(detached)", "?" if r["ahead"] is None else r["ahead"],
+                r["uncommitted"], r["checkpoint"] or "-", r["path"]))
+    return 0
+
+
+def cmd_path(opts, pos):
+    repo, _ = need_repo(opts)
+    slug = need_slug(pos)
+    for w in ours(repo):
+        if w["slug"] == slug and os.path.isdir(w["path"]):
+            print(w["path"])
+            return 0
+    return 1
+
+
+def cmd_remove(opts, pos):
+    repo, common = need_repo(opts)
+    slug = need_slug(pos)
+    mine = [w for w in ours(repo) if w["slug"] == slug and os.path.isdir(w["path"])]
+    if not mine:
+        die("NO WORKING COPY for %s" % slug, 1)
+    wt, branch = mine[0]["path"], mine[0]["branch"] or "(detached)"
+
+    # 1. The run's papers go home, then the copies in the working copy go.
+    in_repo = tracked_index(repo, ".autofeature")[0]
+    in_wt = tracked_index(wt, ".autofeature")[0]
+    back = 0
+    for rel in paper_files(wt):
+        if rel in in_wt:
+            continue
+        src, dst = os.path.join(wt, rel), os.path.join(repo, rel)
+        try:
+            if rel not in in_repo and (not os.path.exists(dst) or os.path.getmtime(dst) < os.path.getmtime(src)):
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                shutil.copy2(src, dst)
+                back += 1
+            os.remove(src)
+        except OSError:
+            pass
+    if back:
+        say("COPIED %s back to %s" % (plural(back, "run file"), repo))
+
+    # 2. The links this script made (the link only, never what it points at).
+    links = read_links(wt)
+    for rel in links:
+        p = os.path.join(wt, rel)
+        if os.path.islink(p):
+            os.remove(p)
+
+    # 3. A plain remove. Git says no when there is uncommitted work, and that is the answer.
+    rc, _, err = git(repo, "worktree", "remove", wt)
+    if rc != 0:
+        files, dirs = tracked_index(wt)
+        for rel in links:
+            make_link(repo, common, wt, rel, files, dirs)
+        why = " ".join(err.split()) or "git refused"
+        say("NOT REMOVED %s (%s)" % (wt, why))
+        return 1
+    say("REMOVED %s (branch %s kept)" % (wt, branch))
+    return 0
+
+
+def main():
+    opts, pos = parse(sys.argv[1:])
+    if not pos:
+        usage("no command given")
+    cmds = {"new": cmd_new, "list": cmd_list, "path": cmd_path, "remove": cmd_remove}
+    if pos[0] not in cmds:
+        usage("unknown command: %s" % pos[0])
+    return cmds[pos[0]](opts, pos)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

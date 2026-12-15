@@ -11,6 +11,7 @@ What it does, so no caller has to remember to:
   - stops the whole process tree (not just the parent) at a hard time limit, at a
     "no output" limit, or when the summary has printed and the process will not exit
   - prints one verdict line and the end of the log, and exits with a code that says which
+  - stops the tree when the Claude session that ran it is gone (killed outright, so no hook ran)
 
 Limits are minutes. Defaults by kind: tests 30 (quiet 10), e2e 45 (quiet 15), build 20
 (quiet 10), install 10 (quiet 5). A line such as `tests: 5` in the repo's
@@ -22,6 +23,7 @@ Exit codes: the command's own code when it exits by itself. Otherwise
   123  WENT SILENT                no output for the quiet limit
   122  FINISHED BUT NEVER EXITED  summary printed, process still alive (results are in the log)
   121  could not start the command
+  125  SESSION GONE               the Claude session that ran it (CLAUDE_PID) has ended
 
 Works on Linux and macOS with python3 alone (no `timeout`, no `setsid`).
 """
@@ -112,6 +114,25 @@ def stop_tree(proc):
             if proc.poll() is not None and not group_alive(proc.pid):
                 return
             time.sleep(0.2)
+
+
+def owner_pid():
+    """The Claude Code process this run belongs to, from CLAUDE_PID. None outside a session."""
+    try:
+        pid = int(os.environ.get("CLAUDE_PID", ""))
+    except ValueError:
+        return None
+    return pid if pid > 1 and pid_alive(pid) else None
+
+
+def pid_alive(pid):
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
 
 
 def group_alive(pgid):
@@ -206,6 +227,8 @@ def main():
     for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(s, on_signal)
 
+    owner = owner_pid()
+    last_owner_check = start
     while True:
         code = proc.poll()
         now = time.time()
@@ -234,6 +257,10 @@ def main():
                        "the summary printed, then nothing for %d s and the process was still alive" % grace_s)
         elif now - last_change >= quiet_s:
             verdict = ("WENT SILENT", 123, "no output for %g minutes" % quiet)
+        elif owner and now - last_owner_check >= 3:
+            last_owner_check = now
+            if not pid_alive(owner):
+                verdict = ("SESSION GONE", 125, "the Claude session that started it has ended")
         if verdict:
             stop_tree(proc)
             break

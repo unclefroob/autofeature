@@ -65,7 +65,7 @@ Parse from the arguments (all optional):
 
 | Intent | Args | Default if absent |
 |--------|------|-------------------|
-| **Target** | `url: …` | Detect a running dev server (`vite`/`next`/`expo web` port); if none, offer to start it with the port check, process-group file and counted 2-minute wait in `feature-test.md` ("Starting and stopping what a step needs"; see Step 6) |
+| **Target** | `url: …` | Detect a running dev server (`vite`/`next`/`expo web` port); if none, offer to start it with `af-serve start` as `feature-test.md` says ("Starting and stopping what a step needs"; see Step 6) |
 | **Scope** | `whole`/`product`, `branch`, named flows, `manifest: <path>` | A manifest for this branch if one exists; else ask |
 | **Roles** | `roles: manager,employee` | Every role the seeder creates — read it, don't assume one |
 | **Seeding** | `seed` (re-seed first) | Use existing data; re-seed only if verification says the fixtures are gone |
@@ -142,9 +142,8 @@ reference it by path — never dump full logs into the report.
 Delete the data the run created before reporting; leftover fixtures poison the next run's assertions.
 Close every tab you opened, leave the user's own alone.
 
-If Step 1 started the dev server, stop it now by reading `.autofeature/run-state/devserver.pgid`
-(a shell variable from an earlier call no longer exists) — per `feature-test.md` **Step 4.5**. No
-file means this run did not start it: never stop a server that was already running before this
+If Step 1 started the dev server, stop it now with `af-serve stop --mine`, per `feature-test.md`
+**Step 4.5**. Something `af-serve` reported as `REUSED` was not started by this run: never stop a server that was already running before this
 run; that's the user's own session, not a fixture. Do this even on FAIL/BLOCKED.
 
 Then per `feature-test.md` **Step 5**: offer to spin the top failures into

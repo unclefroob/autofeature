@@ -24,6 +24,9 @@ down    Stops only the pieces the state file says this script started, newest fi
         hard kill after a short grace and is reported. Pieces that were reused are never touched.
 status  Per piece: port, whether it answers, and whether this script started it.
 
+When `up` starts anything it also records the stack with `af-serve add`, so the stack is stopped
+by `down` if the Claude session that started it ends or is killed. `down` takes that record away.
+
 Settings the api needs, all set here and nowhere else:
   PORT=3100  MONGODB_URI=mongodb://127.0.0.1:27077/ritchies
   CATALOG_SYNC_ON_BOOT=on          publishes any NEW capability key, otherwise a new feature
@@ -310,7 +313,23 @@ def cmd_up(args):
             return finish_failed(state, started)
         say("%s: started, :%d ready (pid %d). Log: %s" % (p["name"], p["port"], pid, log))
     save_state(state)
+    if started:
+        register_with_serve()
     return 0
+
+
+def serve(*args):
+    """Tell af-serve about the stack, so it is stopped even when the session is killed outright."""
+    try:
+        subprocess.run([sys.executable, os.path.join(HERE, "af-serve")] + list(args),
+                       capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def register_with_serve():
+    stop = "%s %s down" % (shlex.quote(sys.executable), shlex.quote(os.path.realpath(__file__)))
+    serve("add", "--name", "ritchies-stack", "--cwd", os.getcwd(), "--stop", stop)
 
 
 def finish_failed(state, started):
@@ -326,11 +345,14 @@ def cmd_down(args):
         usage("down takes no arguments")
     state = load_state()
     if not state:
+        serve("forget", "ritchies-stack")
         say("nothing to stop: this script started nothing (reused pieces are never stopped)")
         return 0
     order = [n for n in ("web", "api", "mongo") if n in state]
     ok = stop_all(state, order)
     save_state(state)
+    if ok:
+        serve("forget", "ritchies-stack")
     return 0 if ok else 1
 
 

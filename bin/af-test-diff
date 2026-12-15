@@ -1,0 +1,371 @@
+#!/usr/bin/env python3
+"""af-test-diff: did the run make the tests pass by weakening them?
+
+    af-test-diff [--base REF] [--json] [DIR]
+
+Compares REF with what is in the working copy now (committed, staged, unstaged and
+untracked) and looks only at test files that already existed at REF. A test the run wrote
+itself can change freely, and a test file that was only moved or renamed is not a finding.
+
+REF is, unless --base says otherwise, the point where this branch left the main branch
+(the merge-base of HEAD and origin/<base>, with <base> from `af-detect --field base`).
+When that cannot be worked out it is HEAD, so only uncommitted changes are looked at.
+
+What it reports, one line each:
+  DELETED <path>                  a test file that existed and is gone
+  SKIPPED <path>:<line> <text>    an added line that turns a test off or narrows the run
+                                  (.skip, .only, .todo, xit, fit, @Ignore, @Disabled, ...)
+  FEWER TESTS <path> (-n)         more test cases removed than added
+  FEWER ASSERTIONS <path> (-n)    more assertion lines removed than added
+  CONFIG <path>                   a test config file changed a line about ignore, exclude,
+                                  testMatch, include, bail or retries
+
+Then `af-test-diff: CLEAN base=<sha>` (exit 0) or `af-test-diff: <n> findings base=<sha>`
+(exit 1). Not a git repo, or a REF that does not exist: one line, exit 2.
+--json prints {"base", "findings": [{"kind", "path", "line", "text", "delta"}]} instead,
+with the same exit codes.
+
+It makes one `git diff` call and one listing of untracked files, nothing per file.
+Works on Linux and macOS with python3 alone.
+"""
+import fnmatch
+import json
+import os
+import re
+import subprocess
+import sys
+
+NAME = "af-test-diff"
+TEST_DIRS = {"__tests__", "tests", "test", "e2e", "spec", "androidTest", "UITests"}
+TEST_NAMES = ["*.test.*", "*.spec.*", "*Tests.swift", "*Test.swift", "*Test.kt", "*Test.java",
+              "test_*.py", "*_test.py", "*_test.go", "*_spec.rb"]
+CONFIG_NAMES = ["jest.config.*", "vitest.config.*", "playwright.config.*", "pytest.ini", ".mocharc.*"]
+CONFIG_WORDS = re.compile(r"ignore|exclude|testmatch|include|bail|retries", re.I)
+
+SKIP_RE = re.compile(
+    r"\b(?:it|test|describe|context|suite|specify)\.(?:skip|only|todo|fixme)\("
+    r"|(?<![\w.])(?:xit|xdescribe|xtest|fit|fdescribe)\("
+    r"|@Ignore\b|@Disabled\b|\bXCTSkip\b"
+    r"|@pytest\.mark\.skip\b|@unittest\.skip(?![A-Za-z])|\bpytest\.skip\("
+    r"|\bt\.Skip(?:Now|f)?\(|\.fixme\(")
+CASE_RE = re.compile(r"(?<![\w.])(?:it|test)\(|\bfunc test|@Test\b|\bdef test_|\bfunc Test|\bit \"")
+ASSERT_RE = re.compile(r"expect\(|(?<!\w)assert|XCTAssert|#expect\(|#require\(|\.should|(?<![\w.])verify\(|\brequire\.")
+COMMENT_START = ("//", "#", "*", "/*", "--")
+
+MAX_UNTRACKED = 300
+MAX_BYTES = 1000000
+
+
+def say(msg):
+    print("%s: %s" % (NAME, msg))
+
+
+def git(top, args, check=False):
+    p = subprocess.run(["git", "-C", top, "-c", "core.quotepath=off"] + args,
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    return p.returncode, p.stdout.decode("utf-8", "replace")
+
+
+def is_test(path):
+    parts = path.split("/")
+    if "node_modules" in parts or ".autofeature" in parts:
+        return False
+    if any(p in TEST_DIRS for p in parts[:-1]):
+        return True
+    return any(fnmatch.fnmatch(parts[-1], pat) for pat in TEST_NAMES)
+
+
+def is_config(path):
+    base = path.split("/")[-1]
+    return any(fnmatch.fnmatch(base, pat) for pat in CONFIG_NAMES) or base == "package.json"
+
+
+def default_base(top):
+    """The merge-base with origin/<base>, or HEAD when that cannot be worked out."""
+    sibling = os.path.join(os.path.dirname(os.path.realpath(__file__)), "af-detect")
+    name = ""
+    try:
+        p = subprocess.run([sys.executable, sibling, "--field", "base", top], stdout=subprocess.PIPE,
+                           stderr=subprocess.DEVNULL, timeout=10)
+        name = p.stdout.decode("utf-8", "replace").strip().split(" ")[0] if p.returncode == 0 else ""
+    except (OSError, subprocess.SubprocessError):
+        name = ""
+    if name:
+        code, out = git(top, ["merge-base", "HEAD", "origin/" + name])
+        if code == 0 and out.strip():
+            return out.strip()
+    return "HEAD"
+
+
+def parse_diff(text):
+    """Return {path: file info}. Line numbers are the new side's. Counts follow the @@ headers
+    so a removed line that begins with `--` is never mistaken for a file header."""
+    files = {}
+    cur = None
+    old_left = new_left = 0
+    new_no = 0
+    for line in text.split("\n"):
+        if old_left > 0 or new_left > 0:
+            if line.startswith("\\"):
+                continue
+            if line.startswith("-"):
+                old_left -= 1
+                cur["removed"].append(line[1:])
+                continue
+            if line.startswith("+"):
+                new_left -= 1
+                cur["added"].append((new_no, line[1:]))
+                new_no += 1
+                continue
+            old_left = new_left = 0
+        if line.startswith("diff --git "):
+            pending = {"status": "M", "old": None, "path": None, "removed": [], "added": []}
+            cur = pending
+            files[id(pending)] = pending
+        elif cur is None:
+            continue
+        elif line.startswith("rename from "):
+            cur["old"] = line[12:]
+        elif line.startswith("rename to "):
+            cur["path"] = line[10:]
+        elif line.startswith("deleted file mode"):
+            cur["status"] = "D"
+        elif line.startswith("new file mode"):
+            cur["status"] = "A"
+        elif line.startswith("--- "):
+            p = line[4:]
+            if p != "/dev/null":
+                p = p[2:] if p.startswith("a/") else p
+                cur["old"] = cur["old"] or p
+        elif line.startswith("+++ "):
+            p = line[4:]
+            if p != "/dev/null":
+                p = p[2:] if p.startswith("b/") else p
+                cur["path"] = p
+        elif line.startswith("@@"):
+            m = re.match(r"@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", line)
+            if m:
+                old_left = int(m.group(1)) if m.group(1) is not None else 1
+                new_left = int(m.group(3)) if m.group(3) is not None else 1
+                new_no = int(m.group(2))
+    out = {}
+    for f in files.values():
+        if f["status"] == "D":
+            f["path"] = f["old"]
+        f["path"] = f["path"] or f["old"]
+        if f["path"]:
+            f["old"] = f["old"] or f["path"]
+            out[f["path"]] = f
+    return out
+
+
+def read_untracked(top, paths, want_all):
+    """Read the untracked files that matter: tests always, others only when asked."""
+    got = {}
+    for p in paths[:MAX_UNTRACKED]:
+        if not want_all and not is_test(p):
+            continue
+        try:
+            full = os.path.join(top, p)
+            if os.path.getsize(full) > MAX_BYTES:
+                continue
+            with open(full, "rb") as fh:
+                got[p] = fh.read().decode("utf-8", "replace").split("\n")
+        except OSError:
+            pass
+    return got
+
+
+def meaningful(lines):
+    return [l.strip() for l in lines if l.strip() and not l.strip().startswith(COMMENT_START)]
+
+
+def count(rx, lines):
+    return sum(1 for l in meaningful(lines) if rx.search(l))
+
+
+def was_moved(removed_lines, candidates):
+    """True when most of a deleted file's lines turn up in one new file."""
+    mine = set(meaningful(removed_lines))
+    if not mine:
+        return False
+    for lines in candidates:
+        if len(mine & set(l.strip() for l in lines)) * 2 >= len(mine):
+            return True
+    return False
+
+
+def jest_range(top, path):
+    """Line numbers of the "jest" block in a package.json (empty when there is none)."""
+    try:
+        with open(os.path.join(top, path), encoding="utf-8", errors="replace") as fh:
+            lines = fh.read().split("\n")
+    except OSError:
+        return set()
+    for i, l in enumerate(lines):
+        if re.match(r'\s*"jest"\s*:\s*\{', l):
+            depth, nums = 0, set()
+            for j in range(i, len(lines)):
+                depth += lines[j].count("{") - lines[j].count("}")
+                nums.add(j + 1)
+                if depth <= 0:
+                    break
+            return nums
+    return set()
+
+
+def analyse(top, diff, untracked):
+    findings = []
+    changed_new = [f for f in diff.values() if f["status"] == "A"]
+    new_test_files = [f for f in changed_new if is_test(f["path"])]
+    new_contents = [[l for _, l in f["added"]] for f in changed_new]
+    unt = read_untracked(top, untracked, want_all=False)
+    # Test cases and assertions the run added in files it created pay for ones taken out
+    # of an old file (tests split or moved), so a move between files is not a finding.
+    pool_cases = sum(count(CASE_RE, [l for _, l in f["added"]]) for f in new_test_files)
+    pool_cases += sum(count(CASE_RE, lines) for lines in unt.values())
+    pool_asserts = sum(count(ASSERT_RE, [l for _, l in f["added"]]) for f in new_test_files)
+    pool_asserts += sum(count(ASSERT_RE, lines) for lines in unt.values())
+    candidates = None
+
+    for path in sorted(diff):
+        f = diff[path]
+        if f["status"] == "A":
+            continue
+        old = f["old"]
+        if is_config(path) or is_config(old):
+            hits = config_hits(top, f)
+            if hits:
+                findings.append({"kind": "CONFIG", "path": path, "line": hits[0][0], "text": hits[0][1][:100], "delta": 0})
+            if not (is_test(path) or is_test(old)):
+                continue
+        if not (is_test(path) or is_test(old)):
+            continue
+        removed, added = f["removed"], [l for _, l in f["added"]]
+        if f["status"] == "D":
+            if candidates is None:
+                candidates = new_contents + list(read_untracked(top, untracked, True).values())
+            if not was_moved(removed, candidates):
+                findings.append({"kind": "DELETED", "path": path, "line": 0, "text": "", "delta": 0})
+            continue
+        # skipped or narrowed: added lines that were not simply moved within the file
+        gone = {}
+        for l in removed:
+            gone[l.strip()] = gone.get(l.strip(), 0) + 1
+        fresh = []
+        for n, l in f["added"]:
+            k = l.strip()
+            if gone.get(k):
+                gone[k] -= 1
+            elif SKIP_RE.search(l):
+                fresh.append((n, l))
+        leftover = sum(1 for l in removed if SKIP_RE.search(l) and gone.get(l.strip()))
+        for n, l in fresh[leftover:]:
+            findings.append({"kind": "SKIPPED", "path": path, "line": n, "text": l.strip()[:100], "delta": 0})
+        d = count(CASE_RE, removed) - count(CASE_RE, added)
+        if d > 0:
+            used = min(d, pool_cases)
+            pool_cases -= used
+            d -= used
+        elif d < 0:
+            pool_cases += -d
+        if d > 0:
+            findings.append({"kind": "FEWER TESTS", "path": path, "line": 0, "text": "", "delta": -d})
+        a = count(ASSERT_RE, removed) - count(ASSERT_RE, added)
+        if a > 0:
+            used = min(a, pool_asserts)
+            pool_asserts -= used
+            a -= used
+        elif a < 0:
+            pool_asserts += -a
+        if a > 0:
+            findings.append({"kind": "FEWER ASSERTIONS", "path": path, "line": 0, "text": "", "delta": -a})
+    return findings
+
+
+def config_hits(top, f):
+    """Changed lines in a test config that touch ignore, exclude, testMatch and the like."""
+    removed = {l.strip() for l in f["removed"]}
+    added = {l.strip() for _, l in f["added"]}
+    base = f["path"].split("/")[-1]
+    in_jest = jest_range(top, f["path"]) if base == "package.json" else None
+    hits = []
+    for n, l in f["added"]:
+        if l.strip() in removed or not CONFIG_WORDS.search(l):
+            continue
+        if in_jest is not None and n not in in_jest:
+            continue
+        hits.append((n, l.strip()))
+    if in_jest is None:
+        for l in f["removed"]:
+            if l.strip() not in added and CONFIG_WORDS.search(l):
+                hits.append((0, l.strip()))
+    return hits
+
+
+def parse_args(argv):
+    opts = {"base": None, "json": False, "dir": None}
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a in ("-h", "--help"):
+            print(__doc__)
+            sys.exit(0)
+        if a == "--json":
+            opts["json"] = True
+        elif a == "--base" and i + 1 < len(argv):
+            opts["base"] = argv[i + 1]
+            i += 1
+        elif a.startswith("-") or opts["dir"]:
+            say("unknown or incomplete option: %s" % a)
+            sys.exit(2)
+        else:
+            opts["dir"] = a
+        i += 1
+    return opts
+
+
+def main():
+    opts = parse_args(sys.argv[1:])
+    where = opts["dir"] or "."
+    try:
+        code, top = git(where, ["rev-parse", "--show-toplevel"])
+    except OSError:
+        code, top = 1, ""
+    if code != 0 or not top.strip():
+        say("%s is not a git repository" % where)
+        return 2
+    top = top.strip()
+    ref = opts["base"] or default_base(top)
+    code, full = git(top, ["rev-parse", "--verify", "-q", ref + "^{commit}"])
+    if code != 0 or not full.strip():
+        say("cannot find %s in this repository" % ref)
+        return 2
+    base = full.strip()[:7]
+    code, text = git(top, ["diff", "-M", "-l", "3000", "-U0", "--no-color", "--no-ext-diff",
+                           "--ignore-submodules", full.strip()])
+    if code != 0:
+        say("git diff failed")
+        return 2
+    code, listing = git(top, ["ls-files", "--others", "--exclude-standard", "-z"])
+    untracked = [p for p in listing.split("\0") if p and not p.startswith(".autofeature/")]
+    findings = analyse(top, parse_diff(text), untracked)
+    if opts["json"]:
+        print(json.dumps({"base": base, "findings": findings}))
+    else:
+        for f in findings:
+            k = f["kind"]
+            if k == "SKIPPED":
+                say("SKIPPED %s:%d %s" % (f["path"], f["line"], f["text"]))
+            elif k in ("FEWER TESTS", "FEWER ASSERTIONS"):
+                say("%s %s (%d)" % (k, f["path"], f["delta"]))
+            elif k == "CONFIG":
+                say("CONFIG %s" % f["path"])
+            else:
+                say("%s %s" % (k, f["path"]))
+        say("CLEAN base=%s" % base if not findings else "%d findings base=%s" % (len(findings), base))
+    return 1 if findings else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
