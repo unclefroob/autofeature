@@ -734,6 +734,16 @@ settings table carries a fallback. With no default mode set, the pipeline asks a
 **Lessons skill.** The 17 iOS UI test lessons moved out of `ritchies-ios-test` and the Ritchies
 verification step into `skills/ios-ui-test-lessons/`: an index and four files, read one at a time.
 
+**Mac hand-off.** One hand-off to the Mac session, written from Steps 2 and 3 of
+`ritchies-ios-test`: the session picked by machine name, the test build asked for and not the app
+build, and the compile result asked for first. The answer came back inside five minutes, against a
+20-minute deadline. The test build passed on the Mac's own checkout of the iOS app (exit 0, both
+test targets built), with nothing pulled, switched or edited. The Mac also read the lessons skill
+from a scratch copy of this branch and found the right file for "a filter that ran zero tests".
+Its installed plugin does not list the new skill yet, which is right before a merge. No suite was
+run and no iOS code had changed, so this shows the hand-off works and says nothing about a
+feature.
+
 **Changes you will notice.**
 - The router starts a command with the Skill tool where it used to read the command's file. For
   the five commands above it prints the line for you to type and stops.
