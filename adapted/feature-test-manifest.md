@@ -9,8 +9,8 @@ A **Test Manifest** is the answer to "what exactly was built, and how do I test 
 human- and machine-readable acceptance spec produced when a feature ships. It is the durable
 hand-off between **building** (`/autofeature`) and **testing** (`/autofeature:test`).
 
-- **Producer:** `/autofeature` and `/autofeature:fullrun` write one at ship time (autofeature.md
-  Step 10.5).
+- **Producer:** `/autofeature` and `/autofeature:fullrun` write one at ship time (Step 10.5 of the
+  autofeature pipeline, `skills/autofeature/steps/10-5-test-manifest.md`).
 - **Consumer:** `/autofeature:test` reads the newest (or a named) manifest and uses its acceptance
   flows as the **spine** of the test plan it derives. When no manifest exists (a product built
   without autofeature, or an arbitrary URL), `/autofeature:test` generates one on-demand using the

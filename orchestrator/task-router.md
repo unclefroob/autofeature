@@ -86,7 +86,7 @@ First matching row wins. Every route is something that already exists — this t
 |--------|-----------|-------|
 | `build` | Target is a `ritchies-*` repo, or the feature spans the Ritchies API and its clients | `/autofeature:ritchies` |
 | `build` | Needs deploy verification against Railway/Netlify | `/autofeature:fullrun` |
-| `build` · `fix` | anything else | `/autofeature` pipeline (return to Step 1 of `autofeature.md`) |
+| `build` · `fix` | anything else | `/autofeature` pipeline (Step 1 of the pipeline, `skills/autofeature/steps/01-mode.md`) |
 | `fix` | Root cause unknown ("it crashes sometimes") | `adapted/feature-investigate.md` first, then `/autofeature` with the finding |
 | `investigate` | Question about **coding conventions across the repo** ("how do we do errors / validation / logging") | `/autofeature:patterns` (audit) |
 | `investigate` · `audit` | Backend API **shape** — layering, routes, controllers, services | `/autofeature:backend-api-skills audit` |
@@ -208,10 +208,20 @@ Otherwise dispatch without asking. A read-only route with high confidence and a 
 never stop for confirmation — the survey is cheaper than the question.
 
 **Dispatch:**
-- Command route → read `$AUTOFEATURE_HOME/.claude/commands/<name>.md` and follow it with the
-  remaining request as its arguments (the same way `review.md` dispatches). Don't reimplement it.
-- `build`/`fix` via `/autofeature` → continue at `autofeature.md` Step 1 with `FEATURE_REQUEST`
-  unchanged.
+- Command route → start the command with the Skill tool,
+  `Skill({ skill: "autofeature:<name>", args: <the remaining request> })`, the same way `review`
+  dispatches. That loads the command's own file with its arguments and facts filled in. Don't
+  reimplement it. Only if the Skill tool is not available in this session, read
+  `$AUTOFEATURE_HOME/skills/<name>/SKILL.md` and follow it with the remaining request as its
+  arguments.
+- **Five commands only the user can start:** `/autofeature:award-map`, `/autofeature:award-close`,
+  `/autofeature:award-drift`, `/autofeature:fullrun` and `/autofeature:ritchies`. They push, merge
+  or reach production, so the Skill tool refuses them. When the route is one of these, print the
+  Route Card, then the exact line to type (`/autofeature:<name> <the remaining request>`) on its
+  own line, and stop. Do not read the command's file and do not carry out its steps another way.
+- `build`/`fix` via `/autofeature` → when this router was read by the pipeline's own Step 0.75,
+  continue at Step 1 of the pipeline (`skills/autofeature/steps/01-mode.md`) with `FEATURE_REQUEST`
+  unchanged. When it was read by `/autofeature:do`, start the pipeline as `do` Step 3 says.
 - Specialist survey → spawn `autofeature:stack-surveyor` per 3a with `model:` from Step 4. Present the agent's report as returned,
   after checking it cited files and edited nothing (`git -C "$TARGET_REPO" status --porcelain` is
   unchanged from before the spawn). Save it to `$TARGET_REPO/.autofeature/surveys/[slug]-[date].md`

@@ -25,7 +25,7 @@ Eng manager-mode technical plan. Lock in architecture, data flow, edge cases, an
 - **Automated:** Apply the 6 decision principles (completeness, boil lakes, pragmatic, DRY, explicit, bias to action). Surface only genuine "User Challenges" to the user.
 - **Checkpoint:** every issue found goes to the user as a question, one issue per question.
 
-**Who asks.** When this methodology runs inside the `autofeature:planner` agent (as `autofeature.md` Step 5a does), that agent cannot ask the user anything. It writes the plan into the Feature Brief itself and replies with a short summary and an "Open questions" list (each with a recommended answer). The orchestrator puts the questions to the user with AskUserQuestion, one per call. Wherever this file says "ask", "AskUserQuestion" or "Stop", read it that way when running as the planner; when the orchestrator itself runs this file, it asks directly.
+**Who asks.** When this methodology runs inside the `autofeature:planner` agent (as Step 5a of the autofeature pipeline does), that agent cannot ask the user anything. It writes the plan into the Feature Brief itself and replies with a short summary and an "Open questions" list (each with a recommended answer). The orchestrator puts the questions to the user with AskUserQuestion, one per call. Wherever this file says "ask", "AskUserQuestion" or "Stop", read it that way when running as the planner; when the orchestrator itself runs this file, it asks directly.
 
 ---
 

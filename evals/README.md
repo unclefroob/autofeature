@@ -10,20 +10,43 @@ Route Card it prints. They answer one question: did the request go to the right 
 right model, without starting anything?
 
 ```bash
-claude plugin eval . --trust-plugin --ablation none --model sonnet -j 4 --no-publish
+claude plugin eval . --trust-plugin --ablation none --model sonnet -j 4 --no-publish \
+  --allow-tools "Bash(af-context:*)"
 ```
 
 - A case passes only when every run scores 1.0. Three runs per case is the default, because a
   route that is right two times in three is a fault worth seeing. Add `--runs 1` for a quick look.
 - `--ablation none` skips the no-plugin comparison, which means nothing for a slash command.
+- `--allow-tools "Bash(af-context:*)"` lets a command run its facts script as it loads. Without
+  it every command with a "Where things stand" block fails to load inside a case and prints
+  nothing, because a case has no Bash. The script only reads.
 - `--no-publish` keeps the report on this machine. Results land in `evals/results/` (ignored by git).
 - One run of one case costs about 11 cents on Sonnet.
 - Cases tagged `known-fail-1.53` failed on 1.53.0 on purpose. They showed the suite can fail, and
   each names the phase of the uplift that turned it green. All of them should pass from 1.55.0.
 
 To add a case, copy a folder, change the request in `prompt.md`, and write one grader file per
-thing that must be true. Bash, Write and Edit are not available inside a case, and each run starts
+thing that must be true. Bash (apart from that one script), Write and Edit are not available inside a case, and each run starts
 in an empty folder, so name the repo and its stack in the request.
+
+## Step-list cases (`steps-*`)
+
+One folder per command. Each types `/autofeature:<name> --steps` and checks that the command's own
+step list comes back and that no agent was started. They answer a different question from the
+router cases: does every slash name still load, including its load-time facts block, and does the
+main file still name its step files? A command whose main file fails to load prints nothing, so
+the case fails.
+
+They run with the router cases in the one command above. To run only these, add `--tag steps`
+(and `--tag router` for the others). Each of these runs once (`runs: 1` in its header), because
+printing a table does not vary the way a routing decision does.
+
+When a step file is renamed or a heading changes, the matching grader needs the new name. That is
+on purpose: other commands read some of those files by path.
+
+`load-ios-ui-test-lessons` is the one case for a skill that is not a command. It describes a test
+filter that ran zero tests and checks that the lessons skill was loaded and the right lesson file
+named.
 
 ## Stuck fixtures (`stuck/`)
 

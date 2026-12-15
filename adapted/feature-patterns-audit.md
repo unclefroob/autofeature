@@ -4,7 +4,7 @@ status: CUSTOM
 purpose: |
   Pattern census methodology — extract a repo's de-facto coding canon into
   .autofeature/patterns.md, measure drift against it, and keep it enforced.
-  Consumed by .claude/commands/patterns.md (audit/establish/check/fix modes)
+  Consumed by skills/patterns/SKILL.md (audit/establish/check/fix modes)
   and by the main pipeline (Step 2a discovery, specialist prompts, Step 9 check,
   Step 10 write-back).
 ---

@@ -46,7 +46,7 @@ Both modes use the **same workflow**; only the `mode` arg and the framing differ
 ## Running the review
 
 The script is shipped with the plugin at `workflow-scripts/product-review.js`. The commands that start it
-(`.claude/commands/product-review.md` and Step 4.5 of `.claude/commands/autofeature.md`) call it by
+(`skills/product-review/SKILL.md` and Step 4.5 of the autofeature pipeline, `skills/autofeature/steps/04-5-product-review.md`) call it by
 path, so nothing is retyped:
 
 ```

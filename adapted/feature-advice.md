@@ -40,7 +40,7 @@ distilled `FEATURE` (and any constraints the user stated) into the workflow.
 ## Running the review
 
 The script is shipped with the plugin at `workflow-scripts/feature-review.js`. The command
-(`.claude/commands/feature-review.md`) starts it by path, so nothing is retyped:
+(`skills/feature-review/SKILL.md`) starts it by path, so nothing is retyped:
 
 ```
 Workflow({ scriptPath: "<plugin root>/workflow-scripts/feature-review.js", args: { repo, feature, notes } })

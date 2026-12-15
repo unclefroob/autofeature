@@ -42,7 +42,7 @@ the segments the engine chose to return.
 
 ## Running it
 
-The script is `workflow-scripts/award-scenarios.js` in the plugin. `.claude/commands/award-scenarios.md`
+The script is `workflow-scripts/award-scenarios.js` in the plugin. `skills/award-scenarios/SKILL.md`
 starts it by path; that call has to live in the command file, because the plugin folder's path is only
 filled in there. A workflow script cannot read files, so the command reads the JSON `npm run scenarios`
 wrote and passes the `scenarios` array inside `args`, a JSON object, not a string.

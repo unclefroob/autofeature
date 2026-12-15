@@ -7,7 +7,7 @@ export const meta = {
   ],
 }
 
-// Method: awards/scenario-workflow.md. Started by .claude/commands/award-scenarios.md with
+// Method: awards/scenario-workflow.md. Started by skills/award-scenarios/SKILL.md with
 // args = { award, scenarios, maxScenarios? }, scenarios being the array `npm run scenarios` wrote.
 let A = args || {}
 if (typeof A === 'string') {

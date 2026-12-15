@@ -1,0 +1,78 @@
+## Step 2: Feature Interrogation
+
+Read and follow `${CLAUDE_PLUGIN_ROOT}/adapted/feature-interrogation.md`.
+
+**Goal:** Produce a Feature Brief at `.autofeature/designs/[slug]-[date].md`.
+
+**Slug:** Convert feature request to kebab-case, max 5 words.
+Example: "add user profile photo upload" → `user-profile-photo-upload`
+
+### 2a. Context gathering: the script first, then one Explore agent
+
+Run the detection script. It is one call and costs no agent:
+
+The `af-detect` output is already under "Where things stand" in the main file. Run the command below only if that block is missing or out of date.
+
+```bash
+af-detect
+```
+
+It prints the stack under this pipeline's names, the run-once test command, the end-to-end
+tool, the base branch and why, the sibling repos with their branch and whether they have
+uncommitted changes, and whether the repo has a `.autofeature/patterns.md`. Copy its output into
+the Feature Brief under `## Context`.
+
+Then, for what a script cannot know, spawn Explore. Don't grep and glob in main context:
+
+```
+Agent({
+  run_in_background: false,
+  description: "Autofeature context scan",
+  subagent_type: "Explore",
+  model: "sonnet",            // build-context — orchestrator/model-tiers.md
+  prompt: "Gather context for autofeature run.
+
+  Feature request: [verbatim user request]
+  Repo: [pwd]
+  Already known (do not look these up again): [the af-detect output]
+
+  Find and return file paths (no excerpts unless load-bearing):
+  1. Project conventions: .autofeature/patterns.md FIRST when it exists (the repo's coding
+     canon), then CLAUDE.md, README, lint config, formatter config, tsconfig
+  2. Existing test directories and the test files nearest the code this feature touches
+  3. Existing code that might already partially solve this feature — grep terms from the feature request
+  4. The auth pattern used in the repo (middleware name, where it's applied)
+  5. The data model file(s) for affected entities
+  6. The API client / data-fetching layer used by frontends in this repo
+
+  Return as a structured list with one-line role per file. Under 800 words."
+})
+```
+
+Add the result to the Feature Brief under `## Context` and use it for downstream steps. The
+orchestrator does not need to redo any of this.
+
+### 2b. Stack detection (record in brief)
+
+When the "Where things stand" block in the main file is current, its `af-detect` part is the output meant here.
+
+From the `af-detect` output, record:
+- `STACK = NODE_BACKEND | REACT | REACT_NATIVE | SWIFT_IOS | KOTLIN_ANDROID` (its `pipeline:` line, one or more)
+- `HAS_E2E = true | false`, `E2E_TOOL = playwright | cypress | none` (its `e2e:` line)
+- `TEST_CMD` (its `test:` line; a command written in the repo's CLAUDE.md beats it)
+- `BASE` (its `base:` line; a base named by the request or the repo's notes beats it)
+- `PATTERNS_FILE = .autofeature/patterns.md (+ DRAFT|ACTIVE) | none` — the repo coding canon
+  maintained by `/autofeature:patterns`. When set, it is passed to every specialist below and
+  checked against in Step 9; its Canonical decisions override repo sampling.
+
+### 2c. Interrogation questions
+
+**AUTOMATED:** Answer interrogation questions from the Explore context. State assumptions in Feature Brief.
+
+**CHECKPOINT:** Ask the 6 builder questions interactively. Then:
+
+> Feature Brief:
+> [content]
+>
+
+Then ask with `AskUserQuestion`: **Approve** (go on to scope classification), **Revise** (the user says what to change, then the brief is shown again) or **Abort**.

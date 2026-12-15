@@ -7,7 +7,7 @@ description: SEO audit methodology for React/Vite/Netlify projects. Scans codeba
 
 Produces a prioritised SEO findings report for React/Vite/Tailwind sites deployed on Netlify.
 
-**How `.claude/commands/seo.md` uses this file** (so nothing here is dead):
+**How `skills/seo/SKILL.md` uses this file** (so nothing here is dead):
 - Step 1 (codebase scan) and Step 3 (Netlify site check, only if a Netlify site was matched) run
   together in one subagent (seo.md 3a). Step 4 turns their results into the code-scan findings list.
 - Step 2 (live site check) is the **fallback** for when the `claude-seo` skills are not installed.

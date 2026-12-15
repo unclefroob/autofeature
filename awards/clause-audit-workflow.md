@@ -93,7 +93,7 @@ the ledger's own completeness check, which is a check over its own rows.
 
 ## Running it
 
-The script is `workflow-scripts/award-clause-audit.js` in the plugin. `.claude/commands/award-clause-audit.md`
+The script is `workflow-scripts/award-clause-audit.js` in the plugin. `skills/award-clause-audit/SKILL.md`
 starts it by path; that call has to live in the command file, because the plugin folder's path is only
 filled in there. **Workflow scripts have no database access and no shell**, so the enumeration, the
 citation index and the partition are built first by `af-award-clauses <CODE>`, which writes everything

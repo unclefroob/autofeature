@@ -106,7 +106,7 @@ Sections an agent may write:
 
 1. Create `<name>.md` in `agents/` following the format of existing agents (frontmatter with `name`, `description`, `tools` where it should be limited, `model`, `effort`, `maxTurns`, then role + process + cheat-sheet + escalation rules).
 2. Update the roster table in this file.
-3. Wire it into the orchestrator (`.claude/commands/autofeature.md`) at the appropriate phase.
+3. Wire it into the orchestrator at the appropriate step (`skills/autofeature/steps/`).
 4. Add a row to `MANIFEST.md` at the project root.
 
 ## Calling outside autofeature
