@@ -1,6 +1,6 @@
 {
   "name": "autofeature",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Build a feature end-to-end from a single prompt — interrogate, plan, implement, test, review, ship — with requests triaged first so a question doesn't trigger a full pipeline.\nIncludes review lenses, live acceptance testing across web/iOS/Android, backend-standards enforcement, and a per-repo coding-pattern canon.\nPlus a cross-repo Ritchies platform builder and Australian modern-award interpretation, model-tiered for cost.",
   "author": {
     "name": "unclefroob",
@@ -27,6 +27,11 @@
       "type": "string",
       "title": "JDK 17 path",
       "description": "Path to the JDK 17 used for Android builds. Leave empty to use the path in ritchies/conventions.md."
+    },
+    "checks": {
+      "type": "string",
+      "title": "Plugin checks",
+      "description": "When the plugin's own checks act (refusing an agent with no model, stopping a command that keeps failing the same way, sending back an unproven \"tests pass\"): runs (only inside an autofeature command, the default), always, or off. Stopping servers a session left running happens whatever this says."
     }
   }
 }

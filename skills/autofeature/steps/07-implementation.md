@@ -54,6 +54,11 @@ Agent({
 })
 ```
 
+Anything that has to stay up while the run checks it (a dev server, a bundler, an emulator) is
+started with `af-serve start` and stopped with `af-serve stop`, by an agent or by this main loop,
+never with `&` or `nohup` (run-limits section 1). That is how it gets stopped if the run is cut
+off.
+
 An agent that comes back empty has hit its turn limit. Message it once ("Stop working. Report what
 you have done, what is left and what blocked you.") and treat the answer as a failed attempt on the
 ladder in `orchestrator/model-tiers.md`. Do not tell it to carry on.

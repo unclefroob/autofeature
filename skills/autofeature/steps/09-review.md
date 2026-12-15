@@ -56,7 +56,7 @@ Collect all findings:
 
 Apply auto-fixes immediately. Batch ASK items into a single AskUserQuestion call (CHECKPOINT) or apply 6 decision principles (AUTOMATED).
 
-After fixes: re-run test-runner.
+After fixes: re-run test-runner, then `af-test-diff [working copy]` (Step 8e).
 
 **Review rounds are capped** (`${CLAUDE_PLUGIN_ROOT}/orchestrator/run-limits.md` section 3: review, fix,
 re-test is 2 rounds; the whole run has 6 fix rounds). Before starting each round, read `## Limits` from

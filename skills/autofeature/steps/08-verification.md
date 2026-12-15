@@ -10,14 +10,18 @@ Agent({
   description: "Run unit/integration suite",
   subagent_type: "autofeature:test-runner",
   model: "sonnet",            // mechanical — orchestrator/model-tiers.md
-  prompt: "Job: Run the unit and integration test suite for repo at [pwd].
-  Mode: unit (auto-detect command).
+  prompt: "Job: Run the unit and integration test suite for repo at [working copy].
+  Mode: unit (auto-detect command). Scope: the tests for this change against [base branch]; the whole suite only if none are found.
+  Say in the summary which scope ran.
   Follow ${CLAUDE_PLUGIN_ROOT}/orchestrator/run-limits.md for time limits, waits and retries.
   Return a structured summary."
 })
 ```
 
 The test-runner returns a <2KB summary. The orchestrator NEVER ingests full test logs.
+
+It runs the tests for the change, not the whole suite (`agents/test-runner.md`, "Scope"). The
+final run before ship (Step 10a) is the whole suite.
 
 ### 8b. Playwright E2E (if HAS_E2E=true)
 
@@ -27,8 +31,8 @@ Agent({
   description: "Run Playwright suite",
   subagent_type: "autofeature:test-runner",
   model: "sonnet",            // mechanical — orchestrator/model-tiers.md
-  prompt: "Job: Run the Playwright E2E suite for repo at [pwd].
-  Mode: e2e.
+  prompt: "Job: Run the Playwright E2E suite for repo at [working copy].
+  Mode: e2e. Scope: the spec files this change touched, else the whole e2e suite.
   Follow ${CLAUDE_PLUGIN_ROOT}/orchestrator/run-limits.md for time limits, waits and retries.
   Return a structured summary."
 })
@@ -39,6 +43,13 @@ Agent({
 For coordinated runs, run unit tests in EACH repo. Track results in `.autofeature/coordination.md`. Do NOT proceed to ship if any repo fails.
 
 ### 8d. Failure handling
+
+**A run that did not finish is not a failing test.** `TIMED OUT`, `WENT SILENT`, `FINISHED BUT NEVER
+EXITED` and `KILLED` get no fix attempt in this step. Do what the Results table in
+`${CLAUDE_PLUGIN_ROOT}/orchestrator/run-limits.md` section 1 says (one file alone, once, for a time-out),
+then report it with the likely cause and stop for the user. That holds even when the cause looks
+obvious, and above all when it is in a test helper, a stand-in server or a fixture: changing what the
+tests lean on to get a run to finish is the user's decision.
 
 If tests fail: invoke `${CLAUDE_PLUGIN_ROOT}/adapted/feature-investigate.md` before attempting a fix. Iron Law: no fix without root cause. Write a regression test that fails without the fix and passes with it. Re-run test-runner after fixing.
 
@@ -60,6 +71,21 @@ Before EVERY fix attempt, in this order:
 
 Never skip, delete or loosen a test that existed before this run to get to green, unless changing that
 test was the request.
+
+### 8e. Weakened-test check
+
+Before the checkpoint below, and again after every fix round, run
+
+```bash
+af-test-diff [working copy]
+```
+
+It compares the base branch with the working copy and lists any test file that existed before the
+run and was deleted, skipped, cut down or had assertions taken out, and any test config change
+that leaves tests out. `CLEAN` is the only pass. Each finding is either undone or named in the
+checkpoint and the pull request with the reason it had to change. A finding nobody can explain is
+a failed attempt, counted like any other. The plugin's stop check runs the same script and sends
+the run back once when a finding is not named.
 
 **Failure escalation:** when a fix is handed back to a specialist, follow the retry ladder in
 `orchestrator/model-tiers.md` (it matches run-limits section 3). 1st retry: **continue the same

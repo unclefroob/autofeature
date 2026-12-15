@@ -1,0 +1,811 @@
+#!/usr/bin/env python3
+"""af-serve: the one way to start anything that has to stay up, and the one list of what to stop.
+
+    af-serve start --name NAME [--port N] [--ready url:URL|port:N|log:REGEX|none] [--deadline SEC]
+                   [--cwd DIR] [--log PATH] [--keep] -- <command> [args...]
+    af-serve add   --name NAME --stop '<shell command>' [--port N] [--cwd DIR] [--keep]
+    af-serve stop  NAME... [--any] | --mine | --session ID | --agent ID | --dead   [--fast]
+    af-serve forget NAME
+    af-serve list  [--mine] [--json]
+    af-serve stamp --id ID --agent AGENT_ID
+
+start   Starts a dev server, bundler, database, proxy or anything else that must stay up, in its
+        own process group, output to a log (default `<cwd>/.autofeature/logs/<name>.log`, kept out
+        of git). If this session already has it running, or something already answers on --port,
+        it is REUSED and nothing new is started. Otherwise it is recorded first, then `af-wait`
+        waits for it to be ready (default `port:N` with --port, else `none`; --deadline 120).
+        Not ready in time: the end of the log is printed, it is stopped and forgotten.
+add     Records something this script cannot signal itself (a booted simulator, a container, an
+        emulator, a build daemon). Stopping it runs the --stop command with `sh -c` in --cwd.
+stop    By name (this session's, or anyone's with --any), or everything this session owns
+        (--mine), or by owner (--session, --agent), or everything whose owner has gone (--dead).
+        Only a name stops a --keep entry. A process is sent TERM, then KILL after 8 seconds, then
+        its port is waited on. --fast sends TERM now and leaves the rest to a background copy.
+forget  Drops this session's entry of that name without stopping anything.
+list    One line per entry. --json gives the entries with `alive` and `owner_alive` added.
+stamp   Notes which agent started an entry, so `stop --agent` can find it.
+
+The owner of an entry is the Claude session that ran the command (CLAUDE_PID and
+CLAUDE_CODE_SESSION_ID). Started from a plain terminal there is no owner, and the entry is only
+ever stopped by name. CLAUDE_KEEP_ALIVE=1 means --keep. While an owner has entries, a small
+background watcher checks on it every 3 seconds and stops its entries if the session is killed
+outright, then exits.
+
+A pid is only ever signalled when its start time still matches the one recorded, so a pid the
+system has handed to another program is never touched.
+
+The list lives in AF_STATE_DIR, else $XDG_STATE_HOME/autofeature, else ~/.local/state/autofeature.
+
+Exit codes: 0 done (ready, reused, stopped), 1 not ready because the process exited, or something
+would not stop, 2 bad arguments, 3 the port is taken by something that is not ready,
+121 could not start the command, 124 not ready by the deadline.
+"""
+import fcntl
+import json
+import os
+import re
+import secrets
+import shlex
+import signal
+import socket
+import subprocess
+import sys
+import time
+
+SELF = os.path.abspath(__file__)
+HERE = os.path.dirname(SELF)
+AF_WAIT = os.path.join(HERE, "af-wait")
+USE_PROC = os.path.exists("/proc/self/stat")
+TERM_GRACE = 8      # seconds after TERM before KILL
+KILL_GRACE = 3      # seconds after KILL before giving up
+PORT_GRACE = 10     # seconds for the port to close once the process has gone
+WATCH_EVERY = 3     # seconds between the watcher's looks
+NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+
+def usage(msg=None):
+    if msg:
+        sys.stderr.write("af-serve: %s\n" % msg)
+    sys.stderr.write(__doc__.split("\n\n")[1] + "\n")
+    sys.exit(2)
+
+
+def say(msg):
+    print("af-serve: %s" % msg, flush=True)
+
+
+# ---------------------------------------------------------------- the state folder
+
+def state_dir():
+    d = os.environ.get("AF_STATE_DIR")
+    if not d:
+        x = os.environ.get("XDG_STATE_HOME")
+        d = os.path.join(x, "autofeature") if x else os.path.expanduser("~/.local/state/autofeature")
+    return d
+
+
+def started_dir():
+    d = os.path.join(state_dir(), "started")
+    os.makedirs(state_dir(), mode=0o700, exist_ok=True)
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    return d
+
+
+def entry_path(eid):
+    return os.path.join(started_dir(), eid + ".json")
+
+
+def load_entries():
+    d = started_dir()
+    out = []
+    for fn in sorted(os.listdir(d)):
+        if fn.startswith(".") or not fn.endswith(".json"):
+            continue
+        try:
+            with open(os.path.join(d, fn)) as f:
+                e = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if isinstance(e, dict) and e.get("id") == fn[:-5]:
+            out.append(e)
+    out.sort(key=lambda e: e.get("started") or 0)
+    return out
+
+
+def write_entry(e):
+    """Atomic: a temp file in the same folder, then os.replace."""
+    d = started_dir()
+    tmp = os.path.join(d, ".tmp-%s-%d" % (e["id"], os.getpid()))
+    with open(tmp, "w") as f:
+        json.dump(e, f, indent=1)
+    os.replace(tmp, entry_path(e["id"]))
+
+
+def remove_entry(e):
+    try:
+        os.remove(entry_path(e["id"]))
+    except OSError:
+        pass
+
+
+class registry_lock:
+    """flock on a lock file beside the entries, for anything that reads, changes and writes back."""
+    def __enter__(self):
+        self.fd = os.open(os.path.join(started_dir(), ".registry.lock"), os.O_RDWR | os.O_CREAT, 0o600)
+        fcntl.flock(self.fd, fcntl.LOCK_EX)
+        return self
+
+    def __exit__(self, *_):
+        os.close(self.fd)
+
+
+# ---------------------------------------------------------------- processes
+
+def pid_exists(pid):
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except (OverflowError, ValueError, TypeError):
+        return False
+
+
+def group_exists(pgid):
+    try:
+        os.killpg(pgid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except (OverflowError, ValueError, TypeError):
+        return False
+
+
+def proc_info(pid):
+    """(start marker, is a zombie) for one life of a pid, or (None, False) when it cannot be read.
+    The marker is field 22 of /proc/<pid>/stat where that exists, else what `ps` says for lstart."""
+    if not pid:
+        return None, False
+    if USE_PROC:
+        try:
+            with open("/proc/%d/stat" % pid) as f:
+                rest = f.read().rsplit(")", 1)[1].split()
+            return rest[19], rest[0] == "Z"
+        except (OSError, IndexError):
+            return None, False
+    try:
+        r = subprocess.run(["ps", "-o", "stat=", "-o", "lstart=", "-p", str(pid)],
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return None, False
+    line = r.stdout.strip()
+    if r.returncode != 0 or not line:
+        return None, False
+    stat, _, lstart = line.partition(" ")
+    return " ".join(lstart.split()), stat.startswith("Z")
+
+
+def classify(e):
+    """What is left of a process entry:
+    alive    the pid exists and its start marker matches (ours)
+    zombie   ours, exited, not yet collected by its parent
+    orphans  the leader is gone but its process group is still there (a pid is never handed out
+             again while a group of that number exists, so the group is still ours)
+    reused   the pid exists but belongs to another program now: never signal it
+    gone     nothing left"""
+    pid = e.get("pid")
+    if not pid:
+        return "gone"
+    if pid_exists(pid):
+        marker, zombie = proc_info(pid)
+        if marker is not None and marker == e.get("proc_start"):
+            return "zombie" if zombie else "alive"
+        if pid_exists(pid):
+            return "reused"
+    pgid = e.get("pgid")
+    if pgid == pid and group_exists(pgid):
+        return "orphans"
+    return "gone"
+
+
+def signal_group(e, sig):
+    """Signal the entry's process group only if it is still ours."""
+    if classify(e) not in ("alive", "zombie", "orphans"):
+        return False
+    try:
+        os.killpg(e["pgid"], sig)
+        return True
+    except (ProcessLookupError, PermissionError):
+        return False
+
+
+def owner_alive(e):
+    """True or False for the owning Claude process, None when the entry has no owner pid."""
+    o = e.get("owner") or {}
+    pid = o.get("claude_pid")
+    if not pid:
+        return None
+    if not pid_exists(pid):
+        return False
+    marker, zombie = proc_info(pid)
+    if zombie:
+        return False
+    want = o.get("claude_start")
+    if want is not None and marker != want:
+        return False
+    return True
+
+
+def listening(port):
+    for family, host in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")):
+        try:
+            with socket.socket(family, socket.SOCK_STREAM) as s:
+                s.settimeout(1)
+                s.connect((host, port))
+                return True
+        except OSError:
+            pass
+    return False
+
+
+def af_wait(args, timeout=None):
+    try:
+        r = subprocess.run([sys.executable, AF_WAIT] + [str(a) for a in args], stdin=subprocess.DEVNULL,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return 124, "the check did not finish in %d s" % timeout
+    return r.returncode, r.stdout.strip()
+
+
+def spawn_detached(args):
+    """A copy of this script in its own session, all three streams on /dev/null."""
+    subprocess.Popen([sys.executable, SELF] + [str(a) for a in args], cwd="/",
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     start_new_session=True, close_fds=True)
+
+
+# ---------------------------------------------------------------- owners
+
+def caller():
+    try:
+        pid = int(os.environ.get("CLAUDE_PID") or 0) or None
+    except ValueError:
+        pid = None
+    return {"claude_pid": pid, "claude_start": proc_info(pid)[0] if pid else None,
+            "session": os.environ.get("CLAUDE_CODE_SESSION_ID") or None, "agent": None}
+
+
+def has_owner(me):
+    return bool(me["session"] or me["claude_pid"])
+
+
+def is_mine(e, me):
+    o = e.get("owner") or {}
+    if me["session"]:
+        return o.get("session") == me["session"]
+    if me["claude_pid"]:
+        return (not o.get("session") and o.get("claude_pid") == me["claude_pid"]
+                and o.get("claude_start") == me["claude_start"])
+    return not o.get("session") and not o.get("claude_pid")
+
+
+def owner_label(e, me):
+    o = e.get("owner") or {}
+    if not o.get("session") and not o.get("claude_pid"):
+        return "no owner"
+    if owner_alive(e) is False:
+        return "OWNER GONE"
+    if has_owner(me) and is_mine(e, me):
+        return "mine"
+    return "other session"
+
+
+# ---------------------------------------------------------------- stopping
+
+def wait_gone(e, secs, proc=None):
+    end = time.time() + secs
+    while True:
+        if proc is not None:
+            proc.poll()
+        if classify(e) in ("gone", "reused"):
+            return True
+        if time.time() >= end:
+            return False
+        time.sleep(0.1)
+
+
+def stop_process(e, proc=None):
+    """Returns 'stopped', 'gone' (nothing of ours was left) or 'stuck'."""
+    if proc is not None:
+        proc.poll()
+    if classify(e) in ("gone", "reused"):
+        return "gone"
+    for sig, grace in ((signal.SIGTERM, TERM_GRACE), (signal.SIGKILL, KILL_GRACE)):
+        signal_group(e, sig)
+        if wait_gone(e, grace, proc):
+            if e.get("port"):
+                af_wait(["gone", e["port"], "--deadline", PORT_GRACE, "--every", 0.3], timeout=PORT_GRACE + 10)
+            return "stopped"
+    return "stuck"
+
+
+def stop_command(e):
+    cwd = e.get("cwd") if e.get("cwd") and os.path.isdir(e["cwd"]) else None
+    try:
+        r = subprocess.run(["sh", "-c", e["stop_cmd"]], cwd=cwd, stdin=subprocess.DEVNULL,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
+    except subprocess.TimeoutExpired:
+        return False, "the stop command did not finish in 60 s"
+    except OSError as err:
+        return False, "the stop command could not run (%s)" % err
+    if r.returncode != 0:
+        out = r.stdout.strip().splitlines()
+        return False, "the stop command exited %d: %s" % (r.returncode, out[-1][:200] if out else "(no output)")
+    return True, ""
+
+
+def stop_entry(e, proc=None, quiet=False):
+    """Stop one entry and drop it from the list. Returns False when it would not stop."""
+    name = e["name"]
+    if e.get("kind") == "command":
+        ok, why = stop_command(e)
+        if ok:
+            remove_entry(e)
+            quiet or say("STOPPED %s" % name)
+        else:
+            quiet or say("WOULD NOT STOP %s pid=- (%s)" % (name, why))
+        return ok
+    result = stop_process(e, proc)
+    if result == "stuck":
+        quiet or say("WOULD NOT STOP %s pid=%s" % (name, e.get("pid")))
+        return False
+    remove_entry(e)
+    if not quiet:
+        say("STOPPED %s" % name if result == "stopped" else "ALREADY GONE %s" % name)
+    return True
+
+
+def sweep(quiet=True):
+    """The same as `stop --dead`: entries whose owner process has gone."""
+    dead = [e for e in load_entries() if not e.get("keep") and owner_alive(e) is False]
+    ok = True
+    for e in reversed(dead):
+        ok = stop_entry(e, quiet=quiet) and ok
+    return dead, ok
+
+
+# ---------------------------------------------------------------- the watcher
+
+def watch_lock_path(claude_pid):
+    return os.path.join(started_dir(), ".watch-%d.lock" % claude_pid)
+
+
+def ensure_watcher(owner):
+    pid = owner.get("claude_pid")
+    if not pid:
+        return
+    fd = os.open(watch_lock_path(pid), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return  # a watcher already holds it
+    finally:
+        os.close(fd)  # closing drops the lock if we took it
+    spawn_detached(["_watch", pid])
+
+
+def cmd_watch(args):
+    try:
+        claude_pid = int(args[0])
+    except (IndexError, ValueError):
+        sys.exit(2)
+    fd = os.open(watch_lock_path(claude_pid), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        sys.exit(0)
+    os.ftruncate(fd, 0)
+    os.write(fd, str(os.getpid()).encode())
+
+    def watched():
+        return [e for e in load_entries()
+                if not e.get("keep") and (e.get("owner") or {}).get("claude_pid") == claude_pid]
+
+    while True:
+        mine = watched()
+        if not mine:
+            # Let go, then look once more: a start that found the lock held is not left unwatched.
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            if not watched():
+                sys.exit(0)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                sys.exit(0)  # another watcher took over
+            continue
+        dead = [e for e in mine if owner_alive(e) is False]
+        for e in reversed(dead):
+            stop_entry(e, quiet=True)
+        if dead and len(dead) == len(mine):
+            sys.exit(0)
+        time.sleep(WATCH_EVERY)
+
+
+def cmd_finish(ids):
+    """The background half of `stop --fast`."""
+    for e in reversed(load_entries()):
+        if e["id"] in ids:
+            stop_entry(e, quiet=True)
+
+
+# ---------------------------------------------------------------- commands
+
+def parse(argv, values, flags):
+    """Options with a value, flags without, and the rest as positional words."""
+    opts = {k: None for k in values}
+    opts.update({k: False for k in flags})
+    words, command = [], None
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "--":
+            command = argv[i + 1:]
+            break
+        if a in ("-h", "--help"):
+            print(__doc__)
+            sys.exit(0)
+        if a.startswith("--"):
+            key = a[2:]
+            if key in flags:
+                opts[key] = True
+                i += 1
+                continue
+            if key in values and i + 1 < len(argv):
+                opts[key] = argv[i + 1]
+                i += 2
+                continue
+            usage("unknown or incomplete option: %s" % a)
+        words.append(a)
+        i += 1
+    return opts, words, command
+
+
+def tail(path, lines=30, max_bytes=20000):
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, 2)
+            size = f.tell()
+            f.seek(max(0, size - max_bytes))
+            text = f.read().decode("utf-8", "replace")
+    except OSError:
+        return ""
+    return "\n".join(text.splitlines()[-lines:])
+
+
+def keep_out_of_git(cwd):
+    """Logs and run state are scratch. If the repo does not already ignore them, add them to its
+    local exclude file, which changes nothing that is tracked."""
+    def git(*a):
+        try:
+            return subprocess.run(("git", "-C", cwd) + a, capture_output=True, text=True, timeout=10)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+    r = git("check-ignore", "-q", ".autofeature/logs/x")
+    if r is None or r.returncode != 1:      # 0 = already ignored, 128 = not a repo
+        return
+    r = git("rev-parse", "--git-path", "info/exclude")
+    if r is None or r.returncode != 0:
+        return
+    path = r.stdout.strip()
+    path = path if os.path.isabs(path) else os.path.join(cwd, path)
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "a") as f:
+            f.write(".autofeature/logs/\n.autofeature/run-state/\n")
+    except OSError:
+        pass
+
+
+def int_opt(val, name):
+    if val is None:
+        return None
+    try:
+        n = int(val)
+    except ValueError:
+        usage("%s needs a number" % name)
+    if not 0 < n < 65536:
+        usage("%s must be a port number" % name)
+    return n
+
+
+def check_name(name):
+    if not name:
+        usage("--name is required")
+    if not NAME_RE.match(name):
+        usage("--name may hold letters, digits, dots, dashes and underscores only")
+    return name
+
+
+def parse_ready(text, port):
+    if text is None:
+        return ("port", port) if port else ("none", None)
+    if text == "none":
+        return ("none", None)
+    kind, _, val = text.partition(":")
+    if kind == "url" and val:
+        return ("url", val)
+    if kind == "port" and val:
+        return ("port", int_opt(val, "--ready port:"))
+    if kind == "log" and val:
+        try:
+            re.compile(val)
+        except re.error as err:
+            usage("bad log pattern: %s" % err)
+        return ("log", val)
+    usage("--ready must be url:URL, port:N, log:REGEX or none")
+
+
+def ready_args(ready, log):
+    kind, val = ready
+    if kind == "port":
+        return ["port", val]
+    if kind == "url":
+        return ["url", val]
+    return ["log", log, val]
+
+
+def new_entry(name, kind, me, keep, **fields):
+    e = {"id": "%s-%s" % (name, secrets.token_hex(4)), "name": name, "kind": kind,
+         "pid": None, "pgid": None, "proc_start": None, "started": time.time(), "port": None,
+         "log": None, "cwd": None, "cmd": None, "stop_cmd": None, "keep": bool(keep),
+         "owner": dict(me)}
+    e.update(fields)
+    return e
+
+
+def cmd_start(argv):
+    opts, words, command = parse(argv, ["name", "port", "ready", "deadline", "cwd", "log"], ["keep"])
+    if words:
+        usage("unexpected: %s (put the command after --)" % " ".join(words))
+    if not command:
+        usage("no command given (put it after --)")
+    name = check_name(opts["name"])
+    port = int_opt(opts["port"], "--port")
+    ready = parse_ready(opts["ready"], port)
+    try:
+        deadline = float(opts["deadline"]) if opts["deadline"] is not None else 120.0
+    except ValueError:
+        usage("--deadline needs a number")
+    cwd = os.path.abspath(opts["cwd"] or os.getcwd())
+    if not os.path.isdir(cwd):
+        usage("--cwd is not a folder: %s" % cwd)
+    keep = opts["keep"] or os.environ.get("CLAUDE_KEEP_ALIVE") == "1"
+    me = caller()
+
+    sweep()
+    for e in load_entries():
+        if e["name"] == name and e.get("kind") == "process" and is_mine(e, me):
+            if classify(e) == "alive":
+                say("REUSED %s id=%s pid=%s port=%s log=%s (already running, started by this session)"
+                    % (name, e["id"], e["pid"], e.get("port") or "-", e.get("log")))
+                return 0
+            stop_entry(e, quiet=True)  # a stale entry of ours: clear what is left of it
+
+    log = os.path.abspath(os.path.join(cwd, opts["log"])) if opts["log"] else \
+        os.path.join(cwd, ".autofeature", "logs", "%s.log" % name)
+
+    if port and listening(port):
+        if ready[0] == "none":
+            ok = True
+        elif ready == ("port", port):
+            ok = True
+        else:
+            ok = af_wait(ready_args(ready, log) + ["--deadline", 0], timeout=6)[0] == 0
+        if ok:
+            say("REUSED %s port=%d (already answering, not started, nothing recorded)" % (name, port))
+            return 0
+        say("PORT TAKEN %s port=%d (something is listening but it does not answer the ready check, "
+            "not started)" % (name, port))
+        return 3
+
+    try:
+        os.makedirs(os.path.dirname(log), exist_ok=True)
+        if log.startswith(os.path.join(cwd, ".autofeature", "logs") + os.sep):
+            keep_out_of_git(cwd)
+        with open(log, "wb") as out:
+            proc = subprocess.Popen(command, cwd=cwd, stdin=subprocess.DEVNULL, stdout=out,
+                                    stderr=subprocess.STDOUT, start_new_session=True)
+    except OSError as err:
+        say("COULD NOT START %s (%s) log=%s" % (name, err.strerror or err, log))
+        return 121
+
+    marker, _ = proc_info(proc.pid)
+    e = new_entry(name, "process", me, keep, pid=proc.pid, pgid=proc.pid, proc_start=marker,
+                  port=port, log=log, cwd=cwd, cmd=shlex.join(command))
+    write_entry(e)
+    say("STARTED %s id=%s pid=%d port=%s log=%s" % (name, e["id"], proc.pid, port or "-", log))
+    if not keep:
+        ensure_watcher(me)
+
+    start = time.time()
+    code = wait_ready(proc, ready, log, deadline)
+    took = time.time() - start
+    if code == 0:
+        say("READY %s after %ds" % (name, took))
+        return 0
+    say("NOT READY %s after %ds (%s)" % (name, took, "deadline passed" if code == 124 else "process exited"))
+    end = tail(log)
+    print("--- last lines of the log ---")
+    print(end or "(the log is empty)")
+    print("---", flush=True)
+    stop_entry(e, proc)
+    return 124 if code == 124 else 1
+
+
+def wait_ready(proc, ready, log, deadline):
+    """0 ready, 124 deadline passed, 1 the process exited. The process is polled here as well,
+    because it is this script's child and would otherwise linger as a zombie that `--pid` cannot see."""
+    if ready[0] == "none":
+        end = time.time() + min(1.0, deadline)
+        while time.time() < end:
+            if proc.poll() is not None:
+                return 1
+            time.sleep(0.1)
+        return 0
+    w = subprocess.Popen([sys.executable, AF_WAIT] + [str(a) for a in ready_args(ready, log)] +
+                         ["--deadline", str(deadline), "--pid", str(proc.pid), "--every", "0.5"],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    while True:
+        code = w.poll()
+        if code is not None:
+            w.communicate()
+            return code if code in (0, 124) else 1
+        if proc.poll() is not None:
+            w.kill()
+            w.communicate()
+            return 1
+        time.sleep(0.1)
+
+
+def cmd_add(argv):
+    opts, words, command = parse(argv, ["name", "stop", "port", "cwd"], ["keep"])
+    if words or command:
+        usage("add takes options only")
+    name = check_name(opts["name"])
+    if not opts["stop"]:
+        usage("--stop is required")
+    port = int_opt(opts["port"], "--port")
+    cwd = os.path.abspath(opts["cwd"] or os.getcwd())
+    keep = opts["keep"] or os.environ.get("CLAUDE_KEEP_ALIVE") == "1"
+    me = caller()
+    e = new_entry(name, "command", me, keep, port=port, cwd=cwd, stop_cmd=opts["stop"], cmd=opts["stop"])
+    write_entry(e)
+    say("RECORDED %s id=%s" % (name, e["id"]))
+    if not keep:
+        ensure_watcher(me)
+    return 0
+
+
+def cmd_stop(argv):
+    opts, names, command = parse(argv, ["session", "agent"], ["any", "mine", "dead", "fast"])
+    if command:
+        usage("stop takes no command")
+    modes = [bool(names), opts["mine"], opts["session"] is not None, opts["agent"] is not None, opts["dead"]]
+    if sum(modes) != 1:
+        usage("stop needs exactly one of: NAME..., --mine, --session ID, --agent ID, --dead")
+    if opts["any"] and not names:
+        usage("--any goes with names only")
+    me = caller()
+    entries = load_entries()
+    if names:
+        sel = [e for e in entries if e["name"] in names and (opts["any"] or is_mine(e, me))]
+    elif opts["mine"]:
+        sel = [e for e in entries if not e.get("keep") and has_owner(me) and is_mine(e, me)]
+    elif opts["session"] is not None:
+        sel = [e for e in entries if not e.get("keep") and (e.get("owner") or {}).get("session") == opts["session"]]
+    elif opts["agent"] is not None:
+        sel = [e for e in entries if not e.get("keep") and (e.get("owner") or {}).get("agent") == opts["agent"]]
+    else:
+        sel = [e for e in entries if not e.get("keep") and owner_alive(e) is False]
+    if not sel:
+        say("nothing to stop")
+        return 0
+    if opts["fast"]:
+        for e in sel:
+            if e.get("kind") == "process":
+                signal_group(e, signal.SIGTERM)
+        spawn_detached(["_finish"] + [e["id"] for e in sel])
+        say("STOPPING %d in the background: %s" % (len(sel), " ".join(e["name"] for e in sel)))
+        return 0
+    ok = True
+    for e in reversed(sel):
+        ok = stop_entry(e) and ok
+    return 0 if ok else 1
+
+
+def cmd_forget(argv):
+    opts, names, command = parse(argv, [], [])
+    if len(names) != 1 or command:
+        usage("forget takes one name")
+    me = caller()
+    for e in load_entries():
+        if e["name"] == names[0] and is_mine(e, me):
+            remove_entry(e)
+    return 0
+
+
+def age(secs):
+    secs = max(0, int(secs))
+    for unit, size in (("d", 86400), ("h", 3600), ("m", 60)):
+        if secs >= size:
+            return "%d%s" % (secs // size, unit)
+    return "%ds" % secs
+
+
+def cmd_list(argv):
+    opts, words, command = parse(argv, [], ["mine", "json"])
+    if words or command:
+        usage("list takes --mine and --json only")
+    me = caller()
+    entries = [e for e in load_entries() if not opts["mine"] or (has_owner(me) and is_mine(e, me))]
+    if opts["json"]:
+        for e in entries:
+            e["alive"] = classify(e) == "alive" if e.get("kind") == "process" else None
+            e["owner_alive"] = owner_alive(e)
+        print(json.dumps(entries, indent=1))
+        return 0
+    if not entries:
+        say("nothing recorded")
+        return 0
+    now = time.time()
+    for e in entries:
+        running = ""
+        if e.get("kind") == "process" and classify(e) != "alive":
+            running = " (not running)"
+        say("%s %s pid=%s port=%s age=%s owner=%s%s log=%s%s" % (
+            e["name"], e.get("kind"), e.get("pid") or "-", e.get("port") or "-",
+            age(now - (e.get("started") or now)), owner_label(e, me), " keep" if e.get("keep") else "",
+            e.get("log") or "-", running))
+    return 0
+
+
+def cmd_stamp(argv):
+    opts, words, command = parse(argv, ["id", "agent"], [])
+    if not opts["id"] or not opts["agent"]:
+        return 0
+    with registry_lock():
+        try:
+            with open(entry_path(opts["id"])) as f:
+                e = json.load(f)
+        except (OSError, ValueError):
+            return 0
+        e.setdefault("owner", {})["agent"] = opts["agent"]
+        write_entry(e)
+    return 0
+
+
+def main():
+    args = sys.argv[1:]
+    if not args or args[0] in ("-h", "--help"):
+        print(__doc__)
+        sys.exit(0 if args else 2)
+    what, rest = args[0], args[1:]
+    table = {"start": cmd_start, "add": cmd_add, "stop": cmd_stop, "forget": cmd_forget,
+             "list": cmd_list, "stamp": cmd_stamp}
+    if what == "_watch":
+        cmd_watch(rest)
+        sys.exit(0)
+    if what == "_finish":
+        cmd_finish(set(rest))
+        sys.exit(0)
+    if what not in table:
+        usage("unknown command: %s" % what)
+    sys.exit(table[what](rest))
+
+
+if __name__ == "__main__":
+    main()

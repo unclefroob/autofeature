@@ -6,7 +6,7 @@ first's rosters and start failing on consecutive-days and weekly-hours rules
 that have nothing to do with them. Re-seeding also works and is slower.
 
 Then stop whatever Step 1 started — only the ports that came back **DOWN** and got
-launched by this run (stop each background task listed in `.autofeature/run-state/award-ui.started` with `TaskStop`, then check its port is closed). Leave every service that was already
+launched by this run: `af-serve stop --mine`, then `af-serve list --mine` must print nothing. Leave every service that was already
 up alone, `shiftos-mongo` included if it was already running. Do this even on a
 failed or partial run — three `npm run dev`/`npm start` processes left resident is
 the same class of leak as an un-stopped Gradle daemon, just node instead of the JVM.

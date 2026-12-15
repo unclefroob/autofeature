@@ -8,7 +8,8 @@ first step and nobody spends a turn collecting them. It only reads. It never fet
 changes a file, and always exits 0, because a load-time command that fails stops the whole
 command from loading.
 
-  build     (default) af-detect for DIR, the changed files, and the newest checkpoints
+  build     (default) af-detect for DIR, the changed files, the newest checkpoints, the run
+            working copies beside the repo, and anything still running that af-serve started
   ritchies  the same, plus which Ritchies repos are on this machine and their state
   award     the same for the compliance service, plus each award's mapping state file
 
@@ -89,6 +90,39 @@ def section_checkpoints(d):
         print("  %s%s" % (os.path.relpath(f, top), step))
 
 
+def section_worktrees(d):
+    """Working copies af-worktree made for runs (under .claude-work/), so a resume can find them."""
+    top = top_of(d)
+    if not top:
+        return
+    _, out = git(top, "worktree", "list", "--porcelain")
+    found, path = [], None
+    for line in out.split("\n"):
+        if line.startswith("worktree "):
+            path = line[len("worktree "):]
+        elif line.startswith("branch ") and path and "/.claude-work/" in path + "/":
+            found.append((path, line[len("branch refs/heads/"):]))
+    if not found:
+        return
+    print("run working copies (%d):" % len(found))
+    for path, branch in found[:MAX_LIST]:
+        cps = sorted(glob.glob(os.path.join(path, ".autofeature", "checkpoints", "*.md")))
+        newest = " | newest checkpoint " + os.path.basename(cps[-1]) if cps else ""
+        print("  %s | %s%s" % (path, branch, newest))
+
+
+def section_started(d):
+    serve = os.path.join(HERE, "af-serve")
+    if not os.path.isfile(serve):
+        return
+    code, out = run([sys.executable, serve, "list"], cwd=d, timeout=10)
+    lines = [l for l in out.split("\n") if l.strip() and "nothing" not in l]
+    if code == 0 and lines:
+        print("still running from af-serve:")
+        for l in lines[:MAX_LIST]:
+            print("  " + l)
+
+
 def section_ritchies(d):
     top = top_of(d) or d
     roots = []
@@ -146,6 +180,8 @@ def main():
     section_detect(d)
     section_changes(d)
     section_checkpoints(d)
+    section_worktrees(d)
+    section_started(d)
     if kind == "ritchies":
         section_ritchies(d)
 

@@ -173,54 +173,42 @@ Load: `ToolSearch({ query: "claude-in-chrome", max_results: 30 })`. Key tools:
 ### Starting and stopping what a step needs
 
 Every Bash call is a fresh shell. A variable set in one call (a process id, a port, a folder) is
-gone in the next, and only the working directory carries over. So anything a later step must stop
-is recorded **in a file**, and every step reads what it needs from the file. Follow
-`orchestrator/run-limits.md` sections 1 and 2.
+gone in the next. So everything a step starts goes through `af-serve`, which keeps the list of what
+this session started outside the shell. Follow `orchestrator/run-limits.md` sections 1 and 2.
 
-Keep the records in `.autofeature/run-state/` (kept out of git by the one-line exclude step in
-run-limits section 1; create it with `mkdir -p`). One file per
-thing: `devserver.pgid`, `metro.pgid`, `emulator.pgid`, `simulator.booted` (holds the device name).
-A file exists only for something **this run started**. Something already running has no file, so
-teardown leaves it alone.
-
-**Start a server (port check, own process group, log, record):**
+**Start a server (checks the port, own process group, log, recorded, waits for ready):**
 
 ```bash
-mkdir -p .autofeature/run-state .autofeature/logs
-PORT=5173
-if curl -sf -m 2 "http://127.0.0.1:$PORT" > /dev/null; then
-  echo "REUSE: something already serves :$PORT, not starting another"
-else
-  setsid <dev command> < /dev/null > .autofeature/logs/devserver.log 2>&1 &
-  echo $! > .autofeature/run-state/devserver.pgid   # setsid makes the pid the group id
-fi
+af-serve start --name devserver --port 5173 --ready url:http://127.0.0.1:5173 --deadline 120 -- <dev command>
 ```
 
-If the port answers and you did not start it, reuse it and write no file. If the port is taken but
-does not answer like the app, report it and stop. Never start on top of it.
+Pass `timeout: 600000` on that Bash call. What it prints decides the next move:
 
-**Wait until ready (2 minutes, in its own call, with `timeout: 600000` on that call):**
+- `READY`: carry on.
+- `REUSED`: something this run did not start already answers on that port. It is used and not
+  recorded, so teardown leaves it alone.
+- `PORT TAKEN`: the port is held by something that does not answer like the app. Report it and
+  stop. Never start on top of it.
+- `NOT READY`: it printed the last 30 log lines and stopped what it started. Mark the flows
+  **BLOCKED (app would not start)** and report. Retry once at most, and only after changing
+  something.
+
+A command that needs a shell goes in as `-- bash -c '<command>'`, one in another folder takes
+`--cwd <dir>`. The log is under `.autofeature/logs/<name>.log`.
+
+**Something that is not a process you started** (a booted simulator, an emulator started by a
+tool, a container) is recorded with the command that stops it:
 
 ```bash
-af-wait url http://127.0.0.1:5173 --deadline 120
+af-serve add --name simulator --stop 'xcrun simctl shutdown "iPhone 15"'
 ```
 
-If it did not print `READY`: take the last 30 lines of `.autofeature/logs/devserver.log`, stop what
-this step started (the teardown below), mark the flows **BLOCKED (app would not start)**, and
-report. Retry once at most, and only after changing something.
+**Stop (same step, even on FAIL or BLOCKED):** `af-serve stop devserver`, or `af-serve stop --mine`
+for everything this session started. It stops the whole process group and waits for the port to
+close. The plugin also stops these when the agent that started them finishes, when the session
+ends, and when the session is killed outright, but a step never leaves it to that.
 
-**Stop it (same step, even on FAIL or BLOCKED):**
-
-```bash
-[ -f .autofeature/run-state/devserver.pgid ] && { kill -TERM -- "-$(cat .autofeature/run-state/devserver.pgid)" 2>/dev/null; sleep 3; kill -KILL -- "-$(cat .autofeature/run-state/devserver.pgid)" 2>/dev/null; rm -f .autofeature/run-state/devserver.pgid; }
-```
-
-If the process id file is lost but a port is known, find the owner with `ss -ltnp "sport = :<port>"`
-and stop only that, and only if the log shows this run started it.
-
-On a Mac there is no `setsid` and no `ss`. Start the server as its own Bash call with
-`run_in_background: true`, stop it by stopping that background task, and find a port's owner with
-`lsof -nP -iTCP:<port> -sTCP:LISTEN`.
+`af-serve` works the same on a Mac.
 
 ### iOS — simulator + computer-use
 
@@ -231,9 +219,8 @@ if installed; there is no MCP server of that name); **input** via computer-use o
    ```bash
    xcrun simctl list devices available | grep -i iphone        # pick a booted/available device
    # only a device you boot is yours to shut down: record it in a file, not a variable
-   mkdir -p .autofeature/run-state
    if xcrun simctl list devices | grep "iPhone 15" | grep -q Booted; then echo "already booted, leave it";
-   else xcrun simctl boot "iPhone 15" && echo "iPhone 15" > .autofeature/run-state/simulator.booted; fi
+   else xcrun simctl boot "iPhone 15" && af-serve add --name simulator --stop 'xcrun simctl shutdown "iPhone 15"'; fi
    open -a Simulator
    # wait for boot, deadline 5 minutes (run-limits section 2); pass timeout: 600000 on this Bash call
    af-wait cmd --deadline 300 -- sh -c 'xcrun simctl list devices | grep "iPhone 15" | grep -q Booted'
@@ -249,9 +236,8 @@ if installed; there is no MCP server of that name); **input** via computer-use o
    ```
    If the app won't build/launch (or boot misses its deadline) → flows are **BLOCKED (app would not
    launch)**; report the last 30 lines of the log (not the full log) and stop what you started. If
-   you started a Metro/Expo bundler for this, use the same pattern as the dev server above (port
-   check first, `setsid`, process group in `.autofeature/run-state/metro.pgid`, `af-wait port` for
-   its port); it is a process you must account for in **Step 4.5**.
+   you started a Metro/Expo bundler for this, start it with `af-serve start --name metro --port
+   8081 -- <bundler command>`, as the dev server above.
 2. **Grant input access:** computer-use needs the Simulator —
    `ToolSearch({ query: "computer-use", max_results: 30 })` then `request_access` for **Simulator**
    (native app → full tier: clicks + typing allowed).
@@ -268,10 +254,8 @@ if installed; there is no MCP server of that name); **input** via computer-use o
 1. **Boot + install** (separate Bash calls, so state goes in files):
    ```bash
    # an emulator already up is not yours to kill: only write the file when this run starts one
-   mkdir -p .autofeature/run-state .autofeature/logs
    if adb devices | grep -q 'device$'; then echo "already running, leave it";
-   else emulator -list-avds; setsid emulator -avd <avd> -no-snapshot < /dev/null > .autofeature/logs/emulator.log 2>&1 &
-        echo $! > .autofeature/run-state/emulator.pgid; fi
+   else emulator -list-avds; af-serve start --name emulator --ready none -- emulator -avd <avd> -no-snapshot; fi
    ```
    Wait for boot with a deadline of 5 minutes, in its own call with `timeout: 600000`, not a bare `adb wait-for-device`:
    ```bash
@@ -285,8 +269,8 @@ if installed; there is no MCP server of that name); **input** via computer-use o
    # apk:     adb install -r <app>.apk && adb shell am start -n <pkg>/<activity>
    ```
    Won't boot or build/launch → **BLOCKED**; report the last 30 lines of the log. If you started the
-   emulator or a Metro/Expo bundler, its process group is in `.autofeature/run-state/` (use the dev
-   server pattern for the bundler) and it is a process you must account for in **Step 4.5**.
+   emulator or a Metro/Expo bundler, `af-serve` has it (start the bundler as the dev server above),
+   and Step 4.5 stops it.
 2. **Drive:** computer-use `request_access` for the emulator window, then `screenshot` →
    `left_click` / `type` / `scroll`. (Or `adb shell input tap x y` / `input text` as an alternative —
    note which you used.)
@@ -342,27 +326,19 @@ workaround) · **medium** (degraded) · **low** (cosmetic). Credentials are `•
 
 ## Step 4.5: Tear down what you started
 
-Every Bash call is a fresh shell, so teardown cannot rely on a variable set earlier. It reads the
-files in `.autofeature/run-state/` that Step 3 wrote (see **Starting and stopping what a step
-needs**). A file there means this run started the thing. No file means it was already running
-before this run, and it belongs to the user.
+`af-serve` holds the list of what this session started. Something it did not start (it said
+`REUSED`, or it was running before the run) is not on the list and belongs to the user.
 
-- **Stop only what this run started.** A dev server, bundler, simulator or emulator with no file in
-  `.autofeature/run-state/` is the user's own work. Leave it running.
-- **Stop everything you did start**, even on FAIL/BLOCKED. Teardown is not conditional on a clean run.
-  One call, reading the files:
+- **Stop everything you did start**, even on FAIL/BLOCKED. Teardown is not conditional on a clean run:
   ```bash
-  for f in devserver metro emulator; do
-    [ -f .autofeature/run-state/$f.pgid ] && { g=$(cat .autofeature/run-state/$f.pgid); kill -TERM -- "-$g" 2>/dev/null; sleep 3; kill -KILL -- "-$g" 2>/dev/null; rm -f .autofeature/run-state/$f.pgid; }
-  done
-  [ -f .autofeature/run-state/simulator.booted ] && { xcrun simctl shutdown "$(cat .autofeature/run-state/simulator.booted)"; rm -f .autofeature/run-state/simulator.booted; }
+  af-serve stop --mine
+  af-serve list --mine
   ```
+  The second line must print nothing. `WOULD NOT STOP` goes in the report with the pid.
   - A preview-tool session you started: call the tool's matching stop if it has one.
-  - Then confirm: check the ports you used (`ss -ltn "sport = :<port>"`) no longer answer.
-- **When in doubt, don't guess.** If a file is missing but you think you started something, find the
-  owner of its port (`ss -ltnp "sport = :<port>"`) and stop that one process only if the log shows
-  this run started it. Never a blind `pkill -f node`. If you lost track of what you started, say so
-  in the report's Notes rather than killing broadly.
+- **Stop only what this run started.** Never a blind `pkill -f node`, never a kill by port without
+  `af-serve`. If you lost track of something you started, say so in the report's Notes rather than
+  killing broadly.
 
 This is the same discipline as the Gradle/Kotlin daemons a build leaves behind: a process spawned to
 answer one question should not go on drawing memory after the question is answered.

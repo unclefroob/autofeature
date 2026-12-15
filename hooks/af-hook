@@ -1,0 +1,632 @@
+#!/usr/bin/env python3
+"""af-hook: the one hook for every event the plugin listens to.
+
+    Claude Code runs it with the event as JSON on stdin (see hooks/hooks.json).
+    It always exits 0. Anything that goes wrong inside it is written to hook-errors.log in the
+    state folder and the hook prints nothing, so a broken hook never stops a session.
+
+What it does, in short:
+  - remembers, per session, what an autofeature run did: the last test run and whether it
+    passed, the last code edit, the last step file read, the working copies it made, how many
+    agents it started, and how often one command has failed the same way
+  - refuses an agent spawn that names no model, or that would run on Fable when the run did
+    not ask for it
+  - refuses a command that has already failed the same way 3 times in a row
+  - sends the model back to work when it says the tests pass but no passing run backs that
+    up, or when tests that existed before the run were removed, skipped or loosened
+  - writes a checkpoint before the conversation is summarised, and points at it afterwards
+  - stops what af-serve started when an agent or the session ends
+
+Setting `checks` (the plugin option): runs (default), always or off. Read from AF_HOOKS, then
+from any environment variable whose lowercased name is claude_plugin_option_checks.
+  runs    the checks act only in a session where an autofeature command has loaded
+  always  the checks act in every session
+  off     nothing but the teardown (stopping what af-serve started)
+
+State folder: AF_STATE_DIR, else $XDG_STATE_HOME/autofeature, else ~/.local/state/autofeature.
+Sibling scripts (af-serve, af-test-diff) come from AF_HOOK_BIN if set, else ../bin beside this file.
+"""
+import hashlib
+import json
+import os
+import re
+import sys
+import time
+
+TEST_RUN = re.compile(
+    r"af-run\s+(?:\S+\s+)*?--kind\s+(?:tests|e2e)\b"
+    r"|\b(?:jest|vitest|playwright|pytest|mocha|rspec|phpunit)\b"
+    r"|\b(?:npm|yarn|pnpm|bun)\s+(?:run\s+)?test\b"
+    r"|\bgo\s+test\b|\bcargo\s+test\b|\bswift\s+test\b|\bnode\s+--test\b"
+    r"|\bxcodebuild\b.*\btest"
+    r"|\bgradlew?\b.*(?:\b[tT]est|connectedAndroidTest)"
+)
+NOT_A_RUN = {"grep", "rg", "cat", "ls", "echo", "git", "sed", "head", "tail"}
+NOT_CODE = (".md", ".mdx", ".txt", ".rst", ".adoc")
+STEP_FILE = re.compile(r"/skills/[^/]+/steps/[^/]+\.md$")
+SERVE_LINE = re.compile(r"^af-serve: (?:STARTED|RECORDED) \S+ id=(\S+)", re.M)
+WORKTREE_LINE = re.compile(r"^af-worktree: (?:READY|REUSED) path=(\S+)", re.M)
+FABLE = re.compile(r"fable|mythos", re.I)
+FABLE_ASKED = re.compile(r"model:\s*fable", re.I)
+RUN_PROMPT = re.compile(r"^\s*/(autofeature(?::[\w-]+)?)(?=\s|$)")
+
+# "The tests pass" and its usual ways of being said.
+CLAIM = re.compile(
+    r"\btests? (?:are |is |now |all )*(?:pass|passing|passed|green)\b"
+    r"|\ball (?:the )?tests pass"
+    r"|\bsuite (?:is |now )*(?:passing|green|passes)\b"
+    r"|\bresult:\**\s*pass\b"
+    r"|\b\d+ (?:tests? )?passed, 0 failed",
+    re.I,
+)
+# Words that, in the same sentence, mean the pass did not (or not yet) happen. When in doubt
+# the sentence does not count as a claim: a missed claim costs nothing, a wrong block costs a turn.
+HEDGE = re.compile(
+    r"\bnot\b|n't\b|\bno\b|fail|\bwithout\b|\bunable\b|\bcould not\b|\bskipped\b|\bonce\b"
+    r"|\buntil\b|\bshould\b|\bwill\b|\bwhether\b|\bif\b|make sure|to confirm"
+    r"|\bwould\b|\bmust\b|\bneed|\bensure\b|\bexpect|\bhope|\bprobably\b|\blikely\b"
+    r"|\bassum|\bpending\b|\bnever\b|\bcannot\b|\bunless\b|\bverify\b|\bcheck (?:that|whether)\b",
+    re.I,
+)
+# "0 failed" inside a pass report is the pass itself, not a hedge.
+ZERO_FAILED = re.compile(r"\b(?:0|zero) (?:tests? )?(?:failed|failures?|failing)\b", re.I)
+SENTENCE_END = re.compile(r"(?<=[.!?])\s+|\n+")
+
+STATE_DEFAULT = {
+    "run": None, "seq": 0, "last_test": None, "last_code_edit": None, "last_step": None,
+    "worktrees": [], "breaker": {}, "agents_started": 0, "told": [],
+}
+
+
+# ----------------------------------------------------------------------------- state folder
+
+def state_dir():
+    d = os.environ.get("AF_STATE_DIR")
+    if not d:
+        xdg = os.environ.get("XDG_STATE_HOME")
+        d = os.path.join(xdg, "autofeature") if xdg else os.path.expanduser("~/.local/state/autofeature")
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    return d
+
+
+def sessions_dir():
+    d = os.path.join(state_dir(), "sessions")
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    return d
+
+
+def session_file(sid):
+    safe = re.sub(r"[^A-Za-z0-9_.-]", "_", sid or "no-session")[:120]
+    return os.path.join(sessions_dir(), safe + ".json")
+
+
+def load(sid):
+    state = json.loads(json.dumps(STATE_DEFAULT))
+    try:
+        with open(session_file(sid)) as f:
+            saved = json.load(f)
+        if isinstance(saved, dict):
+            state.update(saved)
+    except (OSError, ValueError):
+        pass
+    return state
+
+
+def save(sid, state):
+    path = session_file(sid)
+    tmp = "%s.%d.tmp" % (path, os.getpid())
+    with open(tmp, "w") as f:
+        json.dump(state, f)
+    os.replace(tmp, path)
+
+
+def change(sid, fn):
+    """Read, change and write back one session's state under a lock, so hooks that fire at
+    the same time for one session do not lose each other's changes."""
+    import fcntl
+    with open(session_file(sid) + ".lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            state = load(sid)
+            fn(state)
+            save(sid, state)
+            return state
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+
+
+def log_error(text):
+    try:
+        with open(os.path.join(state_dir(), "hook-errors.log"), "a") as f:
+            f.write("%s %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), text.rstrip().replace("\n", "\n    ")))
+    except Exception:
+        pass
+
+
+# ----------------------------------------------------------------------------- small helpers
+
+def scope():
+    val = os.environ.get("AF_HOOKS")
+    if not val:
+        for k, v in os.environ.items():
+            if k.lower() in ("claude_plugin_option_checks", "claude_plugin_option_hooks"):
+                val = v
+                break
+    val = (val or "runs").strip().lower()
+    return val if val in ("runs", "always", "off") else "runs"
+
+
+def checks_on(state):
+    s = scope()
+    return s == "always" or (s == "runs" and bool(state.get("run")))
+
+
+def bin_path(name):
+    d = os.environ.get("AF_HOOK_BIN") or os.path.join(
+        os.path.dirname(os.path.realpath(__file__)), "..", "bin")
+    return os.path.join(d, name)
+
+
+def call(args, limit):
+    """Run a sibling script, output discarded unless asked for. Never raises."""
+    import subprocess
+    try:
+        r = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                           stderr=subprocess.DEVNULL, timeout=limit)
+        return r.returncode, r.stdout.decode("utf-8", "replace")
+    except (OSError, subprocess.SubprocessError):
+        return None, ""
+
+
+def norm_cmd(cmd):
+    return " ".join((cmd or "").split())
+
+
+def cmd_key(cmd):
+    return hashlib.sha1(norm_cmd(cmd).encode()).hexdigest()
+
+
+def error_sig(err):
+    text = (err or "").lower()
+    text = re.sub(r"[0-9a-f]{7,}", "#", text)
+    text = re.sub(r"[0-9]+", "#", text)
+    return hashlib.sha1(" ".join(text.split()).encode()).hexdigest()
+
+
+HEREDOC = re.compile(r"""<<-?\s*\\?['"]*(\w+)['"]*[^\n]*\n.*?^\s*\1\s*$""", re.S | re.M)
+SEGMENT = re.compile(r"&&|\|\||[;|\n{}()]")
+
+
+def is_test_run(cmd):
+    """True when some part of the command runs tests. The text a heredoc writes (a test plan, a
+    brief) is not a run, and neither is a part that only prints or searches."""
+    cmd = HEREDOC.sub(" ", cmd or "")
+    for part in SEGMENT.split(cmd):
+        words = part.split()
+        if not words or os.path.basename(words[0]) in NOT_A_RUN:
+            continue
+        if TEST_RUN.search(part):
+            return True
+    return False
+
+
+def is_code(path):
+    if not path:
+        return False
+    p = "/" + path.replace("\\", "/").lstrip("/")
+    if "/.autofeature/" in p:
+        return False
+    return not p.lower().endswith(NOT_CODE)
+
+
+def claims_pass(text):
+    """True when some sentence of the message says the tests pass and nothing in that same
+    sentence says the pass did not happen or is only expected."""
+    for sentence in SENTENCE_END.split(text or ""):
+        if not CLAIM.search(sentence) or sentence.rstrip().endswith("?"):
+            continue
+        rest = ZERO_FAILED.sub(" ", sentence)
+        if not HEDGE.search(rest):
+            return True
+    return False
+
+
+def set_run(state, command, fable, cwd):
+    if not state.get("run"):
+        state["run"] = {"command": command, "fable_ok": False, "since": int(time.time()), "cwd": cwd}
+    if fable:
+        state["run"]["fable_ok"] = True
+
+
+def deny(reason):
+    return json.dumps({"hookSpecificOutput": {
+        "hookEventName": "PreToolUse", "permissionDecision": "deny",
+        "permissionDecisionReason": reason}})
+
+
+def block(reason):
+    return json.dumps({"decision": "block", "reason": reason})
+
+
+def newest_dir(state, cwd):
+    wts = state.get("worktrees") or []
+    return wts[-1] if wts else cwd
+
+
+def tick(state):
+    state["seq"] = int(state.get("seq") or 0) + 1
+    return state["seq"]
+
+
+# ----------------------------------------------------------------------------- events
+
+def on_prompt(p, sid):
+    prompt = p.get("prompt") or ""
+    m = RUN_PROMPT.match(prompt)
+    fable = bool(FABLE_ASKED.search(prompt))
+
+    def fn(state):
+        state["breaker"] = {}
+        if m:
+            set_run(state, m.group(1), fable, p.get("cwd"))
+        elif fable and state.get("run"):
+            state["run"]["fable_ok"] = True
+    change(sid, fn)
+
+
+def skill_marks_run(p, sid):
+    ti = p.get("tool_input") or {}
+    name = str(ti.get("skill") or "")
+    if not (name == "autofeature" or name.startswith("autofeature:")):
+        return
+    fable = bool(FABLE_ASKED.search(str(ti.get("args") or "")))
+    change(sid, lambda state: set_run(state, name, fable, p.get("cwd")))
+
+
+def last_model(transcript):
+    """The model named on the newest assistant line of the transcript, or None."""
+    with open(transcript, "rb") as f:
+        f.seek(0, 2)
+        f.seek(max(0, f.tell() - 200 * 1024))
+        text = f.read().decode("utf-8", "replace")
+    for line in reversed(text.splitlines()):
+        if '"assistant"' not in line:
+            continue
+        found = re.findall(r'"model"\s*:\s*"([^"]+)"', line)
+        if found:
+            return found[-1]
+    return None
+
+
+def spawn_guard(p, state):
+    ti = p.get("tool_input") or {}
+    model = str(ti.get("model") or "").strip()
+    kind = str(ti.get("subagent_type") or "").strip()
+    fable_ok = bool((state.get("run") or {}).get("fable_ok"))
+    if model and FABLE.search(model) and not fable_ok:
+        return deny("This run did not ask for Fable. Name `sonnet` or `opus` for this agent; "
+                    "Fable is used only when the request says `model: fable`.")
+    if kind.startswith("autofeature:"):
+        return None
+    if kind == "fork":
+        try:
+            seen = last_model(p.get("transcript_path") or "")
+        except OSError:
+            return None
+        if seen and FABLE.search(seen) and not fable_ok:
+            return deny("A fork runs on this session's own model, which is Fable, whatever model "
+                        "it names. Start a named agent with `model: sonnet` or `opus` instead.")
+        return None
+    if not model:
+        return deny("Every spawn names a model: `sonnet` for most work, `opus` for the hard "
+                    "judgement (orchestrator/model-tiers.md). Or use a registered "
+                    "`autofeature:<agent>`, whose header names one.")
+    return None
+
+
+def breaker_guard(p, state):
+    cmd = (p.get("tool_input") or {}).get("command") or ""
+    entry = (state.get("breaker") or {}).get(cmd_key(cmd))
+    if not entry or int(entry.get("n") or 0) < 3:
+        return None
+    return deny("This exact command has failed the same way %d times in a row, and running it "
+                "again will not change the result. Stop: write what was tried to the checkpoint, "
+                "report the command, the error and the last log lines, and wait "
+                "(orchestrator/run-limits.md section 4). If something has really changed, say "
+                "what first, and run something narrower (one test file) instead." % entry["n"])
+
+
+def on_pre(p, sid):
+    tool = p.get("tool_name")
+    if tool == "Skill":
+        skill_marks_run(p, sid)
+        return None
+    if tool not in ("Agent", "Bash"):
+        return None
+    state = load(sid)
+    if not checks_on(state):
+        return None
+    return spawn_guard(p, state) if tool == "Agent" else breaker_guard(p, state)
+
+
+def on_post(p, sid):
+    tool = p.get("tool_name")
+    ti = p.get("tool_input") or {}
+    resp = p.get("tool_response")
+    resp = resp if isinstance(resp, dict) else {}
+    if tool == "Skill":
+        skill_marks_run(p, sid)
+    stamp_ids = []
+
+    def fn(state):
+        seq = tick(state)
+        if tool == "Bash":
+            cmd = ti.get("command") or ""
+            (state.get("breaker") or {}).pop(cmd_key(cmd), None)
+            if is_test_run(cmd):
+                state["last_test"] = {"seq": seq, "ok": True, "cmd": norm_cmd(cmd)[:300]}
+            out = str(resp.get("stdout") or "")
+            if p.get("agent_id"):
+                stamp_ids.extend(SERVE_LINE.findall(out))
+            for path in WORKTREE_LINE.findall(out):
+                add_worktree(state, path)
+        elif tool in ("Edit", "Write", "NotebookEdit"):
+            path = ti.get("file_path") or ti.get("notebook_path") or ""
+            if is_code(path):
+                state["last_code_edit"] = {"seq": seq, "path": path}
+        elif tool == "Read":
+            path = ti.get("file_path") or ""
+            if STEP_FILE.search(path.replace("\\", "/")):
+                state["last_step"] = path
+        elif tool == "Agent":
+            state["agents_started"] = int(state.get("agents_started") or 0) + 1
+        elif tool == "EnterWorktree":
+            add_worktree(state, resp.get("worktreePath"))
+    change(sid, fn)
+    for sid_ in stamp_ids:
+        call([bin_path("af-serve"), "stamp", "--id", sid_, "--agent", str(p["agent_id"])], 5)
+
+
+def add_worktree(state, path):
+    if not path:
+        return
+    wts = [w for w in (state.get("worktrees") or []) if w != path]
+    wts.append(path)
+    state["worktrees"] = wts
+
+
+def on_failure(p, sid):
+    cmd = (p.get("tool_input") or {}).get("command") or ""
+    sig = error_sig(p.get("error"))
+
+    def fn(state):
+        seq = tick(state)
+        br = state.setdefault("breaker", {})
+        key = cmd_key(cmd)
+        entry = br.get(key)
+        if entry and entry.get("err") == sig:
+            entry["n"] = int(entry.get("n") or 0) + 1
+        else:
+            br[key] = {"n": 1, "err": sig, "cmd": norm_cmd(cmd)[:300]}
+        if is_test_run(cmd):
+            state["last_test"] = {"seq": seq, "ok": False, "cmd": norm_cmd(cmd)[:300]}
+    change(sid, fn)
+
+
+def tests_pass_check(message, state):
+    if not claims_pass(message):
+        return None
+    last = state.get("last_test")
+    edit = state.get("last_code_edit")
+    if not last:
+        return ("You said the tests pass, but no test run happened in this session. Run the tests "
+                "for the change through `af-run` (or the test-runner agent) and report what it "
+                "printed. If they ran somewhere this session cannot see (another machine, another "
+                "session), say where and quote the result line.")
+    if edit and int(edit.get("seq") or 0) > int(last.get("seq") or 0):
+        return ("You said the tests pass, but `%s` was edited after the last test run in this "
+                "session. Run the tests again and report what they print." % edit.get("path"))
+    if not last.get("ok"):
+        return ("You said the tests pass, but the last test run in this session failed (`%s`). "
+                "Report the failure, or fix it and run the tests again." % last.get("cmd"))
+    return None
+
+
+def weakened_check(p, sid, state, message):
+    run = state.get("run") or {}
+    where = newest_dir(state, run.get("cwd") or p.get("cwd"))
+    if not where:
+        return None
+    _, out = call([bin_path("af-test-diff"), "--json", where], 10)
+    try:
+        findings = json.loads(out).get("findings") or []
+    except (ValueError, AttributeError):
+        return None
+    if not findings:
+        return None
+    digest = hashlib.sha1(json.dumps(findings, sort_keys=True).encode()).hexdigest()
+    if digest in (state.get("told") or []):
+        return None
+    paths = {str(f.get("path") or "") for f in findings if f.get("path")}
+    if paths and all(x in message or os.path.basename(x) in message for x in paths):
+        return None
+    change(sid, lambda s: s.setdefault("told", []).append(digest))
+    lines = []
+    for f in findings[:30]:
+        where_ = str(f.get("path") or "") + (":%s" % f["line"] if f.get("line") else "")
+        extra = f.get("text") or (("(%s)" % f["delta"]) if f.get("delta") else "")
+        lines.append("  %s %s %s" % (f.get("kind") or "", where_, extra or ""))
+    return ("Tests that existed before this run were removed, skipped or loosened:\n%s\n"
+            "Restore them, or name each one in your report with why it had to change."
+            % "\n".join(l.rstrip() for l in lines))
+
+
+def on_stop(p, sid, event):
+    if event == "SubagentStop":
+        if not p.get("agent_type"):
+            return None
+        if p.get("agent_id"):
+            call([bin_path("af-serve"), "stop", "--agent", str(p["agent_id"])], 15)
+    if scope() == "off" or p.get("stop_hook_active"):
+        return None
+    state = load(sid)
+    if not checks_on(state):
+        return None
+    message = p.get("last_assistant_message") or ""
+    reason = tests_pass_check(message, state)
+    if not reason and event == "Stop" and state.get("run"):
+        reason = weakened_check(p, sid, state, message)
+    return block(reason) if reason else None
+
+
+def git_out(d, *args):
+    _, out = call(["git", "-C", d] + list(args), 5)
+    return out.strip()
+
+
+def limits_block(folder, skip):
+    try:
+        names = [n for n in os.listdir(folder) if n != skip and n.endswith(".md")]
+    except OSError:
+        return ""
+    names.sort(key=lambda n: os.path.getmtime(os.path.join(folder, n)), reverse=True)
+    for n in names:
+        try:
+            with open(os.path.join(folder, n)) as f:
+                text = f.read()
+        except OSError:
+            continue
+        m = re.search(r"^## Limits\b.*?(?=^## |\Z)", text, re.M | re.S)
+        if m:
+            return m.group(0).rstrip()
+    return ""
+
+
+def on_precompact(p, sid):
+    state = load(sid)
+    if scope() == "off" or not state.get("run"):
+        return None   # the checkpoint is about a run; with no run there is nothing to keep
+    run = state["run"]
+    d = newest_dir(state, p.get("cwd"))
+    folder = os.path.join(d, ".autofeature", "checkpoints")
+    os.makedirs(folder, exist_ok=True)
+    name = "%s-before-summary.md" % time.strftime("%Y%m%d-%H%M%S")
+    path = os.path.join(folder, name)
+    branch = git_out(d, "branch", "--show-current") or "(unknown)"
+    dirty = [l for l in git_out(d, "status", "--short").splitlines() if l.strip()]
+    last = state.get("last_test")
+    edit = state.get("last_code_edit")
+    if last:
+        test = "`%s` %s" % (last.get("cmd"), "passed" if last.get("ok") else "FAILED")
+        after = edit and int(edit.get("seq") or 0) > int(last.get("seq") or 0)
+        test += "; code edited after it: %s" % (("yes, `%s`" % edit.get("path")) if after else "no")
+    else:
+        test = "none in this session"
+    _, served = call([bin_path("af-serve"), "list", "--mine"], 5)
+    lines = [
+        "# Checkpoint written by the plugin before the conversation was summarised",
+        "",
+        "- Command: `%s`" % run.get("command"),
+        "- Step file last read: `%s`" % (state.get("last_step") or "(none)"),
+        "- Working copy: `%s`" % d,
+        "- Branch: `%s`" % branch,
+        "- Last test run: %s" % test,
+        "- Agents started: %d" % int(state.get("agents_started") or 0),
+        "",
+        "## Uncommitted files",
+        "",
+    ]
+    lines += ["    " + l for l in dirty[:40]] or ["(none)"]
+    if len(dirty) > 40:
+        lines.append("(and %d more)" % (len(dirty) - 40))
+    lines += ["", "## Started by af-serve", "", "\n".join("    " + l for l in served.strip().splitlines()) or "(nothing)"]
+    limits = limits_block(folder, name)
+    if limits:
+        lines += ["", limits]
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        f.write("\n".join(lines) + "\n")
+    os.replace(tmp, path)
+    return ("An autofeature run is in progress. Keep in the summary: the step file `%s`, the "
+            "checkpoint `%s`, the working copy `%s`." % (state.get("last_step") or "(none)", path, d))
+
+
+def newest_checkpoint(d):
+    folder = os.path.join(d, ".autofeature", "checkpoints")
+    try:
+        files = [os.path.join(folder, n) for n in os.listdir(folder) if n.endswith(".md")]
+    except OSError:
+        return None
+    return max(files, key=os.path.getmtime) if files else None
+
+
+def on_session_start(p, sid):
+    call([bin_path("af-serve"), "stop", "--dead"], 10)
+    folder = sessions_dir()
+    cutoff = time.time() - 14 * 86400
+    for n in os.listdir(folder):
+        if n.endswith((".json", ".lock")):
+            f = os.path.join(folder, n)
+            try:
+                if os.path.getmtime(f) < cutoff:
+                    os.remove(f)
+            except OSError:
+                pass
+    if p.get("source") != "compact" or scope() == "off":
+        return None
+    state = load(sid)
+    if not state.get("run"):
+        return None
+    d = newest_dir(state, p.get("cwd"))
+    return ("An autofeature run is in progress in this session. Before anything else re-read `%s` "
+            "and the checkpoint `%s`. The working copy is `%s`. Counts for fix attempts and review "
+            "rounds are in the checkpoint's Limits block, not in your memory."
+            % (state.get("last_step") or "(no step file read yet)",
+               newest_checkpoint(d) or "(none written)", d))
+
+
+def on_session_end(p, sid):
+    call([bin_path("af-serve"), "stop", "--session", sid, "--fast"], 1.2)
+
+
+def handle(p):
+    event = p.get("hook_event_name")
+    sid = str(p.get("session_id") or "")
+    if event == "SessionEnd":
+        return on_session_end(p, sid)
+    if event == "SessionStart":
+        return on_session_start(p, sid)
+    if event in ("Stop", "SubagentStop"):
+        return on_stop(p, sid, event)
+    if scope() == "off":
+        return None
+    if event == "UserPromptSubmit":
+        return on_prompt(p, sid)
+    if event == "PreToolUse":
+        return on_pre(p, sid)
+    if event == "PostToolUse":
+        return on_post(p, sid)
+    if event == "PostToolUseFailure":
+        return on_failure(p, sid)
+    if event == "PreCompact":
+        return on_precompact(p, sid)
+    return None
+
+
+def main():
+    try:
+        payload = json.loads(sys.stdin.read())
+        if not isinstance(payload, dict):
+            raise ValueError("the payload is not a JSON object")
+        out = handle(payload)
+        if out:
+            sys.stdout.write(out + "\n")
+            sys.stdout.flush()
+    except BaseException:
+        import traceback
+        log_error(traceback.format_exc())
+    os._exit(0)
+
+
+if __name__ == "__main__":
+    main()

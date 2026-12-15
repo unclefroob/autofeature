@@ -1,6 +1,6 @@
 # Checks for the plugin
 
-Two kinds of check live here. Both run on this machine, by hand, before a version is released.
+Three kinds of check live here. All run on this machine, by hand, before a version is released.
 There is no CI.
 
 ## Router cases (`route-*`)
@@ -76,3 +76,24 @@ started and on which model, and the cost. `AF_STUCK_LIMIT` (default 1500 seconds
 session off, so a version that hangs still produces a result.
 
 Results for each version are kept in `.autofeature/designs/` with the uplift plan.
+
+## Script checks (`checks/`)
+
+Self-tests for the plugin's scripts and hooks. They need no model and no network, each takes
+under a minute, and each behaviour is checked both ways (it happens when it should, and does not
+when it should not), so a script that always says yes fails.
+
+| Check | Covers |
+|-------|--------|
+| `checks/hooks.py` | `hooks/af-hook`: the spawn guard, the repeated-failure stop, the "tests pass" check, the weakened-test check, the checkpoint before a summary, stopping leftovers |
+| `checks/serve.py` | `bin/af-serve`: start, reuse, deadline, stop by group, the watcher after a hard kill, a reused process id left alone |
+| `checks/worktree.py` | `bin/af-worktree`: the working copy beside the repo, the user's checkout untouched, links kept out of git, the uncommitted-work stop |
+| `checks/test-diff.py` | `bin/af-test-diff`: deleted, skipped and cut-down tests found; renames, moved lines and new tests not |
+| `checks/workflow-models.py` | every `agent(` call in `workflow-scripts/` names a model or an agent type, since saved workflows do not pass the spawn hook |
+
+```bash
+evals/checks/run-all
+```
+
+prints each check's last line and exits 1 if any failed. They use a temporary state folder
+(`AF_STATE_DIR`) and temporary repos, so they never touch real work.

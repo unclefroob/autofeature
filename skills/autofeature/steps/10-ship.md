@@ -4,9 +4,11 @@ Read `${CLAUDE_PLUGIN_ROOT}/adapted/feature-ship.md`.
 
 ### 10a. Single repo
 
-1. Pre-flight (branch check, diff summary)
+Everything here happens in the working copy from Step 6. The user's checkout is not touched.
+
+1. Pre-flight (branch check, diff summary, `af-test-diff` CLEAN or every finding named)
 2. Merge base branch (resolve any conflicts → emergency stop if not auto-resolvable)
-3. Final test-runner run — paste summary, do not claim passing without evidence
+3. Final test-runner run, whole suite — paste summary, do not claim passing without evidence
 4. Patterns write-back — if this run made a convention decision `PATTERNS_FILE` doesn't cover
    (created a new canonical helper, standardized a new response case, introduced the first
    dependency of a kind), append the dated Decisions-log line + section entry per the
@@ -42,6 +44,10 @@ PR=[API pull request number or URL]
 af-wait cmd --deadline 900 --every 10 -- sh -c "! gh pr checks '$PR' 2>&1 | grep -qiE 'pending|queued|in_progress'"
 gh pr checks "$PR" 2>&1 | head -30
 ```
+
+  The finished notice starts a new turn on the session's model. When that matters (a Fable
+  session that did not ask for Fable), hand the wait to an agent on `sonnet` instead, in the
+  foreground, and have it return the last lines.
 
   All passing: continue to step 3. Any failing, or `DEADLINE PASSED`: stop, report the last 30 lines, and do not ship the other repos. This holds in AUTOMATED mode too (run-limits section 4).
 

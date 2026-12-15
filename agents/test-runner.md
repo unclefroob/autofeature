@@ -71,6 +71,22 @@ af-run --kind tests -- <command>
 - A command that needs a shell (a pipe, `&&`, an environment variable in front) goes in as
   `-- bash -c '<command>'`.
 
+### 2a. Scope: the tests for the change
+
+Unless the orchestrator asks for the whole suite (the final run before ship does), run the tests
+for what changed against the base branch, not everything:
+
+- Jest: `npx jest --findRelatedTests <changed source files>`, or `--changedSince=origin/<base>`
+- Vitest: `npx vitest related --run <changed source files>`, or `npx vitest run --changed origin/<base>`
+- Browser or device end-to-end runners: the spec files the change added or touched
+- Anything else: the test files and test classes the change added or touched, plus the ones named
+  after a changed source file
+
+Get the changed files with `git diff --name-only origin/<base>...HEAD` plus `git status --short`.
+Confirm the count of tests run is above zero. Nothing related found, or a count of zero: run the
+whole suite under the same limits and say so. The summary's **Command** line says which scope ran
+(`related`, `changed` or `whole suite`).
+
 For scoped runs, add the file to the same command:
 - Vitest: `af-run --kind tests -- npx vitest run path/to/file.test.ts`
 - Jest: `af-run --kind tests -- npx jest path/to/file.test.ts`
@@ -184,7 +200,7 @@ The full log stays on disk. Only the short summary below goes back to the orches
 - Don't run a test or build command straight into the shell, and don't pipe one through `tail`
   or `head`. `af-run` keeps the log and prints the end of it.
 - Don't edit, skip, loosen or delete a test to get a pass. A test that existed before the run stays as it is.
-- Don't re-run the same failing command hoping it changes. Same failure twice means stop and report.
+- Don't re-run the same failing command hoping it changes. Same failure twice means stop and report. The plugin refuses the same command after it has failed the same way three times.
 - Don't run with `--silent` if it hides failures.
 - Don't claim "all passing" if you didn't see a final summary line. If output was truncated mid-run, say so.
 

@@ -20,6 +20,8 @@ allowed-tools:
   - TaskCreate
   - TaskUpdate
   - Monitor
+  - TaskStop
+  - PushNotification
   - mcp__trello__get_card
   - mcp__trello__get_acceptance_criteria
   - mcp__trello__get_checklist_items
@@ -30,7 +32,8 @@ allowed-tools:
 
 ## Emergency Stops (always, regardless of mode)
 
-Use AskUserQuestion with clear options:
+Send a `PushNotification` first when it is available (one line: what stopped and in which repo), so
+someone away from the screen knows the run is waiting. Then ask with `AskUserQuestion` with clear options:
 
 1. **Merge conflict** that can't be auto-resolved
 2. **Tests failing in new code** after one fix attempt (the later caps and the stop rules are in `orchestrator/run-limits.md`; they hold in AUTOMATED mode)
@@ -161,7 +164,7 @@ else and run nothing.
 | 4 | Cross-repo detection | `steps/04-cross-repo.md` |
 | 4.5 | Product review (pre-build). **Checkpoint.** | `steps/04-5-product-review.md` |
 | 5 | Technical planning. **Checkpoint** (plan approval). | `steps/05-planning.md` |
-| 6 | Create feature branch(es) | `steps/06-branches.md` |
+| 6 | Create the working copy and feature branch(es) beside the repo. The user's checkout is not touched. | `steps/06-branches.md` |
 | 7 | Implementation, and the `## Limits` checkpoint block that Steps 7 to 9 count in. **Checkpoint.** | `steps/07-implementation.md` |
 | 8 | Verification gate (the Iron Law). **Checkpoint.** | `steps/08-verification.md` |
 | 9 | Pre-ship review | `steps/09-review.md` |
@@ -193,6 +196,12 @@ If checkpoints exist from a previous autofeature run on this branch, show them:
 
 Then ask with `AskUserQuestion`: **Resume** (carry on from the most recent checkpoint) or **Start fresh** (ignore the checkpoints). Ask with `AskUserQuestion`, not a typed menu: a typed menu ends the turn and hands the run to the session's model.
 
+**A run past Step 6 lives in its working copy.** "Where things stand" lists the working copies of
+this repo with their newest checkpoint (`af-worktree list` shows the same). A checkpoint there is a
+checkpoint of this repo: offer it the same way. When resuming one, run `af-worktree new <slug>
+--repo <repo>` (it answers `REUSED` with the path), work in it by path as Step 6 says, and read the
+checkpoint from the working copy.
+
 If resuming: read `.autofeature/checkpoints/[latest].md`, reconstruct context, and jump to the phase indicated in the checkpoint's `next_step` field. Agents from before the resume are gone: spawn fresh ones and pass them the brief and checkpoint paths. Do not message an agent id recorded in an old checkpoint. Also read `.autofeature/coordination.md` if present (for cross-repo runs) — siblings, branch names, ship order.
 
 **Read the counts back.** If the checkpoint has a `## Limits` block, read it and carry on from those numbers (fix attempts, review rounds, simplify rounds, fix rounds, agents started, last failure). Do not restart them at zero and do not trust any count remembered from before the resume or summary. A limit already reached stays reached: report it and wait (`orchestrator/run-limits.md` sections 3 and 4). This holds in AUTOMATED mode too.
@@ -206,6 +215,7 @@ If resuming: read `.autofeature/checkpoints/[latest].md`, reconstruct context, a
 Feature:  [feature name]
 Scope:    [micro | single-layer | cross-stack | cross-repo]
 Branch:   feature/[slug]
+Working copy: [path] (kept until the pull request is merged; Step 11)
 PR(s):    [URL list]
 
 Specialists used:

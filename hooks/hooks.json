@@ -1,0 +1,34 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {"hooks": [{"type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/af-hook\"", "timeout": 15}]}
+    ],
+    "UserPromptSubmit": [
+      {"hooks": [{"type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/af-hook\"", "timeout": 15}]}
+    ],
+    "PreToolUse": [
+      {"matcher": "Agent|Bash|Skill",
+       "hooks": [{"type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/af-hook\"", "timeout": 15}]}
+    ],
+    "PostToolUse": [
+      {"matcher": "Bash|Edit|Write|NotebookEdit|Read|Skill|Agent|EnterWorktree",
+       "hooks": [{"type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/af-hook\"", "timeout": 15}]}
+    ],
+    "PostToolUseFailure": [
+      {"matcher": "Bash",
+       "hooks": [{"type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/af-hook\"", "timeout": 15}]}
+    ],
+    "SubagentStop": [
+      {"hooks": [{"type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/af-hook\"", "timeout": 15}]}
+    ],
+    "Stop": [
+      {"hooks": [{"type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/af-hook\"", "timeout": 15}]}
+    ],
+    "PreCompact": [
+      {"hooks": [{"type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/af-hook\"", "timeout": 15}]}
+    ],
+    "SessionEnd": [
+      {"hooks": [{"type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/af-hook\"", "timeout": 15}]}
+    ]
+  }
+}

@@ -24,6 +24,8 @@ allowed-tools:
   - TaskCreate
   - TaskUpdate
   - Monitor
+  - TaskStop
+  - PushNotification
   - mcp__trello__get_card
   - mcp__trello__get_acceptance_criteria
   - mcp__trello__get_checklist_items

@@ -19,6 +19,8 @@ allowed-tools:
   - TaskCreate
   - TaskUpdate
   - Monitor
+  - TaskStop
+  - PushNotification
   - mcp__trello__get_card
   - mcp__trello__add_comment
 ---

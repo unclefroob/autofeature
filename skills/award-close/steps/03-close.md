@@ -51,6 +51,7 @@ termination and evidence do not interact. `rules.sql` and the coverage family
 stay in the orchestrator's own context, because that is where the judgement is
 spent.
 
-**Any agent that writes needs `isolation: "worktree"`.** Four authoring agents
-were once launched into one shared tree and each reported "another session is
-editing this tree", which was its three siblings.
+**Writing agents are `autofeature:award-author`** (award-map Step 6 says how to
+brief one and merge its branch). Four authoring agents were once launched into
+one shared tree and each reported "another session is editing this tree", which
+was its three siblings.
