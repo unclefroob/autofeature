@@ -6,7 +6,7 @@ export const meta = {
   ],
 }
 
-// Started by .claude/commands/award-map.md Step 4 with args =
+// Started by skills/award-map/SKILL.md Step 4 with args =
 //   { award, service, ruleTables, textFile, shapeFile,
 //     families: [{ name, clauses: [ids] }], maxFamilies? }
 // ruleTables, textFile and shapeFile are paths the agents read; a workflow script has no file access.

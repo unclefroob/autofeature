@@ -8,7 +8,7 @@ export const meta = {
   ],
 }
 
-// Method: awards/verify-workflow.md. Started by .claude/commands/award-verify.md with
+// Method: awards/verify-workflow.md. Started by skills/award-verify/SKILL.md with
 // args = { award, rows, maxRows? }, where rows is the array af-award-verify-rows wrote.
 //
 // Some runs deliver `args` as the raw JSON text even when the caller passed an object. Parsing here

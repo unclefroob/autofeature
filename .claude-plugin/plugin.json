@@ -1,11 +1,32 @@
 {
   "name": "autofeature",
-  "version": "1.56.0",
-  "description": "Build a feature end-to-end from a single prompt \u2014 interrogate, plan, implement, test, review, ship \u2014 with requests triaged first so a question doesn't trigger a full pipeline.\nIncludes review lenses, live acceptance testing across web/iOS/Android, backend-standards enforcement, and a per-repo coding-pattern canon.\nPlus a cross-repo Ritchies platform builder and Australian modern-award interpretation, model-tiered for cost.",
+  "version": "2.0.0",
+  "description": "Build a feature end-to-end from a single prompt — interrogate, plan, implement, test, review, ship — with requests triaged first so a question doesn't trigger a full pipeline.\nIncludes review lenses, live acceptance testing across web/iOS/Android, backend-standards enforcement, and a per-repo coding-pattern canon.\nPlus a cross-repo Ritchies platform builder and Australian modern-award interpretation, model-tiered for cost.",
   "author": {
     "name": "unclefroob",
     "url": "https://github.com/unclefroob"
   },
   "repository": "https://github.com/unclefroob/autofeature",
-  "commands": "./.claude/commands/"
+  "userConfig": {
+    "default_mode": {
+      "type": "string",
+      "title": "Default mode",
+      "description": "Mode a build runs in when the request names none: checkpoint (pause for approval at each gate) or automated (run straight through). Leave empty to be asked each time."
+    },
+    "repos_folder": {
+      "type": "string",
+      "title": "Repos folder",
+      "description": "Folder that holds your repos, used to find sibling repos (an API next to its app). Leave empty to look beside the current repo, then in ~/dev."
+    },
+    "mac_session_name": {
+      "type": "string",
+      "title": "Mac session name",
+      "description": "Name of the Claude session on your Mac that iOS builds and simulator tests are handed to. Leave empty to pick by machine name."
+    },
+    "jdk_path": {
+      "type": "string",
+      "title": "JDK 17 path",
+      "description": "Path to the JDK 17 used for Android builds. Leave empty to use the path in ritchies/conventions.md."
+    }
+  }
 }

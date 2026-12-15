@@ -646,6 +646,119 @@ starts. Slash names stay the same.
 **Check:** the eval suite, extended to one case per command. Every slash name still resolves.
 The Mac session updates the plugin and runs one iOS test hand-off.
 
+### Phase 4 results
+
+Done 15 December as 2.0.0, on the branch `uplift/phase-4`.
+
+**Layout.** All 25 commands moved from `.claude/commands/<name>.md` to `skills/<name>/SKILL.md`.
+Fourteen were split into a main file and one file per step or mode. Eleven were short enough to
+stay as one file. There are 81 step and reference files in all.
+
+| Command | Lines loaded at start, before | After | Step files |
+|---------|------------------------------|-------|------------|
+| `autofeature` | 1,037 | 230 | 16 |
+| `award-map` | 935 | 201 | 12 |
+| `ritchies-ios-test` | 549 | 149 | 6 |
+| `ritchies` | 495 | 123 | 7 |
+| `award-close` | 355 | 140 | 5 |
+| `seo` | 310 | 93 | 3 |
+| `award-ui` | 306 | 102 | 5 |
+| `award-clause-audit` | 277 | 159 | 3 |
+| `award-verify` | 273 | 140 | 3 |
+| `award-audit` | 262 | 102 | 3 |
+| `backend-api-skills` | 245 | 123 | 3 |
+| `patterns` | 218 | 90 | 4 |
+| `fullrun` | 204 | 133 | 4 |
+| `copy` | 201 | 87 | 3 |
+
+**Nothing was lost in the move.** A script compared every line of each old command file with the
+new folder. 25 lines differ across 11 commands and each is a deliberate change: a file path, the
+way one command starts another, or the mode default. The script was shown to work first. A copy
+with one line deleted was reported with that line and a failing exit.
+
+**What each main file now holds.** The hard rules first, so they are still there after a long
+conversation is summarised (only the first 5,000 tokens of a loaded main file are kept). In
+`award-map` that is the Iron Laws, the prohibitions and the production gate. Then a "Where things
+stand" block filled in as the command loads by a new script, `af-context` (branch, changed files,
+`af-detect` output, newest checkpoints, the Ritchies repos on the machine, or the compliance
+service and its mapping state). Then a settings table, a table of steps, and the rule that a
+step's file is read when that step starts.
+
+**`--steps`.** Every command prints its own step list and stops when given `--steps`. It costs
+one turn and no tool calls, and it is what the new eval cases use.
+
+**Eval suite.** 42 cases, all passing, for $6.79 in 100 seconds on Sonnet.
+
+| Cases | Runs each | What they check |
+|-------|-----------|-----------------|
+| 16 router cases | 3 | Unchanged from phase 3 |
+| 25 step-list cases, one per command | 1 | The typed slash name loads, facts block included, and prints its first and last step |
+| 1 lessons case | 1 | A question about a UI test filter loads the lessons skill and names the right file |
+
+The first try at the step-list cases failed for every command with a facts block. A case has no
+Bash, the facts script was refused, and a refused load-time command stops the whole command
+loading. The run command now allows that one script (`--allow-tools "Bash(af-context:*)"`), and
+`evals/README.md` says why. That first try is also the proof that these cases can fail.
+
+**Slash names.** A fresh session lists 26 `autofeature:` names. They are the same 25 as before
+plus `autofeature:ios-ui-test-lessons`.
+
+**Commands only you can start.** `award-map`, `award-close`, `award-drift`, `fullrun` and
+`ritchies`. Three checks:
+
+| Check | Result |
+|-------|--------|
+| Typed as a slash command | Loads and prints its steps (the five step-list cases) |
+| The model asked to start `award-map` with the Skill tool | Refused. The tool said the command is reserved for the user and not to do its work another way. |
+| `/autofeature:do` given a request that routes to `award-map` | Printed the Route Card and the line to type, and started nothing |
+
+**Real runs.** One each, started as the slash command in a fresh session.
+
+| Run | What it showed | Cost |
+|-----|----------------|------|
+| The pipeline up to the end of planning, on the scratch app | Step files opened one at a time as each step began (triage, mode, interrogation, scope gate, cross-repo, product review, planning). The Trello step file was never opened because no card was given. Five agents, all on Sonnet. | $1.71 |
+| Award verify, MA000003, one table, local data | The method file, then the step 2 file, then the step 3 file, each at its step. Same verdict as phase 3: 7 rows, 0 defects. | $0.90 |
+
+**Size of a run.** Same request and same stopping point as the phase 2 run of the pipeline.
+
+| | Phase 2 (1.55.0) | Phase 4 (2.0.0) |
+|---|---|---|
+| Context on the first turn | 55,635 tokens | 40,263 tokens |
+| Largest context by the end of planning | 107,975 tokens | 89,611 tokens |
+| Cost of the main conversation (Opus) | $1.38 | $1.00 |
+
+**Settings.** Four optional settings in the plugin manifest: default mode, repos folder, Mac
+session name and JDK 17 path. A setting left empty shows as an unfilled placeholder, so every
+settings table carries a fallback. With no default mode set, the pipeline asks as it did before.
+
+**Lessons skill.** The 17 iOS UI test lessons moved out of `ritchies-ios-test` and the Ritchies
+verification step into `skills/ios-ui-test-lessons/`: an index and four files, read one at a time.
+
+**Changes you will notice.**
+- The router starts a command with the Skill tool where it used to read the command's file. For
+  the five commands above it prints the line for you to type and stops.
+- `/autofeature:do` tells the pipeline that triage has already run, so it is not done twice.
+- Every command shows an argument hint.
+
+**Dropped from the plan.** The manifest does not declare the plugins it relies on. A declared
+plugin from another marketplace stopped this plugin loading at all on a machine without it, with
+and without the allow list. The fallback rules in `orchestrator/skill-wiring.md` stay.
+
+**Known limits.**
+- A command with a facts block does not load in a session where Bash is refused outright. The
+  eval sandbox is the one place this has been seen. A build pipeline needs Bash anyway.
+- A command that adds to the pipeline (`fullrun`, `ritchies`, the SEO fix mode) reads the
+  pipeline's files by path, so the pipeline's own facts block and settings are not filled in for
+  it. Each of those commands carries its own.
+- The model named in a command's header holds for the turn it was typed in. This is unchanged.
+- `README.md` and `MANIFEST.md` are repointed but still name some old command files in passing.
+  They are rewritten after the last phase.
+
+**Not checked.** `ritchies`, `fullrun`, `award-map`, `award-close`, `award-drift`, `award-ui`,
+the clause audit, `seo`, `copy`, `patterns` and `backend-api-skills` were loaded and asked for
+their steps but not run for real under the new layout. A setting with a value was proven on a
+probe plugin, not on this one. Each real run above is one run, so the costs are not averages.
+
 ## Phase 5. Enforcement and run safety
 
 **Hooks the plugin ships**

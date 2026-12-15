@@ -87,7 +87,7 @@ service once is not a serious verification pass.
 
 ## Running it
 
-The script is `workflow-scripts/award-verify.js` in the plugin. `.claude/commands/award-verify.md` starts it
+The script is `workflow-scripts/award-verify.js` in the plugin. `skills/award-verify/SKILL.md` starts it
 by path; that call has to live in the command file, because the plugin folder's path is only filled in
 there. **Workflow scripts have no database or file access**, so the rows are fetched first by
 `af-award-verify-rows <CODE>`, which runs `awards/verify-rows.sql` and writes

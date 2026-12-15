@@ -30,7 +30,7 @@ git clone https://github.com/unclefroob/autofeature ~/dev/autofeature
 claude --plugin-dir ~/dev/autofeature
 ```
 
-> Don't copy a command file into `~/.claude/commands/` by itself. It reads the methodology, agent and
+> Don't copy a command's folder into `~/.claude/skills/` by itself. It reads the methodology, agent and
 > orchestrator files from the plugin's folder at runtime, and only a loaded plugin is told where that is.
 
 ---
@@ -294,7 +294,9 @@ Reads `awards/gap-axes.md`, `awards/rule-tables.md`, `awards/service-conventions
 ```
 autofeature/
 ├── .claude-plugin/                ← plugin.json and marketplace.json (name, version)
-├── .claude/commands/              ← the slash commands (one file each)
+├── skills/                        ← the slash commands (one folder each: SKILL.md plus steps/)
+├── bin/                           ← scripts the commands run by name
+├── workflow-scripts/              ← saved multi-agent workflows the commands start by path
 ├── adapted/                       ← methodology the commands read, step by step (edit these)
 ├── agents/                        ← the specialist agents (one file each)
 ├── orchestrator/                  ← shared rules: router, scope gate, model tiers, run limits
@@ -311,7 +313,7 @@ autofeature/
 `MANIFEST.md` lists every file. The limits that stop a run hanging or going round in circles are in
 `orchestrator/run-limits.md`.
 
-**Rule:** Edit files in `adapted/` and `.claude/commands/`. Never edit `source/` files — they're the baseline for tracking what changed.
+**Rule:** Edit files in `adapted/` and `skills/`. Never edit `source/` files — they're the baseline for tracking what changed.
 
 ---
 
@@ -321,8 +323,8 @@ The skill reads the adapted files at runtime, so changes to them take effect imm
 
 **To change how planning works:** edit `adapted/feature-plan.md`
 **To add a new tech stack:** add a section to each `adapted/` file
-**To change the pipeline:** edit `.claude/commands/autofeature.md`
-**To change what phases checkpoint:** find the checkpoint gates in `autofeature.md`
+**To change the pipeline:** edit the step's file in `skills/autofeature/steps/` (rules for the whole run are in `skills/autofeature/SKILL.md`)
+**To change what phases checkpoint:** find the checkpoint gates in the step files under `skills/autofeature/steps/`
 
 See `MANIFEST.md` for a detailed breakdown of what was kept vs. removed from gstack.
 

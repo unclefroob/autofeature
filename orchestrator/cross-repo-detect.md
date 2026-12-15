@@ -73,7 +73,7 @@ In AUTOMATED mode, default behavior:
 
 - **Never modify a dirty sibling.** Surface it and skip. The user has unfinished work there.
 - **Never check out a sibling's branch silently.** Always create a fresh `feature/[slug]` from the sibling's base branch (`af-detect --field base <sibling path>`).
-- **One ship at a time.** When shipping coordinated PRs, ship the API first, confirm its pull request checks pass if it has any (Step 10b of `autofeature.md` says how to wait, with a deadline; many repos have none), then mobile/desktop. Order matters because frontend depends on the API being deployed.
+- **One ship at a time.** When shipping coordinated PRs, ship the API first, confirm its pull request checks pass if it has any (Step 10b of the autofeature pipeline, `skills/autofeature/steps/10-ship.md`, says how to wait, with a deadline; many repos have none), then mobile/desktop. Order matters because frontend depends on the API being deployed.
 
 ## Files emitted into the run state
 

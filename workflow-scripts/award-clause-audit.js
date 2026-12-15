@@ -7,7 +7,7 @@ export const meta = {
   ],
 }
 
-// Method: awards/clause-audit-workflow.md. Started by .claude/commands/award-clause-audit.md with
+// Method: awards/clause-audit-workflow.md. Started by skills/award-clause-audit/SKILL.md with
 // args = the object af-award-clauses wrote to workflow-args.json:
 //   { award, service, suites, groups: [{ sections, clauses: [ids], file }], maxGroups? }
 // The clause text is NOT in args: each auditor reads its group's file.

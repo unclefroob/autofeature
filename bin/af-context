@@ -1,0 +1,158 @@
+#!/usr/bin/env python3
+"""af-context: where things stand, printed once as a command loads.
+
+    af-context [build|ritchies|award] [DIR]
+
+A command's main file runs this while it loads, so the facts below are on the page before the
+first step and nobody spends a turn collecting them. It only reads. It never fetches, never
+changes a file, and always exits 0, because a load-time command that fails stops the whole
+command from loading.
+
+  build     (default) af-detect for DIR, the changed files, and the newest checkpoints
+  ritchies  the same, plus which Ritchies repos are on this machine and their state
+  award     the same for the compliance service, plus each award's mapping state file
+
+DIR defaults to the current folder. Output is capped so a huge working copy cannot flood the page.
+"""
+import glob
+import os
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+MAX_LIST = 10
+
+
+def run(cmd, cwd=None, timeout=20):
+    try:
+        r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+        return r.returncode, (r.stdout or "").rstrip("\n")
+    except (OSError, subprocess.SubprocessError):
+        return 1, ""
+
+
+def git(cwd, *args):
+    return run(["git", "-C", cwd] + list(args))
+
+
+def top_of(d):
+    code, out = git(d, "rev-parse", "--show-toplevel")
+    return out if code == 0 and out else None
+
+
+def repo_line(path):
+    code, branch = git(path, "branch", "--show-current")
+    if code != 0:
+        return "%s | not a git repo" % path
+    _, changed = git(path, "status", "--porcelain")
+    n = len([l for l in changed.split("\n") if l.strip()])
+    return "%s | on %s | %s" % (path, branch or "(no branch)", "clean" if n == 0 else "%d files changed" % n)
+
+
+def section_detect(d):
+    code, out = run([sys.executable, os.path.join(HERE, "af-detect"), d], timeout=30)
+    print(out if code == 0 and out else "af-detect: no answer for %s" % d)
+
+
+def section_changes(d):
+    top = top_of(d)
+    if not top:
+        return
+    _, out = git(top, "status", "--porcelain")
+    lines = [l for l in out.split("\n") if l.strip()]
+    if not lines:
+        return
+    print("changed files (%d):" % len(lines))
+    for l in lines[:MAX_LIST]:
+        print("  " + l)
+    if len(lines) > MAX_LIST:
+        print("  ... and %d more" % (len(lines) - MAX_LIST))
+
+
+def section_checkpoints(d):
+    top = top_of(d) or d
+    files = sorted(glob.glob(os.path.join(top, ".autofeature", "checkpoints", "*.md")))
+    if not files:
+        print("checkpoints: none")
+        return
+    print("checkpoints (newest last, %d in all):" % len(files))
+    for f in files[-5:]:
+        step = ""
+        try:
+            with open(f, errors="replace") as fh:
+                for line in fh:
+                    if line.lower().startswith(("next_step", "**next_step", "next step")):
+                        step = " | " + line.strip()[:120]
+                        break
+        except OSError:
+            pass
+        print("  %s%s" % (os.path.relpath(f, top), step))
+
+
+def section_ritchies(d):
+    top = top_of(d) or d
+    roots = []
+    for r in (os.path.dirname(top), top, os.path.expanduser("~/dev/ritchies"), os.path.expanduser("~/dev")):
+        r = os.path.realpath(r)
+        if r not in roots and os.path.isdir(r):
+            roots.append(r)
+    seen = {}
+    for r in roots:
+        for p in sorted(glob.glob(os.path.join(r, "ritchies-*"))):
+            if os.path.isdir(os.path.join(p, ".git")) or os.path.isfile(os.path.join(p, ".git")):
+                seen.setdefault(os.path.basename(p), p)
+    if not seen:
+        print("ritchies repos: none on this machine (looked in %s)" % ", ".join(roots))
+        return
+    print("ritchies repos:")
+    for name in sorted(seen)[:MAX_LIST]:
+        print("  %s: %s" % (name, repo_line(seen[name])))
+    code, out = run([sys.executable, os.path.join(HERE, "af-ritchies-stack"), "status"], cwd=d, timeout=20)
+    if out:
+        print("local stack:")
+        for l in out.split("\n")[:6]:
+            print("  " + l)
+
+
+def section_award(d):
+    code, path = run([os.path.join(HERE, "af-award-db"), "path"], cwd=d, timeout=20)
+    path = path.split("\n")[-1].strip() if code == 0 and path else ""
+    if not os.path.isdir(path):
+        path = os.path.expanduser("~/dev/rosterio-compliance-service")
+    if not os.path.isfile(os.path.join(path, "db", "schema.sql")):
+        print("compliance service: not found from here or in ~/dev")
+        return
+    print("compliance service: " + repo_line(path))
+    states = sorted(glob.glob(os.path.join(path, ".autofeature", "awards", "*-map.md")))
+    if states:
+        print("mapping state files:")
+        for f in states[-MAX_LIST:]:
+            print("  " + os.path.relpath(f, path))
+    else:
+        print("mapping state files: none")
+
+
+def main():
+    args = [a for a in sys.argv[1:] if not a.startswith("-")]
+    kind = args[0] if args and args[0] in ("build", "ritchies", "award") else "build"
+    rest = args[1:] if args and args[0] == kind else args
+    d = os.path.realpath(rest[0]) if rest else os.getcwd()
+    if not os.path.isdir(d):
+        print("af-context: %s is not a folder" % d)
+        return
+    if kind == "award":
+        section_award(d)
+        return
+    section_detect(d)
+    section_changes(d)
+    section_checkpoints(d)
+    if kind == "ritchies":
+        section_ritchies(d)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as e:  # a load-time command must never fail
+        print("af-context: could not read the working copy (%s)" % e.__class__.__name__)
+    sys.exit(0)

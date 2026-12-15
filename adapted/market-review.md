@@ -36,7 +36,7 @@ setting, the other analysts' findings).
 ## Running the review
 
 The script is shipped with the plugin at `workflow-scripts/market-review.js`. The command
-(`.claude/commands/market-review.md`) starts it by path, so nothing is retyped:
+(`skills/market-review/SKILL.md`) starts it by path, so nothing is retyped:
 
 ```
 Workflow({ scriptPath: "<plugin root>/workflow-scripts/market-review.js", args: { repo, idea, notes, webResearch, maxVerify } })

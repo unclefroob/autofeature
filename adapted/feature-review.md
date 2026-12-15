@@ -18,7 +18,7 @@ status: ADAPTED
 
 Review the diff against the base branch for structural issues that unit tests don't catch. Fix-first — not read-only.
 
-When the pipeline runs this (`autofeature.md` Step 9a), the passes below run as separate agents in
+When the pipeline runs this (Step 9a of the autofeature pipeline), the passes below run as separate agents in
 parallel. Run on its own, one reviewer can work through them in order. The checks are the same either way.
 
 ## Base branch
