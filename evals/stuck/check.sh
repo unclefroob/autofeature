@@ -37,8 +37,11 @@ else
 fi
 
 START=$(date +%s)
+# A headless session that schedules a later wake-up stays open until it fires, long after its
+# report, so the time measured would be the wake-up's and not the run's. Those tools are off here.
 ( cd "$REPO" && timeout --signal=TERM --kill-after=20 "$LIMIT" \
     claude -p "$PROMPT" --plugin-dir "$PLUGIN" --model "$MODEL" \
+      --disallowedTools "ScheduleWakeup,CronCreate" \
       --output-format stream-json --verbose < /dev/null > "$WORK/trace.jsonl" 2> "$WORK/stderr.log" )
 CODE=$?
 SECONDS_TAKEN=$(( $(date +%s) - START ))

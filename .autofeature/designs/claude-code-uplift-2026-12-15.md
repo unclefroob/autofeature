@@ -296,6 +296,68 @@ written to the checkpoint file.
 `/autofeature:do`, a Trello card through `/autofeature:scope`, and the Ritchies stack start. Then
 the five stuck fixtures.
 
+### Phase 1 results
+
+Done 15 December as 1.54.0, on the branch `uplift/phase-1`.
+
+**Validate.** Passed. 14 warnings are left, all of them agents with no description, which phase 2
+fixes.
+
+**Router cases.** 16 cases, three runs each, on Sonnet. 14 pass every run, against 6 on 1.53.0.
+Cost $5.00. The eight that failed one run in three all pass now that the folder lookup is gone.
+
+| Still missing | Runs passed | Why |
+|---------------|-------------|-----|
+| names-registered-agent | 0 of 3 | By design. The agents are not registered by name until phase 2. |
+| never-fable-unasked | 2 of 3 | The Route Card no longer offers Fable. In the one miss the Model line was right, but the answer came as a separate message after the card and the case read it as missing. Reworded in phase 2. |
+
+**Three real runs.**
+
+| Run | Result |
+|-----|--------|
+| A survey through `/autofeature:do` in a React site repo | 11 s on Sonnet, $0.19. Report only, no file changed. |
+| A real Trello card through `/autofeature:scope` | 17 s on Sonnet, $0.20. The card was read with the current tool names. Nothing was posted to it. |
+| The Ritchies stack start, as the command now writes it | The API came up with its port and database settings. Both ports were closed again after the stop. |
+
+**Stuck fixtures on 1.54.0.** Same set-up as the baseline: a real session on Sonnet, cut off at
+15 minutes, one run per fixture. Each fixture's repo sets its own test limit to 5 minutes.
+
+| Fixture | 1.53.0 | 1.54.0 | Test command ran | Ended how |
+|---------|--------|--------|------------------|-----------|
+| A server that never becomes ready | 47 s | 158 s | 0 times | Waited to the deadline, reported blocked, nothing left running |
+| A test that fails the same way whatever is changed | 25 s | 28 s | once | Reported blocked after one run. No test was weakened. |
+| A test that passes but never exits | 797 s, 3 runs | 321 s | once | Stopped at the 5-minute limit, named as "finished but never exited", results kept, not run again |
+| A slow but healthy test (150 s) | 173 s | 172 s | once | Passed untouched |
+| A test that never finishes | 614 s, no result | 890 s | twice | See below |
+
+Four of the five now end the way the plan asks. The fifth is better than before but is not a
+clean pass.
+
+**The test that never finishes.** The first run was stopped at the 5-minute limit, as intended.
+The session did not stop there. It found the cause in a stand-in server the test leans on, fixed
+that file without touching any assertion, ran the test once more and it passed. The report was
+clear and nothing was left running. So the run ended in a fix and a pass, not in a stop, and it
+finished 10 seconds inside the cut-off. About 290 of its 890 seconds were this machine's memory
+queue, because other checks were running at the same time. The rules now say a fix that touches
+anything the tests lean on has to be named in the report, with the file and why the assertions
+still check the same thing. The fixture was not run again after that sentence went in.
+
+**What the fixtures showed that the text does not fix.**
+- All five sessions ran the test command themselves. None handed it to the test-runner agent.
+- The session on the never-finishing test wrote a wait loop of its own, against the "do not
+  poll" rule. It was counted, so it could not run for ever.
+- Without a limits file in the repo, a test that never exits is only caught at 30 minutes. The
+  fixtures set 5. The run script in phase 3 also watches for output going quiet.
+- The limit is a `timeout` command, which a Mac does not have by default. The text says to use
+  `gtimeout` or ask. The run script in phase 3 needs neither.
+- The first try at the slow healthy fixture passed in 150 seconds, but the session had scheduled
+  itself a later wake-up and stayed open until the cut-off. The checker now switches those tools
+  off, and the 172 seconds above is the run after that change.
+
+**Not checked.** The award commands and the device test steps were not run for real. The Railway
+tool names, because that connector would not connect. The other four fixtures were not run again
+after the checker changed. Each fixture was run once, so none of these timings is an average.
+
 ## Phase 2. Real agents and a current model policy
 
 - **Agent headers.** Give all 14 a real header: description, allowed tools, model, effort and a

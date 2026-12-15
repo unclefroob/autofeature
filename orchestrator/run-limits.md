@@ -155,7 +155,9 @@ reset them. A run with no checkpoint file yet creates one for this.
 - **A failure that no change to the code can fix is not retried at all.** A test that needs a
   host, a secret, a service or a device this machine does not have is reported as blocked.
 - **No way out by weakening the test.** Skipping, deleting or loosening a test that existed
-  before the run does not count as passing, unless changing that test was the request.
+  before the run does not count as passing, unless changing that test was the request. A fix that
+  touches anything the tests lean on (a helper, a stand-in server, a fixture file) is named in the
+  report with the file and why the assertions still check the same thing.
 - **An agent that stops at its turn limit** is messaged once to report what it has. It is not
   started again from nothing.
 
