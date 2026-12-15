@@ -39,17 +39,18 @@ UI defect by construction.
 Seeded throughout. `seed: 4821` reproduces a run byte-for-byte, and a report
 that names its seed is one somebody else can re-run.
 
-## $AUTOFEATURE_HOME
+## Plugin files
 
-```bash
-# Files ship with the plugin — prefer its root; fall back to an explicit home or dev clone.
-for _d in "$AUTOFEATURE_HOME" "${CLAUDE_PLUGIN_ROOT}" "$HOME/dev/autofeature"; do
-  [ -n "$_d" ] && [ -d "$_d/adapted" ] && { AUTOFEATURE_HOME="$_d"; break; }
-done
-```
+The plugin's files are in `${CLAUDE_PLUGIN_ROOT}`. That path is filled in when this command loads, so
+nothing has to be run to find it. A file read from that folder may still call it `$AUTOFEATURE_HOME`, or
+show an unfilled `CLAUDE_PLUGIN_ROOT` placeholder. Both mean the path above. Neither is a shell
+variable, so write the path out in any shell command that needs it.
 
-If no candidate resolves (none contains `adapted/`), abort with:
-`AutoFeature methodology files not found. They ship with the plugin — reinstall it, or for a dev clone set AUTOFEATURE_HOME=/path/to/autofeature.`
+
+Every Bash call is a fresh shell: a variable, an `export` or a `source` from one call is gone in the next,
+and only the working directory carries over. Nothing in this command may lean on one. Where a step needs a
+value from an earlier one (the seed, the tenant, a process id), it is printed or written to a file and read
+back, as the steps below do.
 
 ## Step 1: The stack, and refusing to guess about it
 
@@ -69,12 +70,25 @@ done
   and every case fails for one reason, which looks like a catastrophe and is a
   missing process — and the seeder in Step 2 asks it what the award needs before
   it can build anybody.
-- **3000** — shiftos-manager. `npm start`. Slow to boot; wait for it.
+- **3000** — shiftos-manager. `npm start`. Slow to boot.
 
 Whichever ports came back **DOWN**, note them — those are the processes this run is
 starting, and the only ones Step 5 is allowed to stop. A port already **up** belongs
-to whatever the user was already running; never touch it. Record the PID of anything
-you start (e.g. `npm run dev & echo $! > .autofeature/test-runs/award-ui-<ts>.pid`).
+to whatever the user was already running; never touch it. Start each one as its own Bash call with
+`run_in_background: true`, and write down which background task belongs to which port in
+`.autofeature/run-state/award-ui.started` (one `port task-id` line each, after `mkdir -p .autofeature/run-state`)
+so Step 5 can read it back. Do not record the PID of `npm run ...`: that is npm's own process, and
+killing it can leave the real server holding the port.
+
+**Wait for each with a counted loop, never an open-ended one**, per `orchestrator/run-limits.md`
+section 2 (a local server gets 2 minutes):
+
+```bash
+for i in $(seq 1 60); do (exec 3<>/dev/tcp/127.0.0.1/3000) 2>/dev/null && { echo READY; break; }; [ "$i" = 60 ] && echo "NOT READY after 60 checks"; sleep 2; done
+```
+
+If the port is still closed afterwards, read the last 30 lines of that process's output, stop what this
+run started, and report it. Do not start a second copy on top of it.
 
 The manager reads `REACT_APP_API_URL` from its `.env`, which points at 5112.
 
@@ -103,8 +117,21 @@ staff member with the profile they satisfy. Keep it: Step 4 resolves each case's
 `profile` against it rather than hunting the Staff page.
 
 It **drops and rebuilds** the tenant each run, deliberately, so a run never
-depends on the run before it. Confirm `MONGODB_URI` points at the local 27019
-before running it, and never point it anywhere else.
+depends on the run before it. It must only ever run against the local 27019. Do the
+check in the SAME Bash call as the seeder, because a `MONGODB_URI` set or read in
+an earlier call is not there any more. Load the repo's `.env`, print the host only
+(never the password), and stop unless it is local:
+
+```bash
+cd shiftos-api && set -a && { [ -f .env ] && . ./.env; } ; set +a
+H=$(printf '%s' "$MONGODB_URI" | sed -E 's#^[a-z+]+://([^@/]*@)?([^/?]+).*#\2#')
+echo "seeder database host: $H (expected localhost:27019 or 127.0.0.1:27019)"
+case "$H" in localhost:27019|127.0.0.1:27019) ;; *) echo "STOP: not the local test database"; exit 1;; esac
+npm run seed:award -- --award <CODE>
+```
+
+(The `npm run seed:award` line in the block above is the same command; this block replaces it. Run it with
+`timeout: 600000` on the Bash call.)
 
 No shifts are seeded. The roster is what the UI run is about to build, and a
 pre-seeded one collides with it — leftover rosters fail generated cases on
@@ -140,7 +167,7 @@ Chrome refuses password fields, so there is no typing your way in. The tenant wa
 seeded in Step 2, which means the harness already knows every user it created;
 the session is minted rather than entered.
 
-Follow `$AUTOFEATURE_HOME/adapted/browser-session.md`: check its preconditions
+Follow `${CLAUDE_PLUGIN_ROOT}/adapted/browser-session.md`: check its preconditions
 (the seeded tenant is non-production and its credentials are fixtures, so this
 passes — but check rather than assume), run detection once, and take the highest
 rung the stack supports. If `seed:award` can emit sessions alongside the tenant,
@@ -236,7 +263,7 @@ first's rosters and start failing on consecutive-days and weekly-hours rules
 that have nothing to do with them. Re-seeding also works and is slower.
 
 Then stop whatever Step 1 started — only the ports that came back **DOWN** and got
-launched by this run (kill the recorded PID). Leave every service that was already
+launched by this run (stop each background task listed in `.autofeature/run-state/award-ui.started` with `TaskStop`, then check its port is closed). Leave every service that was already
 up alone, `shiftos-mongo` included if it was already running. Do this even on a
 failed or partial run — three `npm run dev`/`npm start` processes left resident is
 the same class of leak as an un-stopped Gradle daemon, just node instead of the JVM.

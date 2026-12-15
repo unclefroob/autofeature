@@ -25,9 +25,10 @@ allowed-tools:
   - TaskCreate
   - TaskUpdate
   - Monitor
-  - mcp__trello__get_card_details
-  - mcp__trello__get_card_checklists
-  - mcp__trello__add_comment_to_card
+  - mcp__trello__get_card
+  - mcp__trello__get_acceptance_criteria
+  - mcp__trello__get_checklist_items
+  - mcp__trello__add_comment
 ---
 
 # AutoFeature Do — triage any task
@@ -36,16 +37,13 @@ Pure router, like `review.md`: it decides where a request goes and dispatches it
 lives in `orchestrator/task-router.md`, shared with `/autofeature` Step 0.75. Change routing there,
 not here.
 
-## $AUTOFEATURE_HOME
+## Plugin files
 
-```bash
-# Files ship with the plugin — prefer its root; fall back to an explicit home or dev clone.
-for _d in "$AUTOFEATURE_HOME" "${CLAUDE_PLUGIN_ROOT}" "$HOME/dev/autofeature"; do
-  [ -n "$_d" ] && [ -d "$_d/adapted" ] && { AUTOFEATURE_HOME="$_d"; break; }
-done
-```
+The plugin's files are in `${CLAUDE_PLUGIN_ROOT}`. That path is filled in when this command loads, so
+nothing has to be run to find it. A file read from that folder may still call it `$AUTOFEATURE_HOME`, or
+show an unfilled `CLAUDE_PLUGIN_ROOT` placeholder. Both mean the path above. Neither is a shell
+variable, so write the path out in any shell command that needs it.
 
-If no candidate resolves, abort with: `AutoFeature methodology files not found. They ship with the plugin — reinstall it, or for a dev clone set AUTOFEATURE_HOME=/path/to/autofeature.`
 
 ## Step 1: Parse
 
@@ -55,7 +53,7 @@ ask for it and stop.
 
 ## Step 2: Triage
 
-Read and follow `$AUTOFEATURE_HOME/orchestrator/task-router.md` with `TASK` through Step 4, and emit
+Read and follow `${CLAUDE_PLUGIN_ROOT}/orchestrator/task-router.md` with `TASK` through Step 4, and emit
 the Route Card.
 
 `ROUTE_ONLY` → stop after the card. Also list the runner-up route when intent confidence was `low`.
@@ -63,5 +61,5 @@ the Route Card.
 ## Step 3: Dispatch
 
 Follow the router's Step 5. When the route is the `/autofeature` pipeline, read
-`$AUTOFEATURE_HOME/.claude/commands/autofeature.md` and start at **Step 0.5** (Trello detection) with
+`${CLAUDE_PLUGIN_ROOT}/.claude/commands/autofeature.md` and start at **Step 0.5** (Trello detection) with
 `FEATURE_REQUEST = TASK`, skipping Step 0.75 — triage has already run.

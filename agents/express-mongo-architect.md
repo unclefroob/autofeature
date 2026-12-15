@@ -123,7 +123,7 @@ Return a **Backend Plan** with these sections, appended to the Feature Brief:
 ```
 
 ### 3. Implement mode
-Follow TDD per the orchestrator's Step 5 cycle (RED → verify RED → GREEN → verify GREEN → REFACTOR). Run tests after each cycle. Return a structured summary:
+Work test-first (RED → verify RED → GREEN → verify GREEN → REFACTOR). Run tests after each cycle. Return a structured summary:
 
 ```markdown
 ## Backend Implementation Summary

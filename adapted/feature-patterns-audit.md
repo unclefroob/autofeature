@@ -194,6 +194,8 @@ Written to `.autofeature/patterns-audit-[YYYY-MM-DD].md`:
 Diff-scoped and cheap — one sonnet agent, no edits, suitable for every pipeline run:
 
 1. Scope = files changed on the current branch vs base (or staged changes if no branch diff).
+   Work the base out with the snippet in `adapted/feature-ship.md` ("Base branch"), inside the
+   same Bash call as the diff.
 2. For each changed file, check only: Canonical/Banned entries for the dimensions it touches, the
    canonical-helper registry (did the diff re-derive a registered question?), and the
    auth-coverage invariant (new routes carry the canonical middleware chain + role gate unless on
@@ -219,8 +221,9 @@ never runs establish; only a human invokes it.
      repo's existing ratchet style; error message points at patterns.md).
    - **husky pre-push** (default) — lint + typecheck. Pre-push, not pre-commit: slow hooks get
      bypassed, and `--no-verify` habits kill the ratchet.
-   - **CI workflow** (offer) — lint + typecheck + tests on PR. If the repo has no CI at all, say
-     so plainly and recommend it; a hook only guards machines that installed it.
+   - **Local check before shipping** — run `/autofeature:patterns check` before each ship (the
+     pipeline's pre-ship review already does). Do not add a CI workflow or GitHub Actions; the repo
+     owner runs checks locally and does not want CI.
    - **Dead scaffolding removal** — one commit per item, each preceded by fresh zero-usage
      evidence (grep the import AND the symbol) pasted into the commit body.
    - **Doc pointer** — the repo's architecture/CLAUDE doc gets a one-liner pointing at

@@ -22,7 +22,7 @@ and still combine wrongly with the rule beside it; a penalty can be missing enti
 is no row for `award-verify` to check and the engine simply returns a smaller number. A clean run of one
 is not a clean run of both.
 
-Read `$AUTOFEATURE_HOME/awards/scenario-workflow.md` in full before Step 3 — it has the Workflow script
+Read `${CLAUDE_PLUGIN_ROOT}/awards/scenario-workflow.md` in full before Step 3 — it has the Workflow script
 verbatim and the reasoning for the three disciplines that make the judgement trustworthy. Do not
 re-derive the mechanism; invoke that script as written.
 
@@ -57,7 +57,12 @@ done
 [ -z "$SVC" ] && { echo "Run from rosterio-compliance-service or its parent."; exit 1; }
 cd "$SVC"
 source scripts/lib/psql.sh
+echo "service: $SVC"
 ```
+
+Every Bash call is a fresh shell: `SVC` and the `source` above are gone by the next call, and only the
+working directory carries over. Start every later call that talks to the database with
+`cd "<service path>" && source scripts/lib/psql.sh`, using the path printed here.
 
 Confirm the award has rules loaded (`psql_query "SELECT count(*) FROM rule_clause_group WHERE
 instrument_id = '<CODE>'"` is non-zero). Zero means map it first with `/autofeature:award-map` — there is

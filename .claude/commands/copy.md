@@ -20,8 +20,8 @@ allowed-tools:
   - Glob
   - AskUserQuestion
   - Agent
-  - mcp__trello__addCard
-  - mcp__trello__getLists
+  - mcp__trello__add_card_to_list
+  - mcp__trello__get_lists
 ---
 
 # AutoFeature Copy — Audit, Fix, Write
@@ -29,17 +29,13 @@ allowed-tools:
 De-AI the copy. The methodology (tell catalogue, severity rubric, rewrite rules) lives in
 `adapted/feature-copy-audit.md` — this command orchestrates it.
 
-## $AUTOFEATURE_HOME
+## Plugin files
 
-```bash
-# Files ship with the plugin — prefer its root; fall back to an explicit home or dev clone.
-for _d in "$AUTOFEATURE_HOME" "${CLAUDE_PLUGIN_ROOT}" "$HOME/dev/autofeature"; do
-  [ -n "$_d" ] && [ -d "$_d/adapted" ] && { AUTOFEATURE_HOME="$_d"; break; }
-done
-```
+The plugin's files are in `${CLAUDE_PLUGIN_ROOT}`. That path is filled in when this command loads, so
+nothing has to be run to find it. A file read from that folder may still call it `$AUTOFEATURE_HOME`, or
+show an unfilled `CLAUDE_PLUGIN_ROOT` placeholder. Both mean the path above. Neither is a shell
+variable, so write the path out in any shell command that needs it.
 
-If `$AUTOFEATURE_HOME` doesn't exist, abort with:
-`AutoFeature methodology repo missing. Expected at $AUTOFEATURE_HOME.`
 
 ---
 
@@ -70,7 +66,7 @@ Agent({
   description: "Copy surface map",
   subagent_type: "Explore",
   model: "sonnet",  // floor — orchestrator/model-tiers.md
-  prompt: "Read the 'Where copy lives' section of $AUTOFEATURE_HOME/adapted/feature-copy-audit.md
+  prompt: "Read the 'Where copy lives' section of ${CLAUDE_PLUGIN_ROOT}/adapted/feature-copy-audit.md
   and run its discovery commands in [pwd or SCAN_PATH].
 
   Return a bucketed list of files containing user-facing copy:
@@ -98,7 +94,7 @@ Agent({
   description: "Copy audit — [bucket name]",
   subagent_type: "general-purpose",
   model: "sonnet",   // audit judgment — orchestrator/model-tiers.md
-  prompt: "Read $AUTOFEATURE_HOME/adapted/feature-copy-audit.md in full — the tell catalogue,
+  prompt: "Read ${CLAUDE_PLUGIN_ROOT}/adapted/feature-copy-audit.md in full — the tell catalogue,
   severity rubric, and rewrite rules — and apply it to these files: [bucket file list].
   Voice file: [VOICE_FILE path, or 'none — default rules apply'].
 
@@ -142,7 +138,7 @@ D) Audit only — no changes
 
 **A** → `FIX_SCOPE = all 🔴 + 🟡 findings`, proceed to Step 3.
 **B** → show surfaces with finding counts; user picks; proceed to Step 3.
-**C** → call `mcp__trello__getLists`, ask which list, create a card titled
+**C** → call `mcp__trello__get_lists`, ask which list, create a card titled
 `Copy de-AI pass — [project]` with the severity summary + `COPY_AUDIT_PATH`. Exit.
 **D** → print `COPY_AUDIT_PATH` and exit.
 
@@ -169,7 +165,7 @@ Agent({
   description: "Copy rewrite — [bucket name]",
   subagent_type: "general-purpose",
   model: "opus",   // writing quality is the whole point — orchestrator/model-tiers.md (borderline: drop to sonnet for in-app/low-visibility buckets)
-  prompt: "Read the rewrite rules in $AUTOFEATURE_HOME/adapted/feature-copy-audit.md.
+  prompt: "Read the rewrite rules in ${CLAUDE_PLUGIN_ROOT}/adapted/feature-copy-audit.md.
   Voice file: [VOICE_FILE path or 'none'].
   Apply these findings from [COPY_AUDIT_PATH]: [bucket's findings, with file:line + suggested rewrites].
 

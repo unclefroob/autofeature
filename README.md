@@ -12,27 +12,26 @@ Build a complete feature end-to-end from a single prompt.
 
 ### As a plugin (recommended)
 
-The commands read `adapted/`, `agents/`, and `orchestrator/` at runtime — these **ship with the
-plugin** and resolve automatically from the plugin root (`$CLAUDE_PLUGIN_ROOT`). No path setup:
+The commands read `adapted/`, `agents/`, and `orchestrator/` at runtime. These **ship with the
+plugin**, and each command is handed the plugin's folder when it loads. No path setup:
 
 ```
 /plugin marketplace add unclefroob/autofeature
 /plugin install autofeature@autofeature
 ```
 
-### As a dev clone
+### From a clone
 
-Clone the repo; the commands prefer `$CLAUDE_PLUGIN_ROOT`, then `$AUTOFEATURE_HOME`, then
-`~/dev/autofeature`:
+To run a working copy (for example while changing the plugin), start a session with the clone
+loaded as the plugin:
 
 ```bash
 git clone https://github.com/unclefroob/autofeature ~/dev/autofeature
-# only if you cloned somewhere else:
-export AUTOFEATURE_HOME=/path/to/autofeature
+claude --plugin-dir ~/dev/autofeature
 ```
 
-> Don't `cp` just the command file — it reads ~18 methodology/agent/orchestrator files at runtime, so
-> the whole repo (or the installed plugin) must be present at the resolved root.
+> Don't copy a command file into `~/.claude/commands/` by itself. It reads the methodology, agent and
+> orchestrator files from the plugin's folder at runtime, and only a loaded plugin is told where that is.
 
 ---
 
@@ -294,35 +293,23 @@ Reads `awards/gap-axes.md`, `awards/rule-tables.md`, `awards/service-conventions
 
 ```
 autofeature/
-├── MANIFEST.md                    ← tracks edited vs original files
-├── README.md                      ← this file
-├── source/                        ← original gstack extracts (do not edit)
-│   ├── office-hours.md
-│   ├── plan-eng-review.md
-│   ├── review.md
-│   ├── ship.md
-│   └── autoplan-principles.md
-├── adapted/                       ← adapted versions (edit these)
-│   ├── feature-interrogation.md
-│   ├── feature-plan.md
-│   ├── feature-review.md
-│   └── feature-ship.md
-├── awards/                        ← award-mapping domain reference
-│   ├── gap-axes.md                ← the eight closure axes; how a mapping finishes
-│   ├── rule-tables.md             ← what the rule_* vocabulary can and cannot say
-│   ├── service-conventions.md     ← rosterio-compliance-service conventions
-│   └── verify-workflow.md         ← semantic verification: coverage vs. correctness
+├── .claude-plugin/                ← plugin.json and marketplace.json (name, version)
+├── .claude/commands/              ← the slash commands (one file each)
+├── adapted/                       ← methodology the commands read, step by step (edit these)
+├── agents/                        ← the specialist agents (one file each)
+├── orchestrator/                  ← shared rules: router, scope gate, model tiers, run limits
+├── awards/                        ← award-mapping reference and workflow scripts
 ├── backend/                       ← the portable backend API standard
-│   ├── api-standard.md            ← the layering law + the V1-V14 violation catalogue
-│   ├── stack-profiles.md          ← detect the stack, map the four layers onto it
-│   └── scaffold.md                ← create-mode blueprints (skeleton · domain slice)
-└── .claude/commands/
-    ├── autofeature.md             ← the Claude Code command
-    ├── backend-api-skills.md      ← audit / create / fix a backend's shape
-    ├── award-map.md               ← award mapping
-    ├── award-verify.md            ← semantic verification, standalone or as Step 7.5
-    └── award-drift.md             ← manual check: has the award's text moved?
+├── ritchies/                      ← Ritchies platform conventions and design ingest
+├── docs/                          ← notes for people (agent roster)
+├── evals/                         ← checks: router cases and the five stuck fixtures
+├── source/                        ← original gstack extracts (do not edit)
+├── MANIFEST.md                    ← every file, what it is and where it came from
+└── README.md                      ← this file
 ```
+
+`MANIFEST.md` lists every file. The limits that stop a run hanging or going round in circles are in
+`orchestrator/run-limits.md`.
 
 **Rule:** Edit files in `adapted/` and `.claude/commands/`. Never edit `source/` files — they're the baseline for tracking what changed.
 

@@ -32,14 +32,13 @@ The four review lenses behind one command, so the product reads as **one builder
 rather than four co-equal commands. Pure router: it dispatches to the existing command/methodology
 for the chosen mode — nothing is reimplemented, and the standalone commands still work unchanged.
 
-## $AUTOFEATURE_HOME
+## Plugin files
 
-```bash
-# Files ship with the plugin — prefer its root; fall back to an explicit home or dev clone.
-for _d in "$AUTOFEATURE_HOME" "${CLAUDE_PLUGIN_ROOT}" "$HOME/dev/autofeature"; do
-  [ -n "$_d" ] && [ -d "$_d/adapted" ] && { AUTOFEATURE_HOME="$_d"; break; }
-done
-```
+The plugin's files are in `${CLAUDE_PLUGIN_ROOT}`. That path is filled in when this command loads, so
+nothing has to be run to find it. A file read from that folder may still call it `$AUTOFEATURE_HOME`, or
+show an unfilled `CLAUDE_PLUGIN_ROOT` placeholder. Both mean the path above. Neither is a shell
+variable, so write the path out in any shell command that needs it.
+
 
 ## Step 1: Parse the mode
 
@@ -59,7 +58,7 @@ The **first whitespace token** after `/autofeature:review` is `MODE`; everything
 
 ## Step 2: Dispatch
 
-Read `$AUTOFEATURE_HOME/.claude/commands/<mode>-review.md` (or `scope.md` for `scope`) and follow it
+Read `${CLAUDE_PLUGIN_ROOT}/.claude/commands/<mode>-review.md` (or `scope.md` for `scope`) and follow it
 exactly, treating `REST` as that command's arguments. For example:
 - `/autofeature:review market an AI tool for SMB ops` → run `market-review.md` with idea = "an AI tool for SMB ops".
 - `/autofeature:review feature` (no REST) → run `feature-review.md`, which captures the feature from

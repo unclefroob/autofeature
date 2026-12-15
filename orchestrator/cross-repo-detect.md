@@ -6,7 +6,7 @@ status: CUSTOM
 
 # Cross-Repo Detection
 
-The orchestrator runs this **during Step 2 (interrogation)** when the feature looks like it might span repos, or always when in a repo with a recognizable suffix.
+The orchestrator runs this **in Step 4**, after the scope gate (Step 3) has classified the feature, when the feature looks like it might span repos, or always when in a repo with a recognizable suffix.
 
 ## Why
 
@@ -85,7 +85,7 @@ In AUTOMATED mode, default behavior:
 
 - **Never modify a dirty sibling.** Surface it and skip. The user has unfinished work there.
 - **Never check out a sibling's branch silently.** Always create a fresh `feature/[slug]` from the sibling's main/master.
-- **One ship at a time.** When shipping coordinated PRs, ship the API first, confirm green, then mobile/desktop. Order matters because frontend depends on the API being deployed.
+- **One ship at a time.** When shipping coordinated PRs, ship the API first, confirm its pull request checks pass if it has any (Step 10b of `autofeature.md` says how to wait, with a deadline; many repos have none), then mobile/desktop. Order matters because frontend depends on the API being deployed.
 
 ## Files emitted into the run state
 

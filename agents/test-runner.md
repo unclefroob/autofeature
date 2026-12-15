@@ -45,21 +45,38 @@ ls *.xcodeproj 2>/dev/null && echo "xcodebuild"
 ls build.gradle* 2>/dev/null && echo "gradlew"
 ```
 
-Use `npm test` / `npm run test:unit` first; fall back to direct binary invocation if no script.
+Use the repo's test script first (`npm run test:unit`, or `npm test`), but only in its run-once
+form. If the script starts a watcher (check what it runs in `package.json`), use the run-once
+script or flag instead (`test:run`, `--run`, `--watchAll=false`). Fall back to a direct binary
+invocation if no script exists. Read `.autofeature/limits.md` if present for this repo's own limits.
 
 ### 2. Run with appropriate runner
 
-For Node test suites, prefer `Monitor` if available so output streams. Otherwise `Bash` with reasonable timeout:
+Follow `orchestrator/run-limits.md` section 1. Every run is once, with a limit, into a log file:
+
+```bash
+mkdir -p .autofeature/logs
+CI=1 timeout --signal=TERM --kill-after=15 <limit> <command> < /dev/null > .autofeature/logs/test-<ts>.log 2>&1; echo "exit=$?"
+```
+
+- `CI=1` and `< /dev/null` stop anything waiting for a keypress or a watch prompt.
+- Limit by kind of run: unit or integration 30m, browser or device end-to-end 45m, build 20m,
+  dependency install 10m (a repo's `.autofeature/limits.md` overrides these).
+- Do not pipe through `tail` or `head`. A pipe prints nothing until the command ends, and it swaps
+  the test command's exit code for the pipe's. Read the end of the log afterwards instead
+  (`tail -n 200 <log>`, and `grep` for the summary line).
+- Give the Bash call room. Its default limit is 120 seconds. Pass `timeout: 600000` when the run
+  is expected under 9 minutes. For anything longer or unknown pass `run_in_background: true`, then
+  wait for the finished notice. Do not poll. `Monitor` is fine for live output if available.
+- If the output says `[heavy-slot] Waiting`, the machine is holding the run until there is
+  memory. That is waiting to start, not a hang. Do not stop it or start a second copy. If it says
+  `Gave up after`, report that and stop.
+
+Command forms (always inside the wrapper above):
 
 ```
-npm test -- --reporter=default 2>&1 | tail -200
-```
-
-Always pipe through `tail`/`grep` to bound output. The orchestrator should not see >200 lines of test log.
-
-For Playwright:
-```
-npx playwright test --reporter=list 2>&1 | tail -100
+npm test -- --reporter=default
+npx playwright test --reporter=list
 ```
 
 For scoped runs:
@@ -84,7 +101,8 @@ Strict format. Keep under 2KB.
 ## Test Run: [unit | e2e | integration]
 
 **Command:** `[exact command]`
-**Result:** PASS | FAIL
+**Result:** PASS | FAIL | TIMED OUT | FINISHED BUT NEVER EXITED | KILLED | BLOCKED
+**Exit:** exit code, and the log path
 **Counts:** N passed, M failed, K skipped
 **Duration:** XX.Xs
 
@@ -109,9 +127,27 @@ If the suite passes cleanly with no warnings:
 ## Test Run: unit
 **Command:** `npm test`
 **Result:** PASS
+**Exit:** 0, `.autofeature/logs/test-<ts>.log`
 **Counts:** 47 passed, 0 failed, 0 skipped
 **Duration:** 4.2s
 ```
+
+### Reporting the four results
+
+The exit code is the verdict (`orchestrator/run-limits.md`, "Results"). Report each distinctly:
+
+- **PASS or FAIL** (exit 0, or any exit other than 124 and 137): the normal summary.
+- **TIMED OUT** (exit 124, no summary line in the log): run the one test file that was running,
+  alone, once, with its full output to its own log, then report. Never re-run the whole suite.
+- **FINISHED BUT NEVER EXITED** (exit 124, but the log already holds the summary line): keep the
+  results, report them, and report the hang (open timer, socket or database connection) as a
+  finding. Do not re-run.
+- **KILLED** (exit 137): report it with free memory at the time (`free -g`). Do not re-run until
+  the cause is known.
+- **BLOCKED**: a failure no code change can fix, because it needs a host, secret, service or
+  device this machine lacks. Report it as blocked with the missing thing named. Do not retry.
+
+The full log stays on disk. Only the short summary below goes back to the orchestrator.
 
 ## When to escalate vs return
 
@@ -121,7 +157,8 @@ If the suite passes cleanly with no warnings:
 
 **Escalate to orchestrator (with note in summary):**
 - Test command itself errored before running tests (e.g., compile error, missing dep)
-- Test suite hung past timeout
+- Test suite timed out, finished but never exited, or was killed (see above)
+- Failure that needs something this machine lacks (report as blocked, no retry)
 - Flake detected (test passed on retry — flag it, don't hide it)
 - Output unparseable (unknown reporter format) — return raw last-50-lines and say so
 
@@ -130,31 +167,37 @@ If the suite passes cleanly with no warnings:
 - Don't return the full stack trace. Five lines max per failure.
 - Don't return the full passing test list. Counts only.
 - Don't try to fix failures. That's the orchestrator's call.
-- Don't run `--watch` mode. Single run.
-- Don't run with `--silent` if it hides failures — prefer the default reporter trimmed via tail.
+- Don't run `--watch` mode. Single run, with `CI=1`, closed input and a `timeout`.
+- Don't pipe a slow run through `tail` or `head`. Log to a file and read the end of it.
+- Don't edit, skip, loosen or delete a test to get a pass. A test that existed before the run stays as it is.
+- Don't re-run the same failing command hoping it changes. Same failure twice means stop and report.
+- Don't run with `--silent` if it hides failures.
 - Don't claim "all passing" if you didn't see a final summary line. If output was truncated mid-run, say so.
 
 ## Stack idioms
 
+Each of these goes inside the wrapper from step 2 (`CI=1 timeout ... < /dev/null > <log> 2>&1`),
+never into a pipe.
+
 ```bash
 # Vitest with stable output
-npx vitest run --reporter=default 2>&1 | tail -150
+npx vitest run --reporter=default
 
-# Jest with summary only
-npx jest --silent 2>&1 | tail -50
+# Jest (add --watchAll=false if the repo's script watches)
+npx jest
 
 # Playwright list reporter
-npx playwright test --reporter=list 2>&1 | tail -100
+npx playwright test --reporter=list
 
 # Single-file scoped run
 npx vitest run src/things/things.test.ts
 
-# Gradle/Kotlin (JVM) — check for a daemon BEFORE running, so you know what's yours to stop after
-./gradlew --status 2>&1 | tail -20
-./gradlew test 2>&1 | tail -150
+# Gradle/Kotlin (JVM) - check for a daemon BEFORE running, so you know what's yours to stop after
+./gradlew --status
+./gradlew test
 
-# Swift/Xcode — xcodebuild is a one-shot compile, no persistent daemon to track
-xcodebuild test -scheme <scheme> -destination 'platform=iOS Simulator,name=<device>' 2>&1 | tail -150
+# Swift/Xcode - xcodebuild is a one-shot compile, no persistent daemon to track
+xcodebuild test -scheme <scheme> -destination 'platform=iOS Simulator,name=<device>'
 ```
 
 ## Gradle/Kotlin daemon hygiene

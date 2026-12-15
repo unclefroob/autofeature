@@ -37,17 +37,15 @@ users, so it already knows who they are — the session is *minted*, never typed
 
 **Web only, and deliberately.** For iOS and Android use `/autofeature:test`, which drives simulators.
 
-## $AUTOFEATURE_HOME
+Time limits, waits and retry caps follow `orchestrator/run-limits.md`.
 
-```bash
-# Files ship with the plugin — prefer its root; fall back to an explicit home or dev clone.
-for _d in "$AUTOFEATURE_HOME" "${CLAUDE_PLUGIN_ROOT}" "$HOME/dev/autofeature"; do
-  [ -n "$_d" ] && [ -d "$_d/adapted" ] && { AUTOFEATURE_HOME="$_d"; break; }
-done
-```
+## Plugin files
 
-If no candidate resolves (none contains `adapted/`), abort with:
-`AutoFeature methodology files not found. They ship with the plugin — reinstall it, or for a dev clone set AUTOFEATURE_HOME=/path/to/autofeature.`
+The plugin's files are in `${CLAUDE_PLUGIN_ROOT}`. That path is filled in when this command loads, so
+nothing has to be run to find it. A file read from that folder may still call it `$AUTOFEATURE_HOME`, or
+show an unfilled `CLAUDE_PLUGIN_ROOT` placeholder. Both mean the path above. Neither is a shell
+variable, so write the path out in any shell command that needs it.
+
 
 ---
 
@@ -57,12 +55,12 @@ Parse from the arguments (all optional):
 
 | Intent | Args | Default if absent |
 |--------|------|-------------------|
-| **Target** | `url: …` | Detect a running dev server (`vite`/`next`/`expo web` port); if none, offer to start it (note the PID — see Step 6) |
+| **Target** | `url: …` | Detect a running dev server (`vite`/`next`/`expo web` port); if none, offer to start it with the port check, process-group file and counted 2-minute wait in `feature-test.md` ("Starting and stopping what a step needs"; see Step 6) |
 | **Scope** | `whole`/`product`, `branch`, named flows, `manifest: <path>` | A manifest for this branch if one exists; else ask |
 | **Roles** | `roles: manager,employee` | Every role the seeder creates — read it, don't assume one |
 | **Seeding** | `seed` (re-seed first) | Use existing data; re-seed only if verification says the fixtures are gone |
 
-Then read `$AUTOFEATURE_HOME/adapted/browser-session.md` and check its three **preconditions** —
+Then read `${CLAUDE_PLUGIN_ROOT}/adapted/browser-session.md` and check its three **preconditions** —
 non-production target, fixture credentials only, no real person's password. A production URL stops
 here: say so, and offer to drive the user's own already-authenticated session (rung 5) instead.
 
@@ -73,7 +71,8 @@ Echo the target, scope and roles before driving, so the user can correct course.
 ## Step 2: Connect Chrome
 
 Load the tools in **one** call — `ToolSearch({ query: "select:mcp__claude-in-chrome__tabs_context_mcp,mcp__claude-in-chrome__navigate,mcp__claude-in-chrome__computer,mcp__claude-in-chrome__read_page,mcp__claude-in-chrome__find,mcp__claude-in-chrome__javascript_tool,mcp__claude-in-chrome__read_console_messages,mcp__claude-in-chrome__read_network_requests,mcp__claude-in-chrome__tabs_create_mcp,mcp__claude-in-chrome__tabs_close_mcp", max_results: 12 })` — then
-`tabs_context_mcp` to see what exists before creating anything.
+`tabs_context_mcp` (the same connection check `/autofeature:test` uses) to see what exists before
+creating anything.
 
 No browser connected → ask the user to open Chrome with the Claude extension. Do **not** degrade to
 desktop computer-use; it can't reach the page's JS, which is what the session ladder runs on.
@@ -96,7 +95,7 @@ Record the seed value. A report that names its seed is one somebody else can re-
 
 ## Step 4: Establish and verify a session per role
 
-Follow `$AUTOFEATURE_HOME/adapted/browser-session.md` — detection, then the highest rung the app
+Follow `${CLAUDE_PLUGIN_ROOT}/adapted/browser-session.md` — detection, then the highest rung the app
 supports, then **both** verification signals for every role: the API names the user you intended, and
 the DOM shows a marker that cannot render anonymously.
 
@@ -111,7 +110,7 @@ detection.
 
 ## Step 5: Derive the plan, drive, report
 
-Follow `$AUTOFEATURE_HOME/adapted/feature-test.md` for plan derivation (**Step 2**), the flow-walking
+Follow `${CLAUDE_PLUGIN_ROOT}/adapted/feature-test.md` for plan derivation (**Step 2**), the flow-walking
 discipline (**Step 3**, web section), evidence handling and the report format (**Step 4**) — with two
 changes this command owns:
 
@@ -133,9 +132,10 @@ reference it by path — never dump full logs into the report.
 Delete the data the run created before reporting; leftover fixtures poison the next run's assertions.
 Close every tab you opened, leave the user's own alone.
 
-If Step 1 started the dev server, stop it now (kill the PID you recorded) — per
-`feature-test.md` **Step 4.5**. Never stop a server that was already running before this run; that's
-the user's own session, not a fixture. Do this even on FAIL/BLOCKED.
+If Step 1 started the dev server, stop it now by reading `.autofeature/run-state/devserver.pgid`
+(a shell variable from an earlier call no longer exists) — per `feature-test.md` **Step 4.5**. No
+file means this run did not start it: never stop a server that was already running before this
+run; that's the user's own session, not a fixture. Do this even on FAIL/BLOCKED.
 
 Then per `feature-test.md` **Step 5**: offer to spin the top failures into
 `/autofeature [skip-product-review] fix: …` runs with repro + evidence attached. This command

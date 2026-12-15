@@ -22,20 +22,18 @@ allowed-tools:
   - TaskCreate
   - TaskUpdate
   - Monitor
-  - mcp__trello__get_card_details
-  - mcp__trello__get_card_checklists
-  - mcp__trello__add_comment_to_card
+  - mcp__trello__get_card
+  - mcp__trello__get_acceptance_criteria
+  - mcp__trello__get_checklist_items
+  - mcp__trello__add_comment
   - mcp__railway__check_railway_status
   - mcp__railway__list_projects
   - mcp__railway__list_services
   - mcp__railway__get_logs
   - mcp__railway__deploy
   - mcp__railway__list_variables
-  - mcp__netlify__list_sites
-  - mcp__netlify__get_site
-  - mcp__netlify__list_site_deploys
-  - mcp__netlify__get_site_deploy
-  - mcp__netlify__update_site
+  - mcp__netlify__netlify-project-services-reader
+  - mcp__netlify__netlify-deploy-services-reader
 ---
 
 # AutoFeature FullRun — With Deploy Verification
@@ -45,23 +43,20 @@ allowed-tools:
 Runs the **identical pipeline** as `autofeature.md` with three additions:
 
 1. **Step 2 Extension** — detect Netlify site and Railway service linked to this repo
-2. **Step 10.5** — wait for preview deploys, run E2E smoke against real URLs, update PR with preview links
+2. **Step 10.6** — wait for preview deploys, run E2E smoke against real URLs, update PR with preview links
 3. **Task 11** added to the pipeline task list
 
-**Base pipeline:** Read and execute ALL steps from `$AUTOFEATURE_HOME/.claude/commands/autofeature.md`. Then apply the additions below at the indicated injection points.
+**Base pipeline:** Read and execute ALL steps from `${CLAUDE_PLUGIN_ROOT}/.claude/commands/autofeature.md`. Then apply the additions below at the indicated injection points.
 
 ---
 
-## $AUTOFEATURE_HOME
+## Plugin files
 
-Same resolution as autofeature:
+The plugin's files are in `${CLAUDE_PLUGIN_ROOT}`. That path is filled in when this command loads, so
+nothing has to be run to find it. A file read from that folder may still call it `$AUTOFEATURE_HOME`, or
+show an unfilled `CLAUDE_PLUGIN_ROOT` placeholder. Both mean the path above. Neither is a shell
+variable, so write the path out in any shell command that needs it.
 
-```bash
-# Files ship with the plugin — prefer its root; fall back to an explicit home or dev clone.
-for _d in "$AUTOFEATURE_HOME" "${CLAUDE_PLUGIN_ROOT}" "$HOME/dev/autofeature"; do
-  [ -n "$_d" ] && [ -d "$_d/adapted" ] && { AUTOFEATURE_HOME="$_d"; break; }
-done
-```
 
 ---
 
@@ -88,10 +83,17 @@ ls _redirects public/_redirects 2>/dev/null
 cat package.json 2>/dev/null | grep -i netlify
 ```
 
-Then use the Netlify MCP to match this repo to a Netlify site:
-- List all Netlify sites via MCP
-- Match by `build_settings.repo_url` against `git remote get-url origin`
-- If match found: record `HAS_NETLIFY=true`, `NETLIFY_SITE_ID`, `NETLIFY_SITE_NAME`
+Match this repo to a Netlify project. The connector no longer returns a project's repository, so
+match on what it does return:
+- If `.netlify/state.json` exists, its `siteId` is the project. Read it with
+  `mcp__netlify__netlify-project-services-reader` (`operation: "get-project"`, `params: { siteId }`).
+- Otherwise call the same tool with `operation: "get-projects"` and
+  `params: { projectNameSearchValue: "<repo name, or the name the repo's notes give>" }`, and compare each
+  result's `name` and `urls.primarySiteUrl` with the repo name and any site URL in `netlify.toml`,
+  the README or CLAUDE.md.
+- One clear match: record it. Several or none: ask which project (CHECKPOINT) or record
+  `HAS_NETLIFY=false` and say why (AUTOMATED). Never guess between two.
+- If match found: record `HAS_NETLIFY=true`, `NETLIFY_SITE_ID` (the result's `id`), `NETLIFY_SITE_NAME` (its `name`)
 
 ### Railway Detection
 
@@ -120,14 +122,14 @@ RAILWAY_SERVICE_NAME = [name or "n/a"]
 ```
 
 **If neither Netlify nor Railway detected:**
-> ⚠️ No Netlify site or Railway service matched this repo. Step 10.5 will be skipped — this run will behave identically to standard `/autofeature`.
+> ⚠️ No Netlify site or Railway service matched this repo. Step 10.6 will be skipped — this run will behave identically to standard `/autofeature`.
 Continue normally.
 
 ---
 
 ## Injection 2: Task List Addition (Step 1)
 
-When creating the pipeline tasks via TaskCreate, add one additional task:
+When creating the pipeline tasks via TaskCreate (only if a task-list tool is available, see `autofeature.md` Step 1), add one additional task:
 
 ```
 Task 11: Deploy Verification → "Verifying preview deploys (Netlify + Railway)"
@@ -149,16 +151,20 @@ When constructing the PR body in Step 10, append a `## Preview` section as a pla
 - E2E smoke: pending
 ```
 
-This will be updated with real URLs after Step 10.5 completes.
+This will be updated with real URLs after Step 10.6 completes.
 
 ---
 
-## Step 10.5: Deploy Verification
+## Step 10.6: Deploy Verification
 
 **Runs after:** Step 10 (Ship — PR created, branch pushed)
 **Runs before:** Step 11 (Cleanup Checkpoint)
 
-Read and follow `$AUTOFEATURE_HOME/adapted/feature-deploy-verify.md`.
+(This is Step 10.6 so it does not clash with `autofeature.md` Step 10.5, which emits the Test Manifest. Do both: the manifest first, then this.)
+
+Every wait in this step (deploy to finish, preview URL to answer) is counted and has a deadline from `orchestrator/run-limits.md` section 2. Follow `${CLAUDE_PLUGIN_ROOT}/orchestrator/run-limits.md`.
+
+Read and follow `${CLAUDE_PLUGIN_ROOT}/adapted/feature-deploy-verify.md`.
 
 Pass it the following context:
 - `HAS_NETLIFY`, `NETLIFY_SITE_ID`, `NETLIFY_SITE_NAME`
@@ -166,7 +172,7 @@ Pass it the following context:
 - `HAS_E2E`, `E2E_TOOL`
 - Current branch name
 - PR number (from Step 10 output)
-- `AUTOFEATURE_HOME` path (for test-runner.md reference)
+- The plugin folder `${CLAUDE_PLUGIN_ROOT}` (for test-runner.md reference)
 
 ---
 
@@ -187,7 +193,7 @@ Deploy verification:
 
 Inherits all file references from `autofeature.md`, plus:
 
-### New Methodology (`$AUTOFEATURE_HOME/adapted/`)
+### New Methodology (`${CLAUDE_PLUGIN_ROOT}/adapted/`)
 
 | File | Purpose |
 |------|---------|

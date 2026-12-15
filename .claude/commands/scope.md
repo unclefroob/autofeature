@@ -18,17 +18,13 @@ allowed-tools:
 Runs the classification step of the autofeature pipeline on its own. No branch, no
 implementation, no ship — just a scope tier and the fan-out it implies.
 
-## $AUTOFEATURE_HOME
+## Plugin files
 
-```bash
-# Files ship with the plugin — prefer its root; fall back to an explicit home or dev clone.
-for _d in "$AUTOFEATURE_HOME" "${CLAUDE_PLUGIN_ROOT}" "$HOME/dev/autofeature"; do
-  [ -n "$_d" ] && [ -d "$_d/adapted" ] && { AUTOFEATURE_HOME="$_d"; break; }
-done
-```
+The plugin's files are in `${CLAUDE_PLUGIN_ROOT}`. That path is filled in when this command loads, so
+nothing has to be run to find it. A file read from that folder may still call it `$AUTOFEATURE_HOME`, or
+show an unfilled `CLAUDE_PLUGIN_ROOT` placeholder. Both mean the path above. Neither is a shell
+variable, so write the path out in any shell command that needs it.
 
-If `$AUTOFEATURE_HOME` doesn't exist, abort with:
-`AutoFeature methodology repo missing. Expected at $AUTOFEATURE_HOME.`
 
 ## Step 1: Parse input
 
@@ -66,10 +62,10 @@ in the output that classification is request-only (lower confidence).
 
 ## Step 3: Classify
 
-Read and follow `$AUTOFEATURE_HOME/orchestrator/scope-gate.md`. Apply its classification
+Read and follow `${CLAUDE_PLUGIN_ROOT}/orchestrator/scope-gate.md`. Apply its classification
 table and heuristics to `FEATURE_REQUEST` plus any context from Step 2.
 
-For the `cross-repo` tier, you may read `$AUTOFEATURE_HOME/orchestrator/cross-repo-detect.md`
+For the `cross-repo` tier, you may read `${CLAUDE_PLUGIN_ROOT}/orchestrator/cross-repo-detect.md`
 to confirm siblings actually exist — but do not create branches or modify anything.
 
 ## Step 4: Output

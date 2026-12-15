@@ -4,7 +4,7 @@ description: |
   Build an entire feature end-to-end from a single prompt.
   Pipeline: interrogate → scope-gate → plan → branch → implement (parallel specialists) → test → review → ship.
   Supports automated (fire-and-forget) and checkpoint (pause-and-approve) modes.
-  Stack: Node.js + Express + Mongoose + MongoDB, React, React Native (Expo or bare). Cross-repo coordination for paired *-api / *-mobile / *-desktop projects.
+  Stack: Node.js + Express + Mongoose + MongoDB, React, React Native (Expo or bare), Swift (iOS), Kotlin (Android). Cross-repo coordination for paired *-api / *-mobile / *-desktop projects.
   Invoke as: /autofeature [mode:] <feature description>
 allowed-tools:
   - Bash
@@ -21,9 +21,10 @@ allowed-tools:
   - TaskCreate
   - TaskUpdate
   - Monitor
-  - mcp__trello__get_card_details
-  - mcp__trello__get_card_checklists
-  - mcp__trello__add_comment_to_card
+  - mcp__trello__get_card
+  - mcp__trello__get_acceptance_criteria
+  - mcp__trello__get_checklist_items
+  - mcp__trello__add_comment
 ---
 
 # AutoFeature — End-to-End Feature Orchestrator
@@ -48,7 +49,7 @@ The one legitimate stop is a fact that cannot exist for anyone — a judgement, 
 
 Spawned agents and Workflow phases inherit the session model unless given an explicit `model:` — so on
 Opus the whole fan-out is Opus, the main cost driver. **Every spawn in this pipeline carries a
-`model:` per `$AUTOFEATURE_HOME/orchestrator/model-tiers.md`**. Floor is Sonnet. After the scope gate
+`model:` per `${CLAUDE_PLUGIN_ROOT}/orchestrator/model-tiers.md`**. Floor is Sonnet. After the scope gate
 the orchestrator writes a **Model Plan** into the Feature Brief (Step 3b): base tiers, raised to Opus
 only where an escalation rule fires (cross-repo, high-risk surface, destructive data change, unclear
 design) or an agent fails twice. Spawns read `model:` from that plan.
@@ -58,26 +59,20 @@ Skills and this orchestrator loop follow the session model, so for the cheapest 
 
 ---
 
-## $AUTOFEATURE_HOME
+## Plugin files
 
-All methodology + agent + orchestrator files live under one root. They **ship with the plugin**, so
-the commands resolve them from the plugin's own root (`$CLAUDE_PLUGIN_ROOT`, set automatically for an
-installed plugin); an explicit `$AUTOFEATURE_HOME` or a local dev clone also works:
+The plugin's files are in `${CLAUDE_PLUGIN_ROOT}`. That path is filled in when this command loads, so
+nothing has to be run to find it. A file read from that folder may still call it `$AUTOFEATURE_HOME`, or
+show an unfilled `CLAUDE_PLUGIN_ROOT` placeholder. Both mean the path above. Neither is a shell
+variable, so write the path out in any shell command that needs it.
 
-```bash
-# Files ship with the plugin — prefer its root; fall back to an explicit home or dev clone.
-for _d in "$AUTOFEATURE_HOME" "${CLAUDE_PLUGIN_ROOT}" "$HOME/dev/autofeature"; do
-  [ -n "$_d" ] && [ -d "$_d/adapted" ] && { AUTOFEATURE_HOME="$_d"; break; }
-done
-```
+Layout:
+- `${CLAUDE_PLUGIN_ROOT}/adapted/` — methodology files (interrogation, plan, investigate, review, ship, design check, devex check)
+- `${CLAUDE_PLUGIN_ROOT}/agents/` — specialist subagent prompts
+- `${CLAUDE_PLUGIN_ROOT}/orchestrator/` — scope-gate, cross-repo-detect, skill-wiring
+- `${CLAUDE_PLUGIN_ROOT}/source/` — gstack reference (do not edit)
 
-Resolved layout:
-- `$AUTOFEATURE_HOME/adapted/` — methodology files (interrogation, plan, investigate, review, ship, design check, devex check)
-- `$AUTOFEATURE_HOME/agents/` — specialist subagent prompts
-- `$AUTOFEATURE_HOME/orchestrator/` — scope-gate, cross-repo-detect, skill-wiring
-- `$AUTOFEATURE_HOME/source/` — gstack reference (do not edit)
-
-If no candidate resolves (none contains `adapted/`), abort with: `AutoFeature methodology files not found. They ship with the plugin — reinstall it, or for a dev clone set AUTOFEATURE_HOME=/path/to/autofeature.`
+If `${CLAUDE_PLUGIN_ROOT}/adapted/` cannot be read, stop with: `AutoFeature methodology files not found. They ship with the plugin, so reinstall it.`
 
 ---
 
@@ -107,6 +102,8 @@ If checkpoints exist from a previous autofeature run on this branch, show them:
 
 If resuming: read `.autofeature/checkpoints/[latest].md`, reconstruct context, and jump to the phase indicated in the checkpoint's `next_step` field. Also read `.autofeature/coordination.md` if present (for cross-repo runs) — siblings, branch names, ship order.
 
+**Read the counts back.** If the checkpoint has a `## Limits` block, read it and carry on from those numbers (fix attempts, review rounds, simplify rounds, fix rounds, agents started, last failure). Do not restart them at zero and do not trust any count remembered from before the resume or summary. A limit already reached stays reached: report it and wait (`orchestrator/run-limits.md` sections 3 and 4). This holds in AUTOMATED mode too.
+
 ---
 
 ## Step 0.5: Trello Card Detection (if URL present)
@@ -117,7 +114,7 @@ Look for `trello.com/c/` anywhere in the ARGUMENTS string.
 
 **If found:**
 
-Read and follow `$AUTOFEATURE_HOME/orchestrator/trello-scope.md`. That file handles:
+Read and follow `${CLAUDE_PLUGIN_ROOT}/orchestrator/trello-scope.md`. That file handles:
 - MCP availability check (graceful fallback if not connected)
 - Fetching card name, description, labels, checklists via `mcp__trello__*` tools
 - Generating a technical scope analysis
@@ -137,7 +134,7 @@ If `trello-scope.md` set `TRELLO_SCOPE_TIER`, skip the scope gate classification
 Not every request is a build. "Have a look into the iOS app and see how the styles are" wants a
 report, from a SwiftUI specialist, on Sonnet — not a Feature Brief and a branch.
 
-Read and follow `$AUTOFEATURE_HOME/orchestrator/task-router.md` with `FEATURE_REQUEST`. It classifies
+Read and follow `${CLAUDE_PLUGIN_ROOT}/orchestrator/task-router.md` with `FEATURE_REQUEST`. It classifies
 the intent, resolves the target repo, picks the route and model, and emits a Route Card.
 
 - **Route is the `/autofeature` pipeline** (`build`/`fix` with no more specific command) → continue to
@@ -176,9 +173,13 @@ Feature request = everything after `/autofeature` in the user's message.
 
 Only interrupt for a **User Challenge**: when implementation would need to fundamentally contradict the stated feature request.
 
-**Model tier:** scan the request for a `model:` override (`economy|balanced|quality` or `opus|sonnet`; `haiku` → `sonnet`); absent → BALANCED. Until the Model Plan exists (Step 3b), spawns use base tiers from `$AUTOFEATURE_HOME/orchestrator/model-tiers.md` (or the forced tier); after it, every spawn takes its `model:` from the plan.
+**Model tier:** scan the request for a `model:` override (`economy|balanced|quality` or `opus|sonnet`; `haiku` → `sonnet`); absent → BALANCED. Until the Model Plan exists (Step 3b), spawns use base tiers from `${CLAUDE_PLUGIN_ROOT}/orchestrator/model-tiers.md` (or the forced tier); after it, every spawn takes its `model:` from the plan.
 
-**Create pipeline tasks via TaskCreate:**
+**Create pipeline tasks via TaskCreate (optional):**
+
+The task list is a progress display only. Use it when a task-list tool (TaskCreate / TodoWrite) is
+available in this session. If neither exists, skip this whole block and carry on: nothing later in the
+pipeline depends on it, and "mark Task N completed" lines elsewhere mean nothing when there is no list.
 
 ```
 Task 1: Feature Interrogation        → "Interrogating feature requirements"
@@ -202,7 +203,7 @@ Set up `addBlockedBy` dependencies so each task blocks on the previous one.
 
 ## Step 2: Feature Interrogation
 
-Read and follow `$AUTOFEATURE_HOME/adapted/feature-interrogation.md`.
+Read and follow `${CLAUDE_PLUGIN_ROOT}/adapted/feature-interrogation.md`.
 
 **Goal:** Produce a Feature Brief at `.autofeature/designs/[slug]-[date].md`.
 
@@ -226,7 +227,7 @@ Agent({
   Find and return file paths (no excerpts unless load-bearing):
   1. Project conventions: .autofeature/patterns.md FIRST (the repo's coding canon — if present,
      return its path and its status line DRAFT/ACTIVE), then CLAUDE.md, README, lint config, formatter config, tsconfig
-  2. Tech stack signals: package.json deps that match (express|fastify|@nestjs|hapi|koa) | (react|react-native) | mongoose, ios/ folder, android/ folder
+  2. Tech stack signals: package.json deps that match (express|fastify|@nestjs|hapi|koa) | (react|react-native) | mongoose, ios/ folder, android/ folder, *.xcodeproj / *.xcworkspace / Package.swift (Swift), build.gradle(.kts) with Kotlin/Compose (Android)
   3. Test setup: test command from package.json, jest/vitest/playwright configs, existing test directories
   4. E2E setup: @playwright/test in deps, playwright.config files, e2e/ directories
   5. Existing code that might already partially solve this feature — grep terms from the feature request
@@ -243,7 +244,7 @@ Save the result to the Feature Brief under `## Context` and use it for downstrea
 ### 2b. Stack detection (record in brief)
 
 From the Explore result, record:
-- `STACK = NODE_BACKEND | REACT | REACT_NATIVE` (one or more)
+- `STACK = NODE_BACKEND | REACT | REACT_NATIVE | SWIFT_IOS | KOTLIN_ANDROID` (one or more)
 - `HAS_E2E = true | false`, `E2E_TOOL = playwright | cypress | none`
 - `TEST_CMD = [from package.json]`
 - `PATTERNS_FILE = .autofeature/patterns.md (+ DRAFT|ACTIVE) | none` — the repo coding canon
@@ -267,7 +268,7 @@ From the Explore result, record:
 
 ## Step 3: Scope Gate
 
-Read and follow `$AUTOFEATURE_HOME/orchestrator/scope-gate.md`.
+Read and follow `${CLAUDE_PLUGIN_ROOT}/orchestrator/scope-gate.md`.
 
 Classify into: `micro | single-layer | cross-stack | cross-repo`. Append the `## Scope` section to the Feature Brief.
 
@@ -281,7 +282,7 @@ The scope tier determines:
 
 ### 3b. Model Plan
 
-Read the **Escalation rules** in `$AUTOFEATURE_HOME/orchestrator/model-tiers.md`. Evaluate E1–E3
+Read the **Escalation rules** in `${CLAUDE_PLUGIN_ROOT}/orchestrator/model-tiers.md`. Evaluate E1–E3
 against the brief (`## Context`, `## Scope`, feature request) under the run's profile, and append the
 `## Model Plan` section to the Feature Brief in the format that file specifies — one row per task this
 run will spawn, each with its model and the rule (or `base`) that set it. E4 is evaluated later (after
@@ -300,7 +301,7 @@ On resume, reuse the plan already in the brief.
 
 If scope tier ∈ {`cross-repo`} OR the feature description mentions multiple surfaces:
 
-Read and follow `$AUTOFEATURE_HOME/orchestrator/cross-repo-detect.md`.
+Read and follow `${CLAUDE_PLUGIN_ROOT}/orchestrator/cross-repo-detect.md`.
 
 If siblings are found and selected:
 - Write `.autofeature/coordination.md` listing siblings, branch name, ship order
@@ -325,7 +326,7 @@ Mark Task 4 completed and proceed to Step 5 in those cases.
 
 **Otherwise:**
 
-Read and follow `$AUTOFEATURE_HOME/adapted/feature-product-review.md` in **`feature` mode**. Invoke
+Read and follow `${CLAUDE_PLUGIN_ROOT}/adapted/feature-product-review.md` in **`feature` mode**. Invoke
 the **Workflow** tool with the script it contains:
 
 ```
@@ -378,11 +379,13 @@ Agent({
   subagent_type: "Plan",
   model: "[Model Plan: Plan]", // opus if E1/E2/E3 fired, else sonnet — orchestrator/model-tiers.md
   prompt: "Read the Feature Brief at .autofeature/designs/[slug]-[date].md.
-  Also read $AUTOFEATURE_HOME/adapted/feature-plan.md for methodology.
+  Also read ${CLAUDE_PLUGIN_ROOT}/adapted/feature-plan.md for methodology.
 
   If the brief has a '## Product Review' section (pre-build gaps & flow issues), fold its in-scope
   🔴/🟡 gaps into the plan and note any deferred to fast-follow. These are product gaps to close,
   not engineering nits.
+
+  You cannot write files or ask the user anything. Return everything as text to the orchestrator.
 
   Produce the Implementation Plan section including:
   - Step 0: Scope Challenge
@@ -394,9 +397,16 @@ Agent({
   - Step 3d: Observability Checklist
   - Step 4: Performance Review
 
-  Append to the Feature Brief under '## Implementation Plan'. Return a 5-line summary of decisions made and any User Challenges surfaced."
+  Return the full plan as text, laid out as the '## Implementation Plan' section. Then a 5-line
+  summary of decisions made and any User Challenges surfaced, then a list headed 'Open questions' with
+  every question you would have asked the user (one per item, each with your recommended answer)."
 })
 ```
+
+The Plan agent can only read and reply. The orchestrator writes what it returns into the Feature Brief
+under `## Implementation Plan`, and puts the open questions to the user: in CHECKPOINT mode with
+AskUserQuestion, one per call; in AUTOMATED mode it answers each with the recommended answer and
+records it under the plan's assumptions, raising only a User Challenge to the user.
 
 **Model Plan:** if the summary reports a User Challenge that was resolved by changing the approach,
 rule **E4** fires — set the architects' `design` rows to `opus` before 5b.
@@ -406,7 +416,7 @@ rule **E4** fires — set the architects' `design` rows to `opus` before 5b.
 After the Plan subagent returns, fan out the architects in parallel based on STACK and scope tier:
 
 For each applicable architect, compose a spawn prompt:
-1. Read `$AUTOFEATURE_HOME/agents/<agent-name>.md`
+1. Read `${CLAUDE_PLUGIN_ROOT}/agents/<agent-name>.md`
 2. Append: feature brief path, mode=`design`, repo path
 3. If `PATTERNS_FILE` is set, append: `Patterns file: [path] ([status]) — its Canonical/Banned
    decisions override repo sampling; delegate to its canonical-helper registry; where silent, match the repo.`
@@ -419,8 +429,11 @@ For each applicable architect, compose a spawn prompt:
 | NODE_BACKEND only | single-layer | express-mongo-architect (+ mongo-data-modeler if schema work) |
 | REACT only | single-layer | react-architect |
 | REACT_NATIVE only | single-layer | react-native-architect |
+| SWIFT_IOS only | single-layer | swift-architect |
+| KOTLIN_ANDROID only | single-layer | kotlin-compose-architect |
 | NODE_BACKEND + (REACT or REACT_NATIVE) | cross-stack | both architects + mongo-data-modeler if schema |
-| Cross-repo | cross-repo | every applicable architect (one per repo) + mongo-data-modeler |
+| NODE_BACKEND + (SWIFT_IOS or KOTLIN_ANDROID) | cross-stack | both architects + mongo-data-modeler if schema |
+| Cross-repo | cross-repo | every applicable architect (one per repo, including swift-architect and kotlin-compose-architect) + mongo-data-modeler |
 
 Each architect appends its plan section to the Feature Brief.
 
@@ -431,7 +444,7 @@ For `cross-stack` (single repo): orchestrator reads each architect's section, id
 For `cross-repo`: spawn `api-contract-broker`:
 
 ```
-Read $AUTOFEATURE_HOME/agents/api-contract-broker.md
+Read ${CLAUDE_PLUGIN_ROOT}/agents/api-contract-broker.md
 Agent({
   description: "API contract reconciliation",
   subagent_type: "general-purpose",
@@ -506,9 +519,16 @@ For each architect that produced a design, spawn the same agent in `implement` m
 Agent({ description: "Backend impl", model: "sonnet", prompt: "[express-mongo-architect.md] + mode=implement + brief path + branch + PATTERNS_FILE line (if set)" })
 Agent({ description: "Web impl",     model: "sonnet", prompt: "[react-architect.md] + mode=implement + brief path + branch + PATTERNS_FILE line (if set)" })
 Agent({ description: "Mobile impl",  model: "sonnet", prompt: "[react-native-architect.md] + mode=implement + brief path + branch + PATTERNS_FILE line (if set)" })
+Agent({ description: "iOS impl",     model: "sonnet", prompt: "[swift-architect.md] + mode=implement + brief path + branch + PATTERNS_FILE line (if set)" })
+Agent({ description: "Android impl", model: "sonnet", prompt: "[kotlin-compose-architect.md] + mode=implement + brief path + branch + PATTERNS_FILE line (if set)" })
 ```
 
-Each implementer follows TDD per `feature-plan.md` (RED → verify RED → GREEN → verify GREEN → REFACTOR).
+Every implementer prompt also ends with: "Follow `${CLAUDE_PLUGIN_ROOT}/orchestrator/run-limits.md` for test, build and server commands."
+
+Each implementer works test-first where the repo has tests: write the failing test, run it and see it
+fail for the right reason (RED), write the least code that passes, run it and see it pass (GREEN),
+then clean up (REFACTOR). The unit test plan in the brief (from `feature-plan.md` Step 3) says which
+tests to write.
 
 For `micro` scope: orchestrator implements directly in main context — no fan-out (still honoring `PATTERNS_FILE` when set).
 
@@ -516,7 +536,7 @@ For `micro` scope: orchestrator implements directly in main context — no fan-o
 
 If STACK includes REACT and HAS_E2E=true (or user opted into installing Playwright):
 
-The react-architect writes a Playwright test for the golden path as part of its `implement` mode. See `feature-interrogation.md` for setup details.
+The react-architect writes a Playwright test for the golden path as part of its `implement` mode.
 
 For React Native, skip — manual platform testing is the verification.
 
@@ -546,8 +566,27 @@ scope: [tier]
 1. Full test suite run (test-runner)
 2. Pre-ship review (parallel + security-review + simplify)
 3. Ship
+
+## Limits
+- fix_attempts: 0 of 3 (none yet)
+- last_failure: none (same as previous attempt: no)
+- failed_hypotheses: 0 of 3
+- review_rounds: 0 of 2
+- simplify_rounds: 0 of 1
+- fix_rounds_this_run: 0 of 6
+- agents_started: [count so far] of 40
 EOF
 ```
+
+If an earlier checkpoint for this run already has a `## Limits` block (Step 7 is being run again
+after a resume), copy its numbers into the new file instead of the zeros above. The counts only
+ever go up within a run.
+
+The `## Limits` block is the on-disk record of the cycle counts. Its format and the caps are defined in
+`${CLAUDE_PLUGIN_ROOT}/orchestrator/run-limits.md` section 3. Steps 8d and 9c update it BEFORE each
+attempt (edit the lines in place; do not start a new file). Count every agent spawned (including
+fan-outs) into `agents_started` as it is started. If this run has no checkpoint file yet when a count
+is first needed, create one with this block.
 
 **CHECKPOINT:**
 > Implementation complete:
@@ -566,7 +605,7 @@ EOF
 ### 8a. Unit + integration tests via test-runner agent
 
 ```
-Read $AUTOFEATURE_HOME/agents/test-runner.md
+Read ${CLAUDE_PLUGIN_ROOT}/agents/test-runner.md
 Agent({
   description: "Run unit/integration suite",
   subagent_type: "general-purpose",
@@ -575,6 +614,7 @@ Agent({
 
   Job: Run the unit and integration test suite for repo at [pwd].
   Mode: unit (auto-detect command).
+  Follow ${CLAUDE_PLUGIN_ROOT}/orchestrator/run-limits.md for time limits, waits and retries.
   Return a structured summary."
 })
 ```
@@ -592,6 +632,7 @@ Agent({
 
   Job: Run the Playwright E2E suite for repo at [pwd].
   Mode: e2e.
+  Follow ${CLAUDE_PLUGIN_ROOT}/orchestrator/run-limits.md for time limits, waits and retries.
   Return a structured summary."
 })
 ```
@@ -602,14 +643,32 @@ For coordinated runs, run unit tests in EACH repo. Track results in `.autofeatur
 
 ### 8d. Failure handling
 
-If tests fail: invoke `$AUTOFEATURE_HOME/adapted/feature-investigate.md` before attempting a fix. Iron Law: no fix without root cause. Write a regression test that fails without the fix and passes with it. Re-run test-runner after fixing.
+If tests fail: invoke `${CLAUDE_PLUGIN_ROOT}/adapted/feature-investigate.md` before attempting a fix. Iron Law: no fix without root cause. Write a regression test that fails without the fix and passes with it. Re-run test-runner after fixing.
 
-If 3 hypotheses fail during debugging → Emergency Stop, escalate to user.
+**Limits (these hold in AUTOMATED mode too).** The caps, the same-failure-twice rule, the
+blocked-is-not-retried rule and the no-weakening-a-test rule are in
+`${CLAUDE_PLUGIN_ROOT}/orchestrator/run-limits.md` sections 3 and 4. Do not copy them from memory and do
+not count from memory: a long conversation gets summarised or resumed and the count is lost. The counts
+live in the `## Limits` block of the checkpoint file written in Step 7d.
+
+Before EVERY fix attempt, in this order:
+1. Read the `## Limits` block from the latest `.autofeature/checkpoints/*-impl.md`.
+2. If the cap for this cycle is already reached, or the new failure is the same test with the same
+   message as `last_failure` and nothing about the attempt is different, stop (run-limits section 4):
+   write state to the checkpoint, report what was tried and the last log lines, and wait for the user.
+3. If the failure cannot be fixed by a code change (a host, secret, service or device this machine
+   does not have), mark it BLOCKED in the checkpoint and report it. Do not retry it.
+4. Write the new count, `last_failure`, and one line on what is different this time into the
+   checkpoint. Only then start the attempt.
+
+Never skip, delete or loosen a test that existed before this run to get to green, unless changing that
+test was the request.
 
 **Failure escalation:** when a fix is handed back to a specialist (re-spawning the owning architect in
-`implement` mode with the failure evidence), follow the retry ladder in `orchestrator/model-tiers.md` —
-1st retry `sonnet`, 2nd retry `opus`, then Emergency Stop. Append each escalation to the Model Plan's
-**Escalations during run**.
+`implement` mode with the failure evidence), follow the retry ladder in `orchestrator/model-tiers.md`
+(it matches run-limits section 3): 1st retry `sonnet`, 2nd retry `opus`, then Emergency Stop. Append
+each escalation to the Model Plan's **Escalations during run**. Any brief that hands a fix to an agent
+that will run tests includes the line "follow `${CLAUDE_PLUGIN_ROOT}/orchestrator/run-limits.md`".
 
 **CHECKPOINT:**
 > Verification:
@@ -625,7 +684,7 @@ If 3 hypotheses fail during debugging → Emergency Stop, escalate to user.
 
 ## Step 9: Pre-Ship Review
 
-Read `$AUTOFEATURE_HOME/adapted/feature-review.md`.
+Read `${CLAUDE_PLUGIN_ROOT}/adapted/feature-review.md`.
 
 ### 9a. Parallel review fan-out
 
@@ -641,7 +700,7 @@ If frontend files changed, also launch:
 If API/CLI/SDK/docs changed, also launch:
 5. **DX pass** — reads `feature-devex-check.md`, reviews changed interface files
 
-Each agent reads `feature-review-checklist.md` + the changed files, returns structured findings (CRITICAL / INFO / TESTING) with `file:line` references.
+Each agent reads `feature-review-checklist.md` + the changed files, returns structured findings (CRITICAL / INFO / TESTING) with `file:line` references. Each brief also says: follow `${CLAUDE_PLUGIN_ROOT}/orchestrator/run-limits.md` (the review agents read code, but the Testing pass may run tests).
 
 ### 9b. security-review skill
 
@@ -670,7 +729,7 @@ Skill({ skill: "autofeature:patterns", args: "check" })
 
 Findings join the same triage queue (canon with `status: DRAFT` → triage as INFO/advisory). If the
 skill isn't available, spawn the check agent inline per the "Check procedure" in
-`$AUTOFEATURE_HOME/adapted/feature-patterns-audit.md` (`model: "sonnet"`). No `PATTERNS_FILE` →
+`${CLAUDE_PLUGIN_ROOT}/adapted/feature-patterns-audit.md` (`model: "sonnet"`). No `PATTERNS_FILE` →
 skip silently.
 
 ### 9c. Fix-First triage
@@ -683,19 +742,30 @@ Apply auto-fixes immediately. Batch ASK items into a single AskUserQuestion call
 
 After fixes: re-run test-runner.
 
+**Review rounds are capped** (`${CLAUDE_PLUGIN_ROOT}/orchestrator/run-limits.md` section 3: review, fix,
+re-test is 2 rounds; the whole run has 6 fix rounds). Before starting each round, read `## Limits` from
+the checkpoint, and write `review_rounds` and `fix_rounds_this_run` increased by one BEFORE applying
+the fixes. Failures from the re-test follow the Step 8d rules (same failure twice means stop, blocked
+is not retried, no weakening a test). When the cap is reached, list the findings still open, write the
+state to the checkpoint and stop. This holds in AUTOMATED mode too.
+
 ### 9d. simplify skill (skip for `micro` tier)
+
+Simplify runs once (`simplify_rounds` is 0 of 1). Write `simplify_rounds: 1 of 1` to the checkpoint
+before invoking it.
 
 ```
 Skill({ skill: "simplify", args: "" })
 ```
 
-If simplify makes changes, run test-runner once more.
+If simplify makes changes, run test-runner once more. If that run fails, do not start another
+simplify round: report it and stop (run-limits section 4).
 
 ---
 
 ## Step 10: Ship
 
-Read `$AUTOFEATURE_HOME/adapted/feature-ship.md`.
+Read `${CLAUDE_PLUGIN_ROOT}/adapted/feature-ship.md`.
 
 ### 10a. Single repo
 
@@ -717,10 +787,33 @@ Order matters because frontends depend on the API:
 
 ```
 1. Ship API repo first
-2. Wait for CI green on API repo (test-runner against the deployed branch if env exists; otherwise just confirm CI passes)
+2. Check the API pull request for checks, and wait for them only if it has any (see below)
 3. Ship CMS / website (any backend-adjacent web)
 4. Ship mobile / desktop last
 ```
+
+**Pull request checks.** Many repos have none, so first look:
+
+```bash
+PR=[API pull request number or URL]
+gh pr checks "$PR" 2>&1 | head -20
+```
+
+- **No checks reported** (the output says there are no checks): say "no pull request checks on [repo]" in the run notes and go straight to step 3. Do not wait.
+- **Checks exist:** wait for them with a counted loop and the pull-request-check deadline in `orchestrator/run-limits.md` section 2 (15 minutes). That is longer than a shell call may run in the foreground, so run this call with `run_in_background: true` and act when its finished notice arrives. Do not poll it. Set the variables again inside the same Bash call, since a variable from an earlier call is gone.
+
+```bash
+PR=[API pull request number or URL]
+STATE="STILL PENDING after 15 minutes"
+for i in $(seq 1 90); do
+  gh pr checks "$PR" 2>&1 | grep -qiE 'pending|queued|in_progress' || { STATE="FINISHED"; break; }
+  sleep 10
+done
+echo "checks: $STATE"
+gh pr checks "$PR" 2>&1 | head -30
+```
+
+  All passing: continue to step 3. Any failing, or still pending after the loop: stop, report the last 30 lines, and do not ship the other repos. This holds in AUTOMATED mode too (run-limits section 4).
 
 Update `.autofeature/coordination.md` per repo as each ships.
 
@@ -765,7 +858,7 @@ does not collide with `fullrun.md`'s added Task 11 / Deploy).
 **Skip only for `micro` tier** — unless the micro change is user-facing, in which case still emit a
 short manifest.
 
-Read `$AUTOFEATURE_HOME/adapted/feature-test-manifest.md` and write
+Read `${CLAUDE_PLUGIN_ROOT}/adapted/feature-test-manifest.md` and write
 `.autofeature/tests/[slug]-[date].md` from material **already gathered in this run** — do not start a
 fresh investigation:
 
@@ -812,6 +905,8 @@ Specialists used:
   - express-mongo-architect: [yes/no]
   - react-architect:         [yes/no]
   - react-native-architect:  [yes/no]
+  - swift-architect:         [yes/no]
+  - kotlin-compose-architect: [yes/no]
   - mongo-data-modeler:      [yes/no]
   - api-contract-broker:     [yes/no]
   - test-runner:             [yes — N runs]
@@ -834,14 +929,15 @@ Test Manifest:  .autofeature/tests/[slug]-[date].md   (run /autofeature:test to 
 Use AskUserQuestion with clear options:
 
 1. **Merge conflict** that can't be auto-resolved
-2. **Tests failing in new code** after one fix attempt
+2. **Tests failing in new code** after one fix attempt (the later caps and the stop rules are in `orchestrator/run-limits.md`; they hold in AUTOMATED mode)
 3. **Critical security issue** in review (missing auth, injection vector, etc.)
 4. **Ambiguous feature scope** — request could mean two different things
-5. **3 hypotheses tested during debugging** — time to escalate
+5. **3 hypotheses tested during debugging** — time to escalate (counted in the checkpoint `## Limits` block, not from memory)
 6. **User Challenge** — implementation requires contradicting the stated request
 7. **Sibling repo dirty** during cross-repo run — ask whether to proceed without it
 8. **Architect agent disagreement** unresolvable by api-contract-broker
 9. **Product gap challenge (pre-build)** — the Step 4.5 product review finds the feature *as requested* ships a broken core flow or a half-capability; confirm scope before building
+10. **Any limit in `orchestrator/run-limits.md` reached** — a cap, a deadline, the same failure twice, or a blocked test
 
 ---
 
@@ -849,7 +945,7 @@ Use AskUserQuestion with clear options:
 
 This orchestrator reads these at runtime. Edit them to change behavior.
 
-### Methodology (`$AUTOFEATURE_HOME/adapted/`)
+### Methodology (`${CLAUDE_PLUGIN_ROOT}/adapted/`)
 | File | Purpose |
 |------|---------|
 | `feature-interrogation.md` | Feature understanding |
@@ -864,18 +960,20 @@ This orchestrator reads these at runtime. Edit them to change behavior.
 | `feature-test-manifest.md` | Test Manifest format — emitted at Step 10.5 to document what was built (consumed by `/autofeature:test`) |
 | `feature-patterns-audit.md` | Repo coding canon — census methodology + patterns.md format; the pipeline reads `.autofeature/patterns.md` (Step 2a), passes it to specialists (5b/7b), checks the diff (9b2), writes back at ship (10a) |
 
-### Agents (`$AUTOFEATURE_HOME/agents/`)
+### Agents (`${CLAUDE_PLUGIN_ROOT}/agents/`)
 | File | Purpose |
 |------|---------|
 | `express-mongo-architect.md` | Backend (Express + Mongoose) design + impl |
 | `react-architect.md` | React web design + impl |
 | `react-native-architect.md` | React Native design + impl |
+| `swift-architect.md` | Swift / iOS design + impl |
+| `kotlin-compose-architect.md` | Kotlin / Jetpack Compose design + impl |
 | `mongo-data-modeler.md` | Schema, indexes, queries, migrations |
 | `api-contract-broker.md` | Cross-repo contract reconciliation |
 | `product-strategist.md` | CEO / PM / flow-walker product reviewer — pre-build gaps & broken flows |
 | `test-runner.md` | Test execution + summary |
 
-### Orchestrator helpers (`$AUTOFEATURE_HOME/orchestrator/`)
+### Orchestrator helpers (`${CLAUDE_PLUGIN_ROOT}/orchestrator/`)
 | File | Purpose |
 |------|---------|
 | `scope-gate.md` | Classify feature size before fan-out |
@@ -883,6 +981,7 @@ This orchestrator reads these at runtime. Edit them to change behavior.
 | `skill-wiring.md` | When to invoke Plan/Explore/security-review/simplify/frontend-design |
 | `trello-scope.md` | Fetch Trello card via MCP, generate technical scope, post comment |
 | `model-tiers.md` | Per-task model tier (cost/quality) — what `model:` each spawned agent gets |
+| `run-limits.md` | Time limits, waits, retry caps and the `## Limits` checkpoint block — every step that runs tests, builds or servers follows it |
 
-### Source (`$AUTOFEATURE_HOME/source/`)
+### Source (`${CLAUDE_PLUGIN_ROOT}/source/`)
 gstack reference baseline. Do not edit — diff against gstack updates instead.

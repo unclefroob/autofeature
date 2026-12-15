@@ -105,6 +105,9 @@ You do NOT own: visual design changes, content copywriting (flag to user), backe
 
 Follow TDD where testable (e.g., SEO components rendering correct meta tags can be tested with React Testing Library + vitest). For config files (`_redirects`, `netlify.toml`, `robots.txt`), verify by reading the output files after writing.
 
+Run tests and builds once, with a time limit, into a log, as `orchestrator/run-limits.md` says (the
+brief gives that file's full path). Run-once form only, never a watch mode.
+
 Return:
 
 ```markdown

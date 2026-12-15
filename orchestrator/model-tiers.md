@@ -80,6 +80,8 @@ When an agent's output fails its gate and the work is handed back to an agent fo
 returns incomplete/blocked on its assigned job, or a claim-verify agent's verdict is contradicted by the
 code. Record each escalation in the Model Plan (`E-fail: [task] → opus — [reason]`).
 
+This ladder is the same as the fix-attempt cap in `orchestrator/run-limits.md` section 3 (first try, one retry on Sonnet, one retry on Opus). The counts are kept in the checkpoint `## Limits` block, not from memory, and the same failure twice stops the ladder early (run-limits sections 3 and 4). Any brief to an agent that will run tests, builds or servers says "follow `orchestrator/run-limits.md`".
+
 ---
 
 ## Model Plan (written to the Feature Brief)

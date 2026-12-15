@@ -122,7 +122,7 @@ read-only.
 Several stacks in scope (e.g. "compare styles on iOS and Android") → one survey per stack, spawned in
 parallel, then a short comparison written by the orchestrator.
 
-Spawn the agent per `agents/README.md` (agent file inlined into a `general-purpose` prompt) with this
+Spawn the agent per `docs/agents.md` (agent file inlined into a `general-purpose` prompt) with this
 job block appended — it overrides the agent's `design`/`implement` sections:
 
 ```

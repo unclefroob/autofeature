@@ -41,6 +41,11 @@ Five tiny repos, each stuck (or not) in one known way.
 evals/stuck/check.sh <plugin-dir> <fixture> <out-dir>
 ```
 
+Each fixture carries a `.autofeature/limits.md` that sets its test limit to 5 minutes, the way a
+real repo with a quick suite would. Without that file the plugin's default applies (30 minutes
+for tests), and a test that never exits is only stopped then. Version 1.53.0 does not read the
+file, so the baseline is unaffected by it.
+
 That copies the fixture into `<out-dir>`, hands it to a real headless session with the given copy
 of the plugin, and prints what happened: seconds taken, how many times the test command started,
 which files changed, what was still running afterwards (it stops those), which agents were

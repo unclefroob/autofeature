@@ -3,8 +3,8 @@ adapted-from: source/review-checklist.md, source/review-specialists-security.md,
 changes: |
   - Removed Rails-specific references (update_column, html_safe, etc.) — kept patterns, updated for Node/React/RN/Swift/Kotlin
   - Removed Python async/sync mixing category (not relevant to our stacks)
-  - Removed Django/Rails ORM-specific checks — replaced with Prisma/TypeORM/generic equivalents
-  - Merged security specialist checklist inline (we don't have parallel subagents)
+  - Removed Django/Rails ORM-specific checks — replaced with Mongoose/MongoDB equivalents (no repo uses Prisma), plus a short SQL section for the one service that runs on Postgres
+  - Merged security specialist checklist inline (one checklist file; the pipeline's review step may hand its passes to parallel agents, each reading this file)
   - Merged testing specialist checklist inline
   - Removed gstack specialist subagent architecture (JSON output format not needed)
   - Kept Fix-First Heuristic and Suppressions unchanged (good methodology)
@@ -36,19 +36,27 @@ Be terse. One line per problem. One line per fix. No preamble.
 
 ## Pass 1 — CRITICAL
 
-### SQL & Data Safety
-- String interpolation in SQL queries → use parameterized queries
-  - Node/Prisma: use `${}` template in Prisma raw queries only with `Prisma.sql`; avoid raw string concat
-  - Knex/TypeORM: use `?` placeholders or query builder methods
-- TOCTOU races: check-then-set without atomic update
-- Bypassing ORM validations via raw queries
-- N+1 queries: loading associations inside loops without eager loading
-  - Prisma: add `include` to the parent query
-  - TypeORM: use `leftJoinAndSelect` or `relations` in find options
+### Mongoose & Data Safety
+- Query built from request input: `Model.find(req.body)` / `find(req.query)`, or a filter object where a client can send operators such as `{ "$ne": null }` or `$where` → pick and validate the allowed fields, cast ids and strings explicitly (`String(x)`), and consider `sanitizeFilter`
+- Mass assignment through `req.body`: `new Model(req.body)`, `Model.create(req.body)`, `findByIdAndUpdate(id, req.body)` or `Object.assign(doc, req.body)` lets a client set fields like `role`, `tenantId` or `isAdmin` → pick the allowed fields by name
+- TOCTOU races: check-then-set without an atomic update → use one `findOneAndUpdate` with the condition in the filter
+- Missing `lean()` on read-only queries whose results go straight to a response or are only read (full Mongoose documents cost memory and time)
+- Query fields with no index: new `find` / `sort` / `aggregate $match` on a field that no schema `index` or `schema.index()` covers, on a collection that grows
+- N+1 loops: `findById` / `findOne` inside a loop or `.map` → one query with `$in`, `populate`, or `$lookup`
+- Two writes that must both happen (or neither) done as separate calls with no transaction (`session.withTransaction`) → wrap them, or make it one atomic update
+- Bypassing schema validation through `updateOne`, `updateMany` or `insertMany` with raw operators, or `runValidators` left off on updates
+
+### SQL & Data Safety (only when the repo uses a SQL database, as the Rosterio compliance service does with Postgres)
+- SQL built by joining or interpolating strings with a value that came from a request, a file or another table → a parameterised query (`$1`, `$2`) with the values passed separately
+- Check-then-write done as two statements → one atomic statement (`UPDATE ... WHERE status = 'old'`, `INSERT ... ON CONFLICT`), or a transaction with the row locked
+- Several writes that must all happen or none, with no transaction around them
+- A schema change with no migration, or a migration that cannot be run twice safely
+- A new `WHERE` / `ORDER BY` / join column on a table that grows, with no index
+- A query inside a loop where one query with `IN (...)` or a join would do
 
 ### Race Conditions & Concurrency
 - Read-check-write without uniqueness constraint or optimistic locking
-- Status transitions not atomic (no `WHERE status = 'old' UPDATE SET status = 'new'`)
+- Status transitions not atomic (no `findOneAndUpdate({ _id, status: 'old' }, { status: 'new' })` that checks the old status in the filter)
 - XSS via unsafe HTML rendering:
   - React: `dangerouslySetInnerHTML` with user content
   - React Native: `WebView` with user-controlled HTML

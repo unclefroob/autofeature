@@ -23,13 +23,17 @@ Eng manager-mode technical plan. Lock in architecture, data flow, edge cases, an
 
 **Mode behavior:**
 - **Automated:** Apply the 6 decision principles (completeness, boil lakes, pragmatic, DRY, explicit, bias to action). Surface only genuine "User Challenges" to the user.
-- **Checkpoint:** Use AskUserQuestion for every issue found. One issue per call.
+- **Checkpoint:** every issue found goes to the user as a question, one issue per question.
+
+**Who asks.** When this methodology runs inside the built-in `Plan` agent (as `autofeature.md` Step 5a does), that agent cannot ask the user anything and cannot write files. It returns the plan and an "Open questions" list (each with a recommended answer) as text. The orchestrator writes the plan into the Feature Brief and puts the questions to the user with AskUserQuestion, one per call. Wherever this file says "ask", "AskUserQuestion" or "Stop", read it that way when running as the Plan agent; when the orchestrator itself runs this file, it asks directly.
 
 ---
 
 ## Before You Start
 
 Read the Feature Brief from `.autofeature/designs/[slug]-[date].md`. This is the source of truth for the problem statement, constraints, and chosen approach.
+
+The unit test plan below assumes tests are written first where the repo has tests: failing test, see it fail (RED), least code to pass (GREEN), then clean up (REFACTOR). Test and build commands named in this plan are run under `orchestrator/run-limits.md`.
 
 ---
 
@@ -55,7 +59,7 @@ Answer these questions before any architecture review:
 5. **Unit testability check:**
    Will new code be unit testable as written? If a module mixes I/O with logic, flag it — extract the logic into pure functions before implementation.
 
-If complexity check triggers: recommend scope reduction. In checkpoint mode, ask via AskUserQuestion.
+If complexity check triggers: recommend scope reduction. In checkpoint mode, raise it as an open question (see "Who asks" above).
 
 ---
 
@@ -102,7 +106,7 @@ Evaluate the proposed implementation approach:
 - Main thread — UI updates on Main dispatcher?
 - ViewModel — is business logic in ViewModel, not Activity/Fragment?
 
-**Stop (checkpoint mode):** For each issue, use AskUserQuestion. One issue per call. Present options + recommendation + why.
+**Stop (checkpoint mode):** For each issue, raise one open question (see "Who asks" above). Present options + recommendation + why.
 
 **Automated mode:** Apply decision principles. Flag as User Challenge if the feature's architecture needs to fundamentally change.
 
@@ -118,7 +122,7 @@ Evaluate the planned implementation approach:
 - **Module size:** Any new module planned to be >300 lines? (identify split points)
 - **Explicit over clever:** If there's a simple way and a clever way, pick the simple way
 
-**Stop (checkpoint mode):** One issue per AskUserQuestion.
+**Stop (checkpoint mode):** One open question per issue (see "Who asks" above).
 **Automated mode:** Apply decision principles silently.
 
 ---
@@ -274,5 +278,5 @@ At the end of the review, produce a concrete implementation plan:
 - [codepath]: [how it fails] → [test coverage: yes/no] → [error handling: yes/no]
 ```
 
-In **checkpoint mode**: present the plan and ask for approval before proceeding to implementation.
+In **checkpoint mode**: the orchestrator presents the plan and asks for approval before proceeding to implementation.
 In **automated mode**: proceed directly to branch creation and implementation.
