@@ -198,43 +198,24 @@ is almost never the most valuable. Order of work is:
 **"The API is not deployed" is NEVER a reason to skip step 1.** Run one locally.
 It takes about two minutes and every repo already has what it needs:
 
-Start it in two separate Bash calls, each with `run_in_background: true`, and each beginning with `cd <API repo path> &&` because both run from the API repo. Each call is a fresh shell, so nothing set in one reaches the other. First check ports 27077 and 3100: a Mongo or API already there is reused, never started on top of.
-
-Call 1, the in-memory Mongo (`mongodb-memory-server` is already a dependency). It listens on :27077 and prints `MONGO_READY`:
+Start it with the shipped script, which owns the ports, the settings and the waiting, so none of them are written out by hand anywhere else:
 
 ```bash
-node .dev-mongo.mjs
+af-ritchies-stack up --api-only [--feature <slug>]   # add web: drop --api-only
 ```
 
-Call 2, the API. `.env.local` supplies the mandatory JWT secrets, so it is sourced in this same call. Every setting sits on the command itself, with no comments between the continued lines (a comment after a backslash breaks the line, and the settings after it never reach the API):
+It finds the repos next to the current one (or under `--root DIR`), starts the in-memory Mongo (:27077) and the API (:3100) in the background with output in `.autofeature/logs/` in the API repo, and waits for each port with a 2-minute deadline from `orchestrator/run-limits.md` section 2. A port that already answers is reused and never started on top of, and one line per piece says started, reused or FAILED with the log path. On a failure it stops what it started and exits non-zero: read the last 30 lines of that log and report, do not wait on. Pass `timeout: 600000` on the call.
 
-```bash
-set -a; . ./.env.local; set +a
-PORT=3100 \
-MONGODB_URI=mongodb://127.0.0.1:27077/ritchies \
-CATALOG_SYNC_ON_BOOT=on \
-<FEATURE>_SEED_ON_BOOT=on \
-LEVEL_USERS_SEED_ON_BOOT=on \
-SEED_LEVEL_PASSWORD=local1234 \
-npx tsx src/index.ts
-```
+Why the settings are what they are (they live in the script): `CATALOG_SYNC_ON_BOOT` publishes any NEW capability key, `--feature <slug>` turns on `<SLUG>_SEED_ON_BOOT` to seed the feature's own fixtures, and `LEVEL_USERS_SEED_ON_BOOT` with `SEED_LEVEL_PASSWORD` creates the level accounts. The mandatory JWT secrets come from the API repo's `.env.local`, or throwaway values when there is none.
 
-`CATALOG_SYNC_ON_BOOT` publishes any NEW capability key, `<FEATURE>_SEED_ON_BOOT` seeds the feature's own fixtures, and `LEVEL_USERS_SEED_ON_BOOT` with `SEED_LEVEL_PASSWORD` creates the level accounts.
-
-Then wait for it with a counted loop (pass `timeout: 600000` on the call), per `orchestrator/run-limits.md` section 2 (local server ready: 2 minutes). If the deadline passes, read the last 30 lines of the API's output, stop what you started and report. Do not wait on.
-
-```bash
-for i in $(seq 1 60); do curl -s -m 2 -o /dev/null http://127.0.0.1:3100/ && { echo READY; break; }; [ "$i" = 60 ] && echo "NOT READY after 60 checks"; sleep 2; done
-```
-
-When verification is finished, stop both background tasks you started (the API and the Mongo) with `TaskStop`, then check that ports 3100 and 27077 no longer answer. Leave alone anything that was already running before this step.
+When verification is finished, run `af-ritchies-stack down`. It stops only what this run started, never a Mongo or API that was already running, and reports each port as closed. `af-ritchies-stack status` shows what is answering.
 
 Accounts are `11111111`…`77777777` / `local1234`. Point each client at it:
 - **Android:** `./gradlew :app:assembleDebug -PapiBaseUrl=http://10.0.2.2:3100` (a slow command, run per "Per repo" below; emulator boot has a 5-minute deadline from `orchestrator/run-limits.md` section 2, and the emulator you start is stopped when you finish)
 - **iOS:** launch argument `-api_base_url http://127.0.0.1:3100` — `APIConfig`
   reads that UserDefaults key first, so NO rebuild is needed, and the simulator
   reaches the host's localhost directly. DEBUG accepts plain http.
-- **Web:** point vite at it and drive with Chrome DevTools MCP.
+- **Web:** run `af-ritchies-stack up` without `--api-only`, which also starts the vite dev server on :5174 pointed at the local API, and drive it with Chrome DevTools MCP.
 
 **A NEW CAPABILITY KEY MAKES ITS OWN FEATURE INVISIBLE UNTIL `catalog:sync` RUNS.**
 So a missing tile is ambiguous. Resolve it by reading `GET /api/me/permissions`

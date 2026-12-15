@@ -44,8 +44,13 @@ Four things choose a model. Each one must name it.
 2. **Built-in agents (`Explore`, `Plan`, `general-purpose`).** They have no header of ours, so
    **every call names `model:`**. A call without it is a bug. (The pipeline's own **Plan** task is
    run by the registered `planner` agent, not the built-in `Plan`.)
-3. **Workflow scripts.** Every `agent()` call names `model` or a registered agent (`agentType:
-   "autofeature:<agent>"`).
+3. **Workflow scripts.** The scripts ship in `workflow-scripts/` and a command runs one by path. Every
+   `agent()` call in them names `model`, and names a registered agent (`agentType:
+   "autofeature:<agent>"`) wherever one fits.
+   - A workflow always reports back through a finished notice, never as the tool's own result.
+     So whatever the command does after the workflow runs on the session's model (item 4). That
+     is why each script builds the finished report itself and returns it as `report`: the step
+     after it only saves and prints, and makes no judgement of its own.
 4. **The command's own main loop**, and the Skills it runs in-conversation (`security-review`,
    `simplify`, `frontend-design`, the `seo` skills, `ios-simulator`). Each command header names its
    model (table below). The header holds for every step of the turn the command was typed in. It is

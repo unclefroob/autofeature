@@ -134,60 +134,44 @@ added to it. A mapping built on top of a red suite cannot be told from a mapping
 that broke it.
 
 ```bash
-CWD=$(pwd); PARENT=$(dirname "$CWD")
-for c in "$CWD" "$PARENT/rosterio-compliance-service" "$CWD/rosterio-compliance-service"; do
-  [ -f "$c/db/schema.sql" ] && [ -d "$c/src/awards" ] && { SVC="$c"; break; }
-done
-[ -z "$SVC" ] && { echo "Run from rosterio-compliance-service or its parent."; exit 1; }
-cd "$SVC"
-source scripts/lib/psql.sh
-pwd    # the service path; write it into the state file, the rest of the run needs it
+cd "$(af-award-db path)" && pwd   # the service path; write it into the state file
+af-award-db which                 # the database the local steps will use
 ```
 
-**Every Bash call is a fresh shell.** `SVC`, anything `export`ed and anything
-`source`d in this call is gone by the next one; only the working directory carries over. So no later step
-may lean on what an earlier step set up. **Every Bash call that touches a database starts with this line,
-written out in full each time:**
+**Every step that touches a database goes through `af-award-db`**, a script the plugin puts on the path:
+`af-award-db local -c '<commands>'` (or `af-award-db local -- <one command>`) for the local database,
+and `af-award-db prod ...` only in Step 9.5. It changes to the service folder, loads `.env`, prints which
+database it is about to use (host only, never the password), refuses with a `STOP:` line if that is not
+the database asked for, and makes `psql_query "<sql>"`, `apply_sql <file>` and `npm run ...` work inside
+the call. Each Bash call is a fresh shell, so nothing set up in one call survives to the next; this is
+what makes every call say where it is pointed instead of trusting an earlier one.
 
-```bash
-cd "<service path from above>" && source scripts/lib/psql.sh    # local database
-```
-
-and an `npm run` script that needs `DATABASE_URL` or the rest of `.env` loads it in the same call
-(`set -a; . ./.env; set +a`, then the script). Step 9.5 has its own, stricter line for the deployed
-database.
-
-**There is deliberately no `psql` binary assumed on this machine.** `scripts/lib/psql.sh` is the
-service's own answer — it routes every query through a throwaway container (or the host network, once
-`DATABASE_URL` points at a deployed database) instead of requiring a system install. Use its
-`psql_query "<sql>"` for a read and `apply_sql "<path>"` for a file, everywhere in this pipeline — a bare
-`psql` invocation will not exist to run.
+There is deliberately no system `psql` here. `psql_query` and `apply_sql` come from the service's
+`scripts/lib/psql.sh`, which routes through a throwaway container; a bare `psql` will not exist to run.
+The `sql` blocks below are run as `af-award-db local -- psql_query "<the sql>"`.
 
 Then, in order, stopping on the first failure:
 
 1. `git status --porcelain` is clean, or the user confirms the working tree.
 2. Database up and loaded. Check it directly rather than via the service's
    `/health`, because nothing says the service is running during a mapping:
-   `psql_query "SELECT count(*) FROM fwc_penalty"` returning thousands of rows
-   means loaded. Otherwise `npm run db:up && npm run db:load`, then
-   `npm run award:load && npm run nes:load && npm run rules:load` — and note that
-   none of those `npm run` scripts source `.env` on their own (there is no
-   dotenv here); load it in the same Bash call as the script
-   (`set -a; . ./.env; set +a; npm run db:up && ...`), because an `export` from an
-   earlier call is gone, and `DATABASE_URL is not set` is the result.
+   `af-award-db local -- psql_query "SELECT count(*) FROM fwc_penalty"` returning thousands of rows
+   means loaded. Otherwise `af-award-db local -c 'npm run db:up && npm run db:load && npm run award:load
+   && npm run nes:load && npm run rules:load'`. None of those scripts load `.env` on their own (there is
+   no dotenv here); `af-award-db` loads it in the same call.
 3. `npm run verify` passes.
 4. `npm test` passes. Record the test count in the state file. It is the baseline
    the final run is compared against. Follow `orchestrator/run-limits.md`
-   for every test, build and load command in this pipeline (a time limit, output
-   to a log under `.autofeature/logs/`, no `tail`, and `timeout: 600000` or
-   `run_in_background: true` on the Bash call):
+   for every test, build and load command in this pipeline: each one goes through
+   `af-run`, which sets the time limit, keeps the log under `.autofeature/logs/`
+   and prints the end of it with one verdict line. Give the Bash call
+   `timeout: 600000` or `run_in_background: true`:
 
    ```bash
-   mkdir -p .autofeature/logs; git check-ignore -q .autofeature/logs || printf '.autofeature/logs/\n.autofeature/run-state/\n' >> "$(git rev-parse --git-path info/exclude)"
-   CI=1 timeout --signal=TERM --kill-after=15 30m npm test < /dev/null > .autofeature/logs/baseline-test.log 2>&1; echo "exit=$?"
+   af-run --kind tests --log .autofeature/logs/baseline-test.log -- npm test
    ```
 
-   Read the end of the log afterwards. `exit=0` is a pass.
+   `af-run: PASSED` is a pass. Any other verdict is handled as `orchestrator/run-limits.md` says.
 
 4b. **Snapshot every award already mapped**, and commit the result before a line
    of the new award is written:
@@ -219,8 +203,8 @@ Then, in order, stopping on the first failure:
    in the state file the first time, or reconstruct the real baseline:
 
    ```bash
-   git worktree add --detach /tmp/pre "<commit before the last mapping began>"
-   psql_query "CREATE DATABASE award_baseline"          # a second, isolated database
+   git worktree add --detach ../award-pre-mapping "<commit before the last mapping began>"
+   af-award-db local -- psql_query "CREATE DATABASE award_baseline"   # a second, isolated database
    # in the worktree, with DATABASE_URL pointing at award_baseline
    # (set it in the SAME Bash call as each npm run below, it does not carry over):
    #   npm run db:schema && npm run db:load && npm run award:load \
@@ -238,12 +222,12 @@ Then, in order, stopping on the first failure:
    invisible to a suite of a thousand passing tests.
 5. The award exists in the extract:
    ```bash
-   psql_query "SELECT award_code, name, version_number FROM fwc_award WHERE award_code = '<CODE>'"
+   af-award-db local -- psql_query "SELECT award_code, name, version_number FROM fwc_award WHERE award_code = '<CODE>'"
    ```
    No row means the code is wrong or the workbooks are stale. Stop.
 6. Nothing is already mapped:
    ```bash
-   psql_query "SELECT count(*) FROM rule_clause_group WHERE instrument_id = '<CODE>'"
+   af-award-db local -- psql_query "SELECT count(*) FROM rule_clause_group WHERE instrument_id = '<CODE>'"
    ```
    Non-zero means this is a re-run. Switch to `resume` semantics rather than
    deleting anything.
@@ -378,11 +362,36 @@ Walk **every** clause and sub-clause in the enumeration and assign each one:
 | `evidence` | an obligation the employer must DO rather than pay, so an evidence contract |
 | `open_reading` | genuinely ambiguous, so a per-employer interpretation setting |
 
-Fan this out with `Agent` over clause families rather than doing it in one
-context. One agent per family, each given `rule-tables.md`, the fetched text for
-its clauses, and the Step 3 shape. Model per `orchestrator/model-tiers.md`, with
-this step pinned to **opus**, because it is the judgement the whole run rests on
-and it is where the closed vocabularies get respected or quietly bent.
+Fan this out over clause families rather than doing it in one context. One
+agent per family, each given `rule-tables.md`, the fetched text for its clauses,
+and the Step 3 shape. Model per `orchestrator/model-tiers.md`, with this step
+pinned to **opus**, because it is the judgement the whole run rests on and it is
+where the closed vocabularies get respected or quietly bent.
+
+The fan-out is a shipped workflow, so the check that every clause came back is
+done in code rather than asked for in a prompt and trusted. First write the
+families from `src/awards/<CODE>/enumeration.ts`: every clause and every
+sub-clause id, each in exactly one family (one family per top-level clause or
+schedule, or a few small neighbours together), as
+`.autofeature/awards/<CODE>/triage-families.json` in the service:
+`[{ "name": "cl 15-16", "clauses": ["15", "15.1", ...] }]`. Check that the ids
+across all families, concatenated, are the enumeration's full list. Then read
+that file and pass its content inside `args`, which is a JSON object, not a
+string (the script cannot read files):
+
+```
+Workflow({ scriptPath: "${CLAUDE_PLUGIN_ROOT}/workflow-scripts/award-map-clauses.js", args: { award: "<CODE>", service: "<service path>", ruleTables: "${CLAUDE_PLUGIN_ROOT}/awards/rule-tables.md", textFile: "<service path>/data/raw/award-text-<CODE>.json", shapeFile: "<service path>/.autofeature/awards/<CODE>-map.md", families: <the array from triage-families.json> } })
+```
+
+Each family agent runs on opus with a schema whose value is one of the six
+above, and the script then checks that every expected clause came back exactly
+once. It returns `unverdicted`, `unexpected`, `duplicates`, `lostFamilies`,
+`cutByLimit`, `counts`, the `triage` table, the `sharedCodeDefects` list and a
+finished `report` with anything missing listed first. **If `unverdicted`,
+`lostFamilies` or `cutByLimit` is not empty, stop**: re-run those families
+before presenting anything, because a clause with no value is one the ledger
+will never know about. When it finishes, save the `report` into the state file
+and present it; do not rebuild it.
 
 Every entry cites its clause and quotes the sentence it turns on.
 
@@ -596,14 +605,13 @@ review pack rather than blocking on their own.
 ## Step 8: Closure run and review pack — HARD CHECKPOINT
 
 ```bash
-mkdir -p .autofeature/logs; CI=1 timeout --signal=TERM --kill-after=15 30m bash -c \
+af-run --kind tests --log .autofeature/logs/step8-closure.log -- bash -c \
   'npm run rules:load && npm run verify && npm run closure -- <CODE> \
-  && npm run closure -- MA000004 && npm test && npm run typecheck' \
-  < /dev/null > .autofeature/logs/step8-closure.log 2>&1; echo "exit=$?"
+  && npm run closure -- MA000004 && npm test && npm run typecheck'
 ```
 
-Read the end of the log afterwards, and handle `exit=124` or `exit=137` as `orchestrator/run-limits.md`
-says. Run it with `timeout: 600000`, or in the background if it is likely to take longer.
+Handle any verdict other than `af-run: PASSED` as `orchestrator/run-limits.md` says. Run it with
+`timeout: 600000`, or in the background if it is likely to take longer.
 
 Every axis zero, retail still accounted, the suite green and no fewer tests than
 the Step 0 baseline. **Anything else is not done**, and the report says which
@@ -808,45 +816,24 @@ staging tier — that's a real infra decision (a second Cloud SQL instance, a
 second Cloud Run service) for the user to make separately, not something this
 command provisions on its own.
 
-**Open the connection once.** Check that port 55433 is free first (`ss -ltn | grep ':55433 '`
-printing nothing). If something is already listening, report it and stop rather than start a second
-proxy on top of it. Then start the proxy as its own Bash call with `run_in_background: true`, not with a
-trailing `&`, so it is not tied to one call's shell:
+**Open the connection once**, as its own Bash call with `timeout: 600000`:
 
 ```bash
-# From docs/deploy.md. Requires gcloud auth and access to the `rosterio` project.
-cloud-sql-proxy --token "$(gcloud auth print-access-token)" \
-  --port 55433 rosterio:australia-southeast1:rosterio-award
+af-award-db proxy up      # needs gcloud auth and access to the rosterio project
 ```
 
-Wait for the port with a counted loop (about 2 minutes, `orchestrator/run-limits.md` section 2), not an
-open-ended one: `for i in $(seq 1 60); do (echo > /dev/tcp/127.0.0.1/55433) 2>/dev/null && { echo READY; break; }; [ "$i" = 60 ] && echo "NOT READY after 60 checks"; sleep 2; done`
-(pass `timeout: 600000` on the call).
-If it never opens, report that and stop. Stop the proxy yourself when this step is finished.
+It refuses if something else is already listening on 127.0.0.1:55433 (report that, do not start a second
+proxy on top of it), starts the proxy the way `docs/deploy.md` does, and waits at most two minutes for
+the port, printing READY or the end of the proxy's log. If it never opens, report that and stop.
+`af-award-db proxy down` stops it when this step is finished.
 
-**Then, every Bash call in this step that touches the database begins with this block, written out in
-full each time.** The proxy outlives the call, but `DATABASE_URL` does not, and a call that runs without
-it falls back to the LOCAL database and reports on that. That is how production once came to be reported
-as verified from local data. The block sets the address inside the call, prints which host it is about to
-use (the host only, never the password), and stops the call if it is not the proxy:
-
-```bash
-cd "<service path>" || exit 1
-set -a; [ -f .env ] && . ./.env; set +a      # first, so the line below wins over any local DATABASE_URL
-PW=$(gcloud secrets versions access latest --secret=compliance-database-url --project=rosterio \
-  | sed -E 's#.*://award:([^@]*)@.*#\1#')
-[ -n "$PW" ] || { echo "STOP: could not read the production secret"; exit 1; }
-export DATABASE_URL="postgresql://award:${PW}@127.0.0.1:55433/award"; unset PW
-DB_HOST=$(printf '%s' "$DATABASE_URL" | sed -E 's#^[a-z]+://[^@]*@([^/?]+).*#\1#')
-echo "PRODUCTION step: database host is $DB_HOST (expected 127.0.0.1:55433)"
-[ "$DB_HOST" = "127.0.0.1:55433" ] || { echo "STOP: not the production proxy address"; exit 1; }
-source scripts/lib/psql.sh
-```
-
-If the call stops, nothing after the block ran. Fix the cause and re-run the call. Never carry on
-against whatever database is at hand. With the block above in the same call, `scripts/lib/psql.sh` and
-every `npm run` script route to the proxied database, and nothing else changes. Do not assume a variable
-from one of these calls is still set in the next one.
+**Then every call in this step that touches the database goes through `af-award-db prod`**, never
+`local` and never a hand-built address. The proxy outlives the call but `DATABASE_URL` does not, and a
+call without it falls back to the LOCAL database and reports on that. That is how production once came
+to be reported as verified from local data. `af-award-db prod` loads `.env` first, reads the password
+from the production secret, points the address at the proxy so nothing local can win, prints
+`PRODUCTION step: database host is 127.0.0.1:55433`, and stops the call unless that is the host and the
+proxy is listening. If it stops, nothing after it ran: fix the cause and re-run the call.
 
 **Order is load-bearing: data first, image second.** A new column is ADDITIVE, so
 the image already running tolerates it; the new image cannot run without it.
@@ -858,14 +845,8 @@ the two steps.
    `rules:load` only touches `rule_*` rows. Every capability approved at Step 4
    has a file in `db/migrations/` and this is where it lands.
 
-   Start this call with the production block above, then:
-
    ```bash
-   for f in db/migrations/*.sql; do
-     echo "-- $f"
-     podman run --rm -i --network host docker.io/library/postgres:16-alpine \
-       psql -v ON_ERROR_STOP=1 "$DATABASE_URL" < "$f"
-   done
+   af-award-db prod -c 'for f in db/migrations/*.sql; do echo "-- $f"; apply_sql "$f"; done'
    ```
 
    Skipping this is the near-miss that produced the rule: five schema changes,
@@ -873,11 +854,10 @@ the two steps.
    would have failed on the first priced shift.
 
 2. `npm run db:remote` — schema (skips, correctly), migrations, workbooks, award
-   text, NES text, then every award's rules. This is a long script: the production block, then
-   `timeout --signal=TERM --kill-after=15 20m npm run db:remote < /dev/null > .autofeature/logs/db-remote.log 2>&1; echo "exit=$?"`
-   (create `.autofeature/logs` first), with `timeout: 600000` or `run_in_background: true` on the call
-   and the log read afterwards, per `orchestrator/run-limits.md`. If it times out, report it and do not
-   run it again blind.
+   text, NES text, then every award's rules. This is a long script:
+   `af-award-db prod -- af-run --kind build --limit 20 --log .autofeature/logs/db-remote.log -- npm run db:remote`,
+   with `timeout: 600000` or `run_in_background: true` on the call and the log read afterwards, per
+   `orchestrator/run-limits.md`. If it times out, report it and do not run it again blind.
 
    **Not `rules:load` alone.** `award-text.sql` replaces each rule's hand-typed
    `clause_text` with the award's own words out of `fwc_clause`, and `fwc_clause`
@@ -890,19 +870,20 @@ the two steps.
    other award or any employer's `rate_override`/`declaration` data.
 2. `npm run verify` — must be clean against the remote database, same as
    local. A pass locally is not evidence of a pass remotely; the workbooks or
-   award text loaded there may not be what was tested against. Production block first,
-   in the same call.
+   award text loaded there may not be what was tested against. Run it as
+   `af-award-db prod -- npm run verify`.
 3. `/autofeature:award-verify <CODE>` — re-run against the remote database.
    Not optional and not assumed-same-as-local: this is the same "don't trust,
    check" principle applied to the promotion boundary itself. Tell it, when you
-   run it, that this is a PRODUCTION run: every Bash call it makes must begin with
-   the production block above in place of its local connect line, and its first
-   call must print the host line and show `127.0.0.1:55433`. A run whose output
+   run it, that this is a PRODUCTION run: every database call it makes uses
+   `af-award-db prod` (and `af-award-verify-rows <CODE> --prod`) in place of
+   `local`, and its output must show the `PRODUCTION step` host line with
+   `127.0.0.1:55433`. A run whose output
    shows any other host, or no host line, did not check production and does not
    count.
 4. `npm run closure -- MA000004` (and any other previously-mapped award) —
    confirm nothing else regressed. The remote database may be on a different
-   workbook release than local. Production block first, in the same call.
+   workbook release than local. Run each as `af-award-db prod -- npm run closure -- <AWARD>`.
 
 5. **Deploy the image**, last, per `docs/deploy.md`. Wait for it with a counted
    loop of at most 10 minutes, not an open-ended one (`orchestrator/run-limits.md`

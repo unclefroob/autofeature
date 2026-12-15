@@ -1,0 +1,282 @@
+#!/usr/bin/env python3
+"""af-award-clauses: build the clause list and auditor groups for /autofeature:award-clause-audit.
+
+    af-award-clauses <CODE> [--sections 15,16,B] [--group-size 40] [--prod]
+
+Reads the award through af-award-db (local, or production with --prod) and writes, under the
+service's .autofeature/awards/<CODE>/clause-audit/:
+  clauses.json       one record per clause of the award: {clause, heading, text, coverage, rules}
+  suites.tsv         every describe/it in test/, as file, line, kind, title
+  g<N>.json          one file per auditor group: {award, sections, clauses: [... + tests]}
+  workflow-args.json the Workflow's args object: {award, service, suites, groups: [{sections, clauses, file}]}
+
+Prints a short summary: the two ledger reconciliation numbers, the group and agent count, and the
+checks the command relies on. Exit codes: 0 all checks passed, 3 a check failed or the award has no
+text loaded, 2 bad arguments, 1 service not found or a query failed, 78 af-award-db refused.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+DB = os.path.join(HERE, "af-award-db")
+DB_LINE = []
+
+
+def usage(msg):
+    sys.stderr.write("af-award-clauses: %s\n" % msg)
+    sys.stderr.write(__doc__.split("\n\n")[1] + "\n")
+    sys.exit(2)
+
+
+def take(args, name, default=""):
+    if name in args:
+        i = args.index(name)
+        if i + 1 >= len(args):
+            usage("%s needs a value" % name)
+        val = args[i + 1]
+        del args[i:i + 2]
+        return val
+    return default
+
+
+def query(mode, sql):
+    """One psql_query through af-award-db. Keeps the 'which database' line to print once."""
+    run = subprocess.run([DB, mode, "-c", 'psql_query "$AF_SQL"'], capture_output=True, text=True,
+                         env=dict(os.environ, AF_SQL=sql))
+    if run.returncode:
+        sys.stderr.write(run.stderr)
+        sys.exit(run.returncode if run.returncode == 78 else 1)
+    if not DB_LINE:
+        DB_LINE.append(run.stderr.strip())
+    return run.stdout.strip()
+
+
+def ensure_ignored(svc, path):
+    """Keep generated files out of git, the same way Step 0 keeps .autofeature/logs out."""
+    if subprocess.run(["git", "-C", svc, "rev-parse", "--git-dir"], capture_output=True).returncode:
+        return
+    if subprocess.run(["git", "-C", svc, "check-ignore", "-q", path]).returncode == 0:
+        return
+    excl = subprocess.run(["git", "-C", svc, "rev-parse", "--git-path", "info/exclude"],
+                          capture_output=True, text=True).stdout.strip()
+    if excl:
+        excl = excl if os.path.isabs(excl) else os.path.join(svc, excl)
+        with open(excl, "a") as f:
+            f.write(".autofeature/awards/*/\n")
+
+
+def section_of(clause):
+    m = re.match(r"^([0-9]+|[A-Z])", clause)
+    return m.group(1) if m else clause.split(".")[0]
+
+
+def section_order(s):
+    return (0, int(s), "") if s.isdigit() else (1, 0, s)
+
+
+def ts_files(svc, dirs, suffix):
+    out = []
+    for d in dirs:
+        for root, subdirs, files in os.walk(os.path.join(svc, d)):
+            subdirs[:] = sorted(x for x in subdirs if x != "node_modules")
+            for f in sorted(files):
+                if f.endswith(suffix):
+                    out.append(os.path.relpath(os.path.join(root, f), svc))
+    return out
+
+
+def main():
+    args = sys.argv[1:]
+    if not args or args[0] in ("-h", "--help"):
+        print(__doc__)
+        sys.exit(0 if args else 2)
+    mode = "prod" if "--prod" in args else "local"
+    if "--prod" in args:
+        args.remove("--prod")
+    sections = [s for s in take(args, "--sections").split(",") if s]
+    try:
+        size = int(take(args, "--group-size", "40"))
+    except ValueError:
+        usage("--group-size needs a whole number")
+    if len(args) != 1 or not re.fullmatch(r"[A-Z]{2}\d{6}", args[0]):
+        usage("give exactly one award code, like MA000004")
+    award = args[0]
+    a = "'%s'" % award  # validated above, so safe to inline
+
+    found = subprocess.run([DB, "path"], capture_output=True, text=True)
+    if found.returncode:
+        sys.stderr.write(found.stderr)
+        sys.exit(1)
+    svc = found.stdout.strip()
+
+    # ---- Step 1: is there an enumeration at all ----
+    n = int(query(mode, "SELECT count(DISTINCT clause) FROM fwc_clause WHERE award_code = %s" % a) or 0)
+    print(DB_LINE[0])
+    if n == 0:
+        print("STOP: %s has no clause text loaded (fwc_clause is empty for it). Run npm run award:fetch "
+              "and npm run award:load first. This is no enumeration, not no gaps." % award)
+        sys.exit(3)
+
+    # ---- Step 2: ledger reconciliation, then the whole enumeration ----
+    recon = query(mode, """
+SELECT (SELECT count(DISTINCT clause) FROM fwc_clause WHERE award_code = {a}) || ' ' ||
+       (SELECT count(*) FROM rule_coverage WHERE instrument_id = {a}) || ' ' ||
+       (SELECT count(*) FROM (SELECT DISTINCT f.clause FROM fwc_clause f
+          WHERE f.award_code = {a}
+            AND NOT EXISTS (SELECT 1 FROM rule_coverage v
+                             WHERE v.instrument_id = {a} AND v.clause = f.clause)) t) || ' ' ||
+       (SELECT count(*) FROM rule_coverage v WHERE v.instrument_id = {a}
+          AND NOT EXISTS (SELECT 1 FROM fwc_clause f
+                           WHERE f.award_code = {a} AND f.clause = v.clause))""".format(a=a))
+    in_award, ledger_rows, no_ledger_row, no_clause = (int(x) for x in recon.split())
+
+    # The rule tables are discovered, not listed: any rule_* table with a `clauses` column. A table
+    # created tomorrow is in this audit tomorrow. A table in no list is not skipped, it is invisible.
+    tables = query(mode, r"""
+SELECT table_name FROM information_schema.columns
+ WHERE table_schema = 'public' AND table_name LIKE 'rule\_%'
+   AND column_name = 'clauses' AND table_name <> 'rule_coverage'
+ ORDER BY 1""").split()
+    if not tables:
+        print("STOP: no rule_* table with a clauses column was found")
+        sys.exit(3)
+    union = "\n    UNION ALL\n".join(
+        "    SELECT '%s' AS tbl, clauses, to_jsonb(x.*) - 'clause_text' AS row FROM %s x WHERE instrument_id = %s"
+        % (t, t, a) for t in tables)
+    # Two details that matter: a citation like 15.7(b) is stripped to 15.7, the granularity fwc_clause
+    # numbers at (without it every paragraph-level citation matches nothing); and clause_text is
+    # dropped from every row, because the auditor already holds the award's own words.
+    raw = query(mode, r"""
+WITH latest AS (
+  SELECT DISTINCT ON (clause) clause, heading, text
+    FROM fwc_clause WHERE award_code = {a}
+   ORDER BY clause, operative_from DESC
+),
+cited AS (
+{union}
+),
+pointed AS (
+  SELECT regexp_replace(clauses, '\(.*$', '') AS clause,
+         jsonb_agg(jsonb_build_object('tbl', tbl, 'citedAs', clauses, 'row', row)) AS rows
+    FROM cited WHERE clauses IS NOT NULL AND clauses <> '' GROUP BY 1
+)
+SELECT jsonb_agg(c ORDER BY c.clause) FROM (
+  SELECT l.clause, l.heading, l.text,
+         CASE WHEN v.clause IS NULL THEN NULL
+              ELSE jsonb_build_object('status', v.status, 'note', v.note, 'source', v.source) END AS coverage,
+         coalesce(p.rows, '[]'::jsonb) AS rules
+    FROM latest l
+    LEFT JOIN rule_coverage v ON v.instrument_id = {a} AND v.clause = l.clause
+    LEFT JOIN pointed p       ON p.clause = l.clause
+) c""".format(a=a, union=union))
+    clauses = json.loads(raw or "[]")
+
+    outdir = os.path.join(svc, ".autofeature", "awards", award, "clause-audit")
+    os.makedirs(outdir, exist_ok=True)
+    ensure_ignored(svc, os.path.join(outdir, "x"))
+    for old in os.listdir(outdir):  # a smaller re-run must not leave a stale g9.json beside it
+        if re.fullmatch(r"g\d+\.json", old):
+            os.remove(os.path.join(outdir, old))
+    with open(os.path.join(outdir, "clauses.json"), "w") as f:
+        json.dump(clauses, f)
+
+    # ---- Step 3: what the tests cite, and every describe/it ----
+    # `cl 15.7` and `clause 15.7` are the conventions this repo uses. The trailing class is
+    # load-bearing: without it `cl 15.1` matches `cl 15.10`. This index is a HINT; the workflow
+    # tells every auditor so, and suites.tsv is what lets them check a citation is an assertion.
+    lines = []
+    for path in ts_files(svc, ["test", "src"], ".ts"):
+        try:
+            with open(os.path.join(svc, path), errors="replace") as f:
+                for i, line in enumerate(f, 1):
+                    if "cl" in line:
+                        lines.append((path, i, line.rstrip("\n")))
+        except OSError:
+            pass
+    cites = {}
+    for c in clauses:
+        pat = re.compile(r"cl(ause)? " + re.escape(c["clause"]) + r"([^0-9A-Za-z.]|$)")
+        cites[c["clause"]] = ["%s:%d:%s" % (p, i, t) for p, i, t in lines if pat.search(t)]
+
+    suite_re = re.compile(r"^\s*(describe|it)\(\s*\"?")
+    suites_path = os.path.join(outdir, "suites.tsv")
+    with open(suites_path, "w") as out:
+        for path in ts_files(svc, ["test"], ".test.ts"):
+            with open(os.path.join(svc, path), errors="replace") as f:
+                for i, line in enumerate(f, 1):
+                    m = suite_re.match(line)
+                    if m:
+                        title = line[m.end():].rstrip("\n")
+                        q = title.find('"')
+                        out.write("%s\t%d\t%s\t%s\n" % (path, i, m.group(1), title[:q] if q >= 0 else title))
+
+    # ---- Step 4: partition by top-level section, packed up to the group size ----
+    # A clause and its sub-clauses go to one auditor: judging a sub-clause without its siblings is how
+    # a container heading gets read as an obligation. A section larger than the group size is NOT
+    # split, because a schedule's definitions are judged against each other or not at all.
+    audited = [c for c in clauses if not sections or section_of(c["clause"]) in sections]
+    by_section = {}
+    for c in audited:
+        by_section.setdefault(section_of(c["clause"]), []).append(dict(c, tests=cites[c["clause"]]))
+    groups = []
+    for s in sorted(by_section, key=section_order):
+        sec = by_section[s]
+        if groups and len(groups[-1]["clauses"]) + len(sec) <= size:
+            groups[-1]["sections"].append(s)
+            groups[-1]["clauses"].extend(sec)
+        else:
+            groups.append({"sections": [s], "clauses": list(sec)})
+
+    wf_groups = []
+    for i, g in enumerate(groups, 1):
+        path = os.path.join(outdir, "g%d.json" % i)
+        with open(path, "w") as f:
+            json.dump({"award": award, "sections": g["sections"], "clauses": g["clauses"]}, f)
+        wf_groups.append({"sections": g["sections"], "clauses": [c["clause"] for c in g["clauses"]], "file": path})
+    args_path = os.path.join(outdir, "workflow-args.json")
+    with open(args_path, "w") as f:
+        json.dump({"award": award, "service": svc, "suites": suites_path, "groups": wf_groups}, f)
+
+    # ---- the checks the command relies on ----
+    listed = [c["clause"] for c in audited]
+    concatenated = [cid for g in wf_groups for cid in g["clauses"]]
+    missing_sections = [s for s in sections if s not in by_section]
+    checks = [
+        ("clauses.json has one record per clause of the award (%d = %d)" % (len(clauses), in_award),
+         len(clauses) == in_award),
+        ("group clause ids, concatenated, equal the clause list (%d = %d)" % (len(concatenated), len(listed)),
+         sorted(concatenated) == sorted(listed) and len(set(concatenated)) == len(concatenated)),
+        ("every group file was written (%d)" % len(wf_groups),
+         all(os.path.getsize(g["file"]) > 0 for g in wf_groups)),
+    ]
+    if sections:
+        checks.append(("every requested section exists in the award (missing: %s)"
+                       % (", ".join(missing_sections) or "none"), not missing_sections))
+
+    print("award %s: %d clauses in the award, %d ledger rows" % (award, in_award, ledger_rows))
+    print("clauses with no ledger row: %d   ledger rows with no clause: %d" % (no_ledger_row, no_clause))
+    print("rule tables read: %d (%s)" % (len(tables), ", ".join(tables)))
+    print("clauses with a test citation (a hint, not a test): %d of %d"
+          % (sum(1 for c in audited if cites[c["clause"]]), len(audited)))
+    if sections:
+        print("SCOPED RUN: sections %s only, %d of %d clauses. The rest of the award is not audited this time."
+              % (",".join(sections), len(audited), in_award))
+    print("groups: %d at group size %d, so %d agents (one auditor per group plus one synthesizer)"
+          % (len(wf_groups), size, len(wf_groups) + 1))
+    for g in wf_groups:
+        print("  %s\t%d clauses\t%s" % (",".join(g["sections"]), len(g["clauses"]), os.path.basename(g["file"])))
+    ok = True
+    for text, passed in checks:
+        print("check: %s: %s" % (text, "PASS" if passed else "FAIL"))
+        ok = ok and passed
+    print("args file: %s" % args_path)
+    if not ok:
+        print("STOP: a check failed. Do not run the workflow on this partition.")
+        sys.exit(3)
+
+
+if __name__ == "__main__":
+    main()

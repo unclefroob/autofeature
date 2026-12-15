@@ -93,237 +93,31 @@ the ledger's own completeness check, which is a check over its own rows.
 
 ## Running it
 
-Invoked from `.claude/commands/award-clause-audit.md`, which does the enumeration, the grepping and the
-partitioning — **Workflow scripts have no database access and no shell**, so all of that happens in the
-command's own context.
+The script is `workflow-scripts/award-clause-audit.js` in the plugin. `.claude/commands/award-clause-audit.md`
+starts it by path; that call has to live in the command file, because the plugin folder's path is only
+filled in there. **Workflow scripts have no database access and no shell**, so the enumeration, the
+citation index and the partition are built first by `af-award-clauses <CODE>`, which writes everything
+under `.autofeature/awards/<CODE>/clause-audit/` in the service, including `workflow-args.json`. The
+command reads that file and passes its content as `args`, a JSON object, not a string.
 
-```
-Workflow({
-  script: <the script below, verbatim>,
-  args: {
-    award:   "<CODE>",
-    service: "<absolute path to rosterio-compliance-service>",
-    suites:  "/tmp/award-clause-audit/suites.tsv",
-    groups:  [ { sections: ["15","16"], clauses: ["15","15.1",...], file: "/tmp/award-clause-audit/g3.json" } ]
-  }
-})
-```
+**Inputs** (`args`):
 
-Cost is **one auditor per group plus one synthesizer** — for a 332-clause award partitioned at roughly
+- `award`, `service` (the absolute service path), `suites` (the path of `suites.tsv`).
+- `groups`: `[ { sections: ["15","16"], clauses: ["15","15.1",...], file: ".../g3.json" } ]`. The
+  clause ids are small and are what the script checks the verdicts against; the text is in the file.
+- `maxGroups` (optional, default 80): a safety limit, not a sample. Groups past it are not audited, and
+  their clauses are logged and returned as `cutByLimit`.
+
+**What it returns:** `report`, the finished markdown report with `cutByLimit`, `lostGroups`,
+`unverdicted`, `unexpected` and `duplicates` listed first, then the gaps, mismodelled clauses, the
+test plan and the five counts. Beside it the structured fields: `counts`, `verdicts`, `synthesis`
+(`defects`, `test_plan`, `summary`) and the lists above.
+
+Cost is **one auditor per group plus one synthesizer**: for a 332-clause award partitioned at roughly
 forty clauses a group, nine agents. That is cheap next to `award-verify`, and it is not cheap in wall
 time: each auditor reads dozens of clauses and opens test files to check citations, which is the work
 and must not be tuned away. A cheaper model that takes the citation index at its word returns a longer
 `tested` list and a worse audit.
-
-### The Workflow script
-
-```js
-export const meta = {
-  name: 'award-clause-audit',
-  description: 'One verdict per clause of the award, derived inward from the clause text; merged into a deduped, prioritized work list',
-  phases: [
-    { title: 'Audit',      detail: 'one auditor per group of award sections, every clause verdicted' },
-    { title: 'Synthesize', detail: 'merge verdicts, dedupe the proposed work, prioritize by what underpays' },
-  ],
-}
-
-// Defensive, and for the same reason verify-workflow.md is: some runs of this tool deliver `args`
-// as the raw JSON text rather than a parsed object, even when the caller passed a real object.
-// Parsing here is what keeps a genuinely complete audit from silently auditing zero clauses.
-const ARGS   = typeof args === 'string' ? JSON.parse(args) : args
-const AWARD  = ARGS.award
-const SVC    = ARGS.service
-const SUITES = ARGS.suites
-const GROUPS = ARGS.groups || []
-
-const VERDICTS = ['tested', 'modelled_untested', 'covered_not_applicable', 'gap', 'mismodelled']
-
-const CLAUSE_SCHEMA = {
-  type: 'object',
-  required: ['clauses'],
-  properties: {
-    clauses: {
-      type: 'array',
-      items: {
-        type: 'object',
-        required: ['clause', 'category', 'evidence'],
-        properties: {
-          clause: { type: 'string' },
-          title: { type: 'string' },
-          category: { type: 'string', enum: VERDICTS },
-          evidence: {
-            type: 'string',
-            description: 'file:line, or the test file + the exact describe/it, proving the verdict. ' +
-              'For covered_not_applicable: what IN THE CLAUSE TEXT makes it unactionable, in your own words.',
-          },
-          proposed_test: {
-            type: ['string', 'null'],
-            description: 'for modelled_untested/gap: one concrete test — which file, what input, what assertion',
-          },
-        },
-      },
-    },
-  },
-}
-
-const SYNTH_SCHEMA = {
-  type: 'object',
-  required: ['counts', 'defects', 'test_plan'],
-  properties: {
-    counts: { type: 'object', additionalProperties: { type: 'number' } },
-    defects: {
-      type: 'array',
-      items: {
-        type: 'object', required: ['clause', 'summary'],
-        properties: {
-          clause: { type: 'string' },
-          summary: { type: 'string' },
-          severity: { type: 'string', enum: ['high', 'medium', 'low'] },
-        },
-      },
-    },
-    test_plan: {
-      type: 'array',
-      items: {
-        type: 'object', required: ['file', 'clauses', 'description'],
-        properties: {
-          file: { type: 'string' },
-          clauses: { type: 'array', items: { type: 'string' } },
-          description: { type: 'string' },
-          priority: { type: 'string', enum: ['high', 'medium', 'low'] },
-        },
-      },
-    },
-    summary: { type: 'string' },
-  },
-}
-
-const auditorPrompt = (g) => `You are auditing the ${AWARD} modern award against its implementation in ` +
-  `rosterio-compliance-service, for CLAUSE-LEVEL COVERAGE. Your sections: ${g.sections.join(', ')} ` +
-  `(${g.clauses.length} clauses).\n\n` +
-  `Read ${g.file}. It holds, for your sections only:\n` +
-  `- clauses: every clause id, heading, and its VERBATIM award text, mirrored from the Commission's own ` +
-  `publication into fwc_clause\n` +
-  `- coverage: the service's rule_coverage ledger row for that clause (status: modelled | partial | ` +
-  `not_modelled | not_applicable, with a note), or null where the ledger has no row for it at all\n` +
-  `- rules: every rule_* row citing that clause, with its columns. A row whose operative_to is not null ` +
-  `is a CLOSED historical reading and is not current coverage.\n` +
-  `- tests: which test files textually mention the clause — a HINT, not proof.\n\n` +
-  `Also read ${SUITES} — every test file in the repo with its describe/it strings.\n\n` +
-  `The service repo is at ${SVC}. You may and should grep and read its test/ and src/ directories to ` +
-  `check claims. You are expected to open files, not to reason from the index.\n\n` +
-  `For EVERY clause in your file — no silent skips, output exactly ${g.clauses.length} entries, one per ` +
-  `clause id — assign exactly one category:\n\n` +
-  `- tested: the obligation is modelled AND at least one test ASSERTS the behaviour — engine output, an ` +
-  `API response, or a property of the loaded data. A row existing is not an assertion. Evidence: the ` +
-  `test file and the specific describe/it, which you opened.\n` +
-  `- modelled_untested: modelled (rule rows exist, the engine acts on it) but nothing exercises the ` +
-  `behaviour. Propose ONE concrete test: the target file (an existing golden file where it fits, else a ` +
-  `new one), the input situation, the assertion.\n` +
-  `- covered_not_applicable: the clause text genuinely contains nothing a rostering or payroll system ` +
-  `can act on — definitions, dispute resolution, consultation procedure, a heading carrying no prose.\n` +
-  `- gap: the clause imposes an obligation the service should model and does not.\n` +
-  `- mismodelled: what is modelled CONTRADICTS the clause text. Quote both sides.\n\n` +
-  `Judging rules, each of which exists because ignoring it produced a wrong answer before:\n\n` +
-  `1. THE LEDGER IS NOT EVIDENCE FOR ITSELF. You are shown rule_coverage.status as context, and it is a ` +
-  `disposition somebody wrote, not a fact about the code. Several of its notes assert that the engine ` +
-  `acts on a clause without anyone having checked that it does, and for five clauses that was false. ` +
-  `Never return covered_not_applicable because the ledger says not_applicable. Return it only if you ` +
-  `read the clause text and can say WHAT ABOUT THE TEXT makes it unactionable. If the text carries a ` +
-  `real obligation, the verdict is gap or mismodelled no matter what the ledger says — and a clause ` +
-  `with coverage: null is not thereby out of scope; it is a clause the ledger never saw.\n\n` +
-  `2. A CITATION IS NOT A TEST. The tests index is grep output. A clause named in a block comment, in a ` +
-  `test that is about something else, or in a note string, is not a clause with a test. Open the file ` +
-  `and find the assertion, or the verdict is not 'tested'.\n\n` +
-  `3. A parent heading whose children you have judged individually is covered_not_applicable with ` +
-  `evidence "container heading, no prose of its own" — judge the leaf clauses, not the heading.\n\n` +
-  `4. Schedule rate rows: the published-rates and pay-guide suites price every fwc_penalty and ` +
-  `fwc_classification row to the cent, so a schedule rate backed by those suites is 'tested'. Say which ` +
-  `suite rather than demanding a bespoke test.\n\n` +
-  `5. Do NOT propose tests for judgement-only facts — whether an agreement was genuine, whether a ` +
-  `direction was reasonable. But a MISSING CAPTURE FIELD is a gap, not a judgement: say which field or ` +
-  `channel would carry the fact (the employee-facts list, a RequiredInput a finding raises, or a named ` +
-  `new record).\n\n` +
-  `Return via StructuredOutput: {clauses: [{clause, title, category, evidence, proposed_test}]}.`
-
-phase('Audit')
-const results = await parallel(GROUPS.map((g) => () =>
-  agent(auditorPrompt(g), { label: `audit:${g.sections.join(',')}`, phase: 'Audit', schema: CLAUSE_SCHEMA, model: 'sonnet' })
-))
-
-// A group whose auditor died resolves to null. Filtering the nulls away — which the first
-// implementation did — drops every clause in that group and leaves a run that reads as complete.
-// Losing a group silently is the precise defect this command exists to expose, so it is accounted
-// for by name instead.
-const lostGroups = GROUPS.filter((_, i) => !results[i]).map((g) => g.sections.join(','))
-
-// One verdict per clause, checked rather than requested. Duplicates keep the FIRST and are
-// reported, because a second verdict on the same clause means the auditor changed its mind
-// without saying so and both readings deserve a look.
-const seen = new Map()
-const duplicates = []
-for (const r of results) {
-  if (!r) continue
-  for (const c of r.clauses || []) {
-    if (seen.has(c.clause)) { duplicates.push(c.clause); continue }
-    seen.set(c.clause, c)
-  }
-}
-
-const expected = GROUPS.flatMap((g) => g.clauses)
-const unverdicted = expected.filter((c) => !seen.has(c))
-const unexpected = [...seen.keys()].filter((c) => !expected.includes(c))
-const all = expected.filter((c) => seen.has(c)).map((c) => seen.get(c))
-
-const counts = VERDICTS.reduce((acc, v) => ({ ...acc, [v]: all.filter((c) => c.category === v).length }), {})
-
-log(`${all.length}/${expected.length} clauses verdicted across ${results.filter(Boolean).length}/${GROUPS.length} auditors. ` +
-  `${JSON.stringify(counts)}`)
-if (lostGroups.length) log(`AUDITOR FAILED for section group(s): ${lostGroups.join(' | ')} — their clauses are unverdicted, not clean.`)
-if (unverdicted.length) log(`${unverdicted.length} clause(s) got NO verdict: ${unverdicted.join(', ')}`)
-if (unexpected.length) log(`${unexpected.length} verdict(s) name a clause that is not in the award's enumeration: ${unexpected.join(', ')}`)
-if (duplicates.length) log(`${duplicates.length} clause(s) were verdicted twice; the first was kept: ${duplicates.join(', ')}`)
-
-phase('Synthesize')
-const synthesis = await agent(`You are synthesizing a clause-level coverage audit of ${AWARD} as ` +
-  `implemented in rosterio-compliance-service. Here are ${all.length} per-clause verdicts ` +
-  `(categories: ${VERDICTS.join(' / ')}):\n\n${JSON.stringify(all)}\n\n` +
-  `Produce:\n` +
-  `1. counts — verdicts per category.\n` +
-  `2. defects — every 'mismodelled' and every 'gap', deduped, each with a one-line summary and a ` +
-  `severity. HIGH = it affects pay or refuses a lawful roster; medium = wrong metadata or citation; ` +
-  `low = cosmetic. Order by what UNDERPAYS first: a missing penalty reaches a payslip and nobody ` +
-  `notices, which is worse than a missing check that stops a roster loudly.\n` +
-  `3. test_plan — merge the proposed_test entries of every modelled_untested and gap clause into a ` +
-  `DEDUPED, ordered work list: group clauses belonging in the same test file into one entry (file, ` +
-  `clauses[], description of the situations and assertions, priority). Prefer extending existing golden ` +
-  `files in ${SVC}/test/golden/ over new files. High priority = pay-affecting behaviour with no test; ` +
-  `low = record-keeping and consultation process rules.\n` +
-  `4. summary — five sentences a maintainer can act on.\n\n` +
-  `Sanity-check the verdicts as you merge, do not just tally them:\n` +
-  `- A clause marked covered_not_applicable whose title or evidence involves money or rostering — ` +
-  `rates, penalties, loadings, overtime, breaks, leave, rosters, allowances — goes in defects as ` +
-  `'verify manually', not into the not-applicable count. That verdict is the one that ends an enquiry, ` +
-  `so a doubtful one costs more than a doubtful gap.\n` +
-  `- Evidence that cites the coverage ledger rather than the clause text or a file is not evidence. ` +
-  `Flag the clause instead of accepting the verdict.\n` +
-  `- A 'tested' verdict whose evidence names a file but no describe/it has not been checked. Flag it.\n\n` +
-  `Return via StructuredOutput.`,
-  { label: 'synthesize', phase: 'Synthesize', schema: SYNTH_SCHEMA, model: 'sonnet', effort: 'high' })
-
-return {
-  award: AWARD,
-  clausesExpected: expected.length,
-  clausesVerdicted: all.length,
-  counts,
-  unverdicted,
-  unexpected,
-  duplicates,
-  lostGroups,
-  verdicts: all,
-  synthesis,
-}
-```
 
 ## Reading the result
 

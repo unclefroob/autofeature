@@ -24,19 +24,9 @@ Before asking anything, understand what already exists.
 1. Read `CLAUDE.md` if it exists — it contains project conventions, test commands, and architecture notes.
 2. Run `git log --oneline -20` to understand recent history.
 3. Run `git status --short` and `git diff --stat 2>/dev/null` to see current state.
-4. **Detect tech stack:**
-   ```bash
-   # Node.js backend
-   [ -f package.json ] && cat package.json | grep -E '"(express|fastify|nestjs|hapi|koa)"' && echo "NODE_BACKEND"
-   # React frontend
-   [ -f package.json ] && cat package.json | grep '"react"' && echo "REACT"
-   # React Native
-   [ -f package.json ] && cat package.json | grep '"react-native"' && echo "REACT_NATIVE"
-   # Swift / iOS
-   ls *.xcodeproj 2>/dev/null || ls *.xcworkspace 2>/dev/null || ls Package.swift 2>/dev/null && echo "SWIFT_IOS"
-   # Kotlin / Android
-   ls build.gradle 2>/dev/null || ls build.gradle.kts 2>/dev/null && echo "KOTLIN_ANDROID"
-   ```
+4. **Detect the stack.** Run `af-detect` (the plugin puts it on the path). It prints the stack
+   under the pipeline's names (`pipeline: NODE_BACKEND, REACT`), the run-once test command, the
+   base branch and why, and the sibling repos. Do not work any of these out by hand.
 5. Use Grep/Glob to find existing code most relevant to the requested feature.
 6. Output a one-paragraph summary: "Here's what I understand about this project and the area you want to change: ..."
 

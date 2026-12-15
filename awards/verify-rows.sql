@@ -1,0 +1,125 @@
+-- verify-rows.sql: the predicate rows /autofeature:award-verify checks, and the count they are gated on.
+--
+-- Run it with `af-award-verify-rows <CODE>`, which fills in the three parameters and writes the result
+-- to .autofeature/awards/<CODE>/ in the service. In an interactive psql it also runs as it stands:
+--   psql -v award=MA000004 -v tables= -v clauses= -f verify-rows.sql
+--
+--   :'award'    the award code
+--   :'tables'   comma list of rule_* tables to keep, or empty for all nine
+--   :'clauses'  comma list of clause prefixes to keep (15,15A), or empty for all
+--
+-- Returns ONE json object:
+--   rows      one entry per current row with clause_text: {tbl, clause, clauseText, predicate}
+--   counted   every row of this award in these tables, the same question predicateFingerprint asks
+--   excluded  every counted row that is not in `rows`, each with the reason
+--
+-- Rules this file holds:
+--
+-- * One branch per table, and each branch's FROM on its own line as `FROM rule_xxx` with nothing
+--   after it. test/verification-scope.test.ts in the service pulls the table names out of this file
+--   with /^\s*FROM (rule_[a-z_]+)$/gm and diffs them against PREDICATE_TABLES in
+--   scripts/lib/verification.ts. The two lists must hold the same tables: a table missing here is
+--   not reported as skipped, it is invisible. Add a predicate table to both or to neither.
+-- * The predicate object's field names match db/schema.sql exactly, because the workflow diffs
+--   them field by field against what its readers derive.
+-- * `rows` is the CURRENT reading only (operative_to IS NULL). A re-mapped award keeps its closed
+--   historical rows alongside; verifying one of those is a separate, deliberate request.
+-- * `counted` filters neither clause_text nor operative_to, so a row the service counts and this
+--   command cannot read shows up in `excluded` by name instead of vanishing from a total.
+WITH base AS (
+  SELECT 'rule_condition' AS tbl, clauses AS clause, clause_text, operative_to,
+         jsonb_build_object(
+           'hour_type', hour_type, 'days_of_week', days_of_week, 'time_from', time_from,
+           'time_to', time_to, 'public_holiday', public_holiday, 'ot_hours_from', ot_hours_from,
+           'ot_hours_to', ot_hours_to, 'priority', priority, 'worker_type', worker_type,
+           'whole_shift', whole_shift
+         ) AS predicate
+    FROM rule_condition
+   WHERE instrument_id = :'award'
+
+  UNION ALL
+  SELECT 'rule_span', clauses, clause_text, operative_to,
+         jsonb_build_object('day_of_week', day_of_week, 'worker_type', worker_type,
+                             'time_from', time_from, 'time_to', time_to)
+    FROM rule_span
+   WHERE instrument_id = :'award'
+
+  UNION ALL
+  SELECT 'rule_overtime_threshold', clauses, clause_text, operative_to,
+         jsonb_build_object('employment_type', employment_type, 'daily_hours', daily_hours,
+                             'long_day_hours', long_day_hours, 'weekly_hours', weekly_hours)
+    FROM rule_overtime_threshold
+   WHERE instrument_id = :'award'
+
+  UNION ALL
+  SELECT 'rule_junior_band', clauses, clause_text, operative_to,
+         jsonb_build_object('age_from', age_from, 'age_to', age_to,
+                             'service_months_from', service_months_from,
+                             'service_months_to', service_months_to)
+    FROM rule_junior_band
+   WHERE instrument_id = :'award'
+
+  UNION ALL
+  SELECT 'rule_allowance', clauses, clause_text, operative_to,
+         jsonb_build_object('trigger', trigger, 'unit', unit, 'all_purpose', all_purpose)
+    FROM rule_allowance
+   WHERE instrument_id = :'award'
+
+  UNION ALL
+  SELECT 'rule_roster', clauses, clause_text, operative_to,
+         jsonb_build_object('kind', kind, 'value', value, 'value_secondary', value_secondary,
+                             'window_days', window_days, 'overtime_consequence', overtime_consequence)
+    FROM rule_roster
+   WHERE instrument_id = :'award'
+
+  UNION ALL
+  SELECT 'rule_leave', clauses, clause_text, operative_to,
+         jsonb_build_object('source', source, 'paid', paid, 'applies_to', applies_to,
+                             'worker_type', worker_type, 'accrual_method', accrual_method,
+                             'weeks_per_year', weeks_per_year, 'days_per_occasion', days_per_occasion,
+                             'hours_per_occasion', hours_per_occasion, 'excessive_weeks', excessive_weeks,
+                             'cumulative', cumulative)
+    FROM rule_leave
+   WHERE instrument_id = :'award'
+
+  UNION ALL
+  SELECT 'rule_break_placement', clauses, clause_text, operative_to,
+         jsonb_build_object('kind', kind, 'value', value)
+    FROM rule_break_placement
+   WHERE instrument_id = :'award'
+
+  UNION ALL
+  SELECT 'rule_break_entitlement', clauses, clause_text, operative_to,
+         jsonb_build_object('hours_from', hours_from, 'hours_from_exclusive', hours_from_exclusive,
+                             'hours_to', hours_to, 'paid_rest_breaks', paid_rest_breaks,
+                             'rest_minutes', rest_minutes, 'unpaid_meal_breaks', unpaid_meal_breaks,
+                             'meal_minutes_min', meal_minutes_min, 'meal_minutes_max', meal_minutes_max)
+    FROM rule_break_entitlement
+   WHERE instrument_id = :'award'
+),
+-- The tables: and clauses: filters, applied once so `rows` and `counted` are scoped the same way.
+-- A filtered pull compared against an unfiltered count would fail the gate on its own filter.
+scoped AS (
+  SELECT * FROM base b
+   WHERE (:'tables' = '' OR b.tbl = ANY (string_to_array(:'tables', ',')))
+     AND (:'clauses' = '' OR EXISTS (
+           SELECT 1 FROM unnest(string_to_array(:'clauses', ',')) AS p(prefix)
+            WHERE b.clause LIKE p.prefix || '%'))
+)
+SELECT jsonb_build_object(
+  'rows', coalesce((
+    SELECT jsonb_agg(jsonb_build_object('tbl', tbl, 'clause', clause, 'clauseText', clause_text,
+                                        'predicate', predicate)
+                     ORDER BY tbl, clause, clause_text, predicate::text)
+      FROM scoped WHERE clause_text IS NOT NULL AND operative_to IS NULL), '[]'::jsonb),
+  'counted', (SELECT count(*) FROM scoped),
+  'excluded', coalesce((
+    SELECT jsonb_agg(jsonb_build_object(
+             'tbl', tbl,
+             'clause', coalesce(nullif(clause, ''), '(no clause cited)'),
+             'reason', CASE WHEN clause_text IS NULL
+                            THEN 'COUNTED BUT UNREADABLE: clause_text is null'
+                            ELSE 'superseded: operative_to is set' END)
+           ORDER BY (clause_text IS NULL) DESC, tbl, clause)
+      FROM scoped WHERE clause_text IS NULL OR operative_to IS NOT NULL), '[]'::jsonb)
+);

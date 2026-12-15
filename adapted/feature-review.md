@@ -23,17 +23,17 @@ parallel. Run on its own, one reviewer can work through them in order. The check
 
 ## Base branch
 
-Repos differ (`main`, `master`, or `staging` for pull requests). Use the base-branch snippet from
-`$AUTOFEATURE_HOME/adapted/feature-ship.md` ("Base branch" section). Each Bash call is a fresh
-shell, so **paste the snippet at the top of every Bash call below that uses `$BASE`**. If it had to
-choose between `staging` and a default branch with nothing saying which, say which it picked and why.
+Repos differ (`main`, `master`, or `staging` for pull requests). Run `af-detect --online` once and
+read its `base:` line. `$AUTOFEATURE_HOME/adapted/feature-ship.md` ("Base branch") says how it
+chooses and what beats it. Each Bash call is a fresh shell, so **start every Bash call below that
+uses `$BASE` with `BASE=<that branch>` written out**. Say in one line which base was picked and why.
 
 ---
 
 ## Step 1: Check branch
 
 ```bash
-# (base-branch snippet from feature-ship.md goes here)
+BASE=<base branch>   # written out, from `af-detect --online`
 git branch --show-current
 git diff "origin/$BASE" --stat
 ```
@@ -45,7 +45,7 @@ If on the base branch with no diff: stop — "Nothing to review."
 ## Step 2: Get the full diff
 
 ```bash
-# (base-branch snippet from feature-ship.md goes here)
+BASE=<base branch>   # written out, from `af-detect --online`
 git diff "origin/$BASE"
 ```
 
@@ -71,7 +71,7 @@ Read `$AUTOFEATURE_HOME/adapted/feature-design-check.md`.
 
 **Detect if frontend files changed:**
 ```bash
-# (base-branch snippet from feature-ship.md goes here)
+BASE=<base branch>   # written out, from `af-detect --online`
 git diff "origin/$BASE" --name-only | grep -E '\.(tsx|jsx|ts|js|css|scss|sass|less|html|swift|xml)$' | grep -v -E '(test|spec|__tests__|\.test\.|\.spec\.)'
 ```
 

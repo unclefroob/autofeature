@@ -35,49 +35,32 @@ Non-interactive ship workflow. Merge base → run tests → review → commit �
 ## Base branch
 
 Not every repo uses `main`. Some use `master`, and some ship through `staging` (pull requests go
-there, not to the default branch). Work the base out with this snippet. Each Bash call is a fresh
-shell, so `BASE` does not carry over: **paste the snippet at the top of every Bash call that uses
-`$BASE`** (the other methodology files that need a base use this same snippet).
+there, not to the default branch). Work the base out once, with the script the plugin ships:
 
 ```bash
-# Find the base branch. Order: named by the request or the repo's notes, then staging (only if
-# origin/staging exists and the notes say pull requests go there), then wherever most of the last ten
-# merged pull requests went, then origin/HEAD, then main/master.
-BASE=""   # If the request or CLAUDE.md / .autofeature/patterns.md names a base branch, set it here: BASE=develop
-if [ -n "$BASE" ]; then
-  WHY="named by the request or the repo's notes"
-else
-  git fetch origin --quiet 2>/dev/null
-  DEFAULT=$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null | sed 's#^origin/##')
-  if [ -z "$DEFAULT" ]; then
-    for b in main master; do git rev-parse --verify --quiet "origin/$b" > /dev/null && { DEFAULT=$b; break; }; done
-  fi
-  HAS_STAGING=no; git rev-parse --verify --quiet origin/staging > /dev/null && HAS_STAGING=yes
-  NOTES_SAY_STAGING=no
-  grep -hiE 'staging' CLAUDE.md .autofeature/patterns.md 2>/dev/null | grep -qiE 'pull request|\bPRs?\b' && NOTES_SAY_STAGING=yes
-  PR_BASE=$(gh pr list --state merged --limit 10 --json baseRefName --jq '[.[].baseRefName] | group_by(.) | max_by(length) | .[0] // empty' 2>/dev/null)
-  if [ "$HAS_STAGING" = yes ] && [ "$NOTES_SAY_STAGING" = yes ]; then
-    BASE=staging; WHY="origin/staging exists and the repo notes say pull requests go there"
-  elif [ -n "$PR_BASE" ] && git rev-parse --verify --quiet "origin/$PR_BASE" > /dev/null; then
-    BASE=$PR_BASE; WHY="most of the last ten merged pull requests went there"
-  else
-    BASE=$DEFAULT; WHY="origin/HEAD, or whichever of main/master exists"
-    [ "$HAS_STAGING" = yes ] && WHY="$WHY (origin/staging also exists, but nothing in the repo notes says pull requests go there)"
-  fi
-fi
-[ -z "$BASE" ] && { echo "NO BASE BRANCH FOUND: ask the user"; exit 1; }
-echo "BASE=$BASE ($WHY)"
+af-detect --online
 ```
 
-The step always says in one line which base it picked and why (the `WHY` text), and carries on with
-that pick. If no base can be found, ask the user.
+Read its `base:` line, for example `base: staging (most of the last 10 merged pull requests went
+there)`. The order it uses: `staging`, when `origin/staging` exists and the repo's notes
+(`CLAUDE.md` or `.autofeature/patterns.md`) say pull requests go there. Then wherever most of the
+last ten merged pull requests went. Then origin's default branch, then `main` or `master`.
+`--online` lets it fetch from origin and read the merged pull requests. Without it nothing leaves
+the machine and the pull request history is skipped.
+
+- A base named by the request, or by the repo's notes, beats the script. Use that one.
+- Say in one line which base was picked and why, and carry on with that pick.
+- If the line says `base: none`, ask the user.
+- Each Bash call is a fresh shell, so a variable does not carry over. **Start every later Bash
+  call that uses `$BASE` with `BASE=<that branch>` written out** (`BASE=staging`). The other
+  methodology files that need a base do the same.
 
 ---
 
 ## Step 1: Pre-flight
 
 ```bash
-# (base-branch snippet from above goes here)
+BASE=<base branch>   # written out, from the "Base branch" section
 git branch --show-current
 git status
 git diff "origin/$BASE...HEAD" --stat
@@ -92,37 +75,31 @@ git log "origin/$BASE..HEAD" --oneline
 
 ## Step 2: Detect test command
 
-Check CLAUDE.md first — it may specify the test command explicitly.
+Check CLAUDE.md first. A test command written there is the one to use.
 
-If not, detect from project structure:
+If it names none, ask the script:
 
 ```bash
-# Check package.json for test script
-cat package.json 2>/dev/null | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('scripts',{}).get('test','NOT_FOUND'))" 2>/dev/null
-
-# Swift / Xcode project
-ls *.xcodeproj 2>/dev/null && echo "SWIFT_XCODE"
-ls Package.swift 2>/dev/null && echo "SWIFT_SPM"
-
-# Kotlin / Android
-ls gradlew 2>/dev/null && echo "GRADLE"
+af-detect --field test     # the run-once test command, for example: npm run test -- --watchAll=false
+af-detect --field e2e      # the browser or device test command, when the repo has one
 ```
 
-**Test command mapping:**
-- `npm test` / `npx vitest` / `npx jest` — Node.js / React / React Native
-- `xcodebuild test -scheme [scheme] -destination 'platform=iOS Simulator,...'` — iOS/Xcode
-- `swift test` — Swift Package Manager
-- `./gradlew test` — Kotlin/Android unit tests
-- `./gradlew connectedAndroidTest` — Kotlin/Android instrumented tests
+It reads the repo's own scripts first and picks the form that runs once and ends, never a watch
+mode. For an Xcode project it prints the command with `<scheme>` and `<device>` left to fill in.
+For a repo that keeps each layer in its own folder, plain `af-detect` lists each folder's command
+under `parts`.
 
-If test command cannot be determined, use AskUserQuestion to ask.
+If it prints nothing, use AskUserQuestion to ask.
+
+Every test run goes through `af-run` (`${CLAUDE_PLUGIN_ROOT}/orchestrator/run-limits.md`
+section 1), never straight into the shell.
 
 ---
 
 ## Step 3: Merge the base branch
 
 ```bash
-# (base-branch snippet from above goes here)
+BASE=<base branch>   # written out, from the "Base branch" section
 git fetch origin "$BASE" && git merge "origin/$BASE" --no-edit
 ```
 
@@ -136,20 +113,18 @@ git fetch origin "$BASE" && git merge "origin/$BASE" --no-edit
 
 ## Step 4: Run tests
 
-Run the detected test command once, with a time limit, into a log. Follow
-`$AUTOFEATURE_HOME/orchestrator/run-limits.md` section 1 (30 minutes for unit or integration tests,
-run-once form of the command, never a watch mode, never piped through `tail`).
+Run the detected test command once, through `af-run`. It sets the time limit (30 minutes for unit
+or integration tests, or the repo's own in `.autofeature/limits.md`), writes the log and prints
+one verdict line. `$AUTOFEATURE_HOME/orchestrator/run-limits.md` section 1 has the rest.
 
 ```bash
-# Example for Node.js
-mkdir -p .autofeature/logs
-CI=1 timeout --signal=TERM --kill-after=15 1800 npm test < /dev/null > .autofeature/logs/ship-tests.log 2>&1; echo "exit=$?"
+af-run --kind tests -- npm test          # the command from Step 2, in its run-once form
 ```
 
-Pass `timeout: 600000` on the Bash call if the run is expected under 9 minutes, otherwise
-`run_in_background: true` and act when the finished notice arrives. Read the end of the log
-afterwards. `exit=0` passed; `exit=124` hit the limit; `exit=137` was killed. What to do for a
-timeout, a run that finished but never exited, or a kill is in the run-limits "Results" table.
+Pass `timeout: 600000` on the Bash call if the run is expected under 9 minutes. For a longer one,
+hand it to the `test-runner` agent. The verdict line says `PASSED`, `FAILED`, `TIMED OUT`,
+`WENT SILENT` or `FINISHED BUT NEVER EXITED`. What to do for each is in the run-limits "Results"
+table.
 
 **If tests fail:**
 1. Read the failure output
@@ -165,7 +140,7 @@ Output: pass/fail counts, duration.
 
 Run the review from `adapted/feature-review.md`:
 
-1. `git diff "origin/$BASE"` (with the base-branch snippet at the top of the call) — get the full diff
+1. `git diff "origin/$BASE"` (with `BASE=<base branch>` at the top of the call) — get the full diff
 2. Run Critical Pass + Informational Pass
 3. Apply Fix-First heuristic
 4. Auto-fix AUTO-FIX items, commit fixed files
@@ -222,10 +197,11 @@ If tests fail: **STOP**. Fix before pushing.
 A repo's pre-push hook may run lint and typecheck, so give the push a limit too.
 
 ```bash
-CI=1 timeout --signal=TERM --kill-after=15 600 git push -u origin "$(git branch --show-current)" < /dev/null; echo "exit=$?"
+af-run --kind build --limit 10 -- git push -u origin "$(git branch --show-current)"
 ```
 
-If it times out (`exit=124`), report it with the last lines of output and stop. Do not retry in a loop.
+If the verdict is `TIMED OUT` or `WENT SILENT`, report it with the last lines of output and stop.
+Do not retry in a loop.
 
 ---
 
@@ -241,7 +217,7 @@ If open PR exists: update the body.
 If no PR: create one.
 
 ```bash
-# (base-branch snippet from above goes here, in this same call)
+BASE=<base branch>   # written out, in this same call
 gh pr create \
   --base "$BASE" \
   --title "feat: [feature name from branch/Feature Brief]" \

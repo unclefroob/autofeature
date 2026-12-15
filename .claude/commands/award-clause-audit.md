@@ -32,9 +32,10 @@ cannot see the second case, and not because it is written carelessly — its own
 rows that exist, so a clause with no row is not a finding, it is not an input. A clean run of one is not
 a clean run of both.
 
-Read `${CLAUDE_PLUGIN_ROOT}/awards/clause-audit-workflow.md` in full before Step 5 — it has the Workflow
-script verbatim and the reasoning for the two judgement rules that make the verdicts trustworthy. Do not
-re-derive the mechanism from scratch; invoke that script exactly as written.
+Read `${CLAUDE_PLUGIN_ROOT}/awards/clause-audit-workflow.md` in full before Step 5. It has the reasoning
+for the two judgement rules that make the verdicts trustworthy; the script itself is
+`${CLAUDE_PLUGIN_ROOT}/workflow-scripts/award-clause-audit.js`, started by path in Step 5. Do not re-derive the
+mechanism or retype the script.
 
 ## The direction that had no command
 
@@ -97,248 +98,103 @@ variable, so write the path out in any shell command that needs it.
 
 ## Step 1: Resolve the service and connect
 
-```bash
-CWD=$(pwd); PARENT=$(dirname "$CWD")
-for c in "$CWD" "$PARENT/rosterio-compliance-service" "$CWD/rosterio-compliance-service"; do
-  [ -f "$c/db/schema.sql" ] && [ -d "$c/src/awards" ] && { SVC="$c"; break; }
-done
-[ -z "$SVC" ] && { echo "Run from rosterio-compliance-service or its parent."; exit 1; }
-cd "$SVC"
-source scripts/lib/psql.sh
-mkdir -p /tmp/award-clause-audit
-pwd    # the absolute service path, needed again as `service:` in Step 5
-echo "database: ${DATABASE_URL:+$(printf '%s' "$DATABASE_URL" | sed -E 's#^[a-z]+://[^@]*@([^/?]+).*#\1#')}"    # host only, never the password
-```
-
-**Every Bash call is a fresh shell.** `SVC`, anything `export`ed and the `source`
-above are gone by the next call; only the working directory carries over. So every later call that talks
-to the database (Step 2) starts with `cd "<service path>" && source scripts/lib/psql.sh`. Steps 3 and 4
-use only files and the working directory, so they need no database line. Calls that run `npm run` load
-`.env` in the same call.
-
-**Production runs.** When this is asked for against the deployed database, the local connect line is
-replaced, in EVERY Bash call that reads the database, by the production block in `award-map.md` Step 9.5.
-It sets `DATABASE_URL` inside the call, prints the host and stops unless the host is `127.0.0.1:55433`.
-The output must show that host line; a run whose output shows another host, or none, did not audit
-production and is reported as not done.
-
-**There is deliberately no `psql` binary assumed on this machine** — `scripts/lib/psql.sh` is the
-service's own answer to that, routing every query through a throwaway container (or the host network, if
-`DATABASE_URL` points at a deployed database) rather than requiring a system install. Use its
-`psql_query "<sql>"` for a read and `apply_sql "<path>"` for a file — never a bare `psql` invocation, it
-will not exist to run.
-
-Confirm the award's **text** is loaded, which is the enumeration this whole command runs on:
+Every database step goes through `af-award-db`, a script the plugin puts on the path. It finds the
+service, loads `.env`, prints which database it is about to use (host only, never the password), and
+refuses with a `STOP:` line if that is not the database the step asked for. Each Bash call is a fresh
+shell, so nothing set up in one call survives to the next; the script makes every call say where it is
+pointed.
 
 ```bash
-psql_query "SELECT count(DISTINCT clause) FROM fwc_clause WHERE award_code = '<CODE>'"
+af-award-db path      # the service path
+af-award-db which     # the database the audit will read
 ```
 
-Zero means `npm run award:fetch` and `npm run award:load` have not run for this award. There is no
-audit to do — not "no gaps", *no enumeration*, which is the same distinction the whole command is about.
-Say so and stop.
+**Production runs.** When this is asked for against the deployed database, run `af-award-db proxy up`
+first and pass `--prod` to `af-award-clauses` below. Its output must show `PRODUCTION step: database
+host is 127.0.0.1:55433`; a run whose output shows another host, or none, did not audit production and
+is reported as not done. Stop the proxy with `af-award-db proxy down` afterwards.
 
-## Step 2: Enumerate the award, and reconcile the ledger against it
+There is deliberately no system `psql` here. Inside `af-award-db`, `psql_query "<sql>"` comes from the
+service's `scripts/lib/psql.sh`, which routes through a container.
 
-Two counts, before anything is spent. They are deterministic, they take a second, and on a real award
-they are already findings:
+## Step 2 to 4: Enumerate, index and partition, in one script
 
 ```bash
-psql_query "
-SELECT (SELECT count(DISTINCT clause) FROM fwc_clause WHERE award_code = '<CODE>')          AS clauses_in_award,
-       (SELECT count(*) FROM rule_coverage WHERE instrument_id = '<CODE>')                  AS ledger_rows,
-       (SELECT count(*) FROM (SELECT DISTINCT f.clause FROM fwc_clause f
-          WHERE f.award_code = '<CODE>'
-            AND NOT EXISTS (SELECT 1 FROM rule_coverage v
-                             WHERE v.instrument_id = '<CODE>' AND v.clause = f.clause)) t)  AS clauses_with_no_ledger_row,
-       (SELECT count(*) FROM rule_coverage v WHERE v.instrument_id = '<CODE>'
-          AND NOT EXISTS (SELECT 1 FROM fwc_clause f
-                           WHERE f.award_code = '<CODE>' AND f.clause = v.clause))          AS ledger_rows_with_no_clause
-"
+af-award-clauses <CODE> [--sections 15,16,B] [--group-size 40] [--prod]
 ```
 
-`clauses_with_no_ledger_row` is the ledger's blind spot stated as a number — clauses of the published
-award its completeness check cannot report on, because that check counts its own rows. On MA000004 it is
-111 of 332. `ledger_rows_with_no_clause` is the same error pointed the other way: a disposition about a
-clause the award does not have, which usually means a renumbering landed and nobody noticed. Report both
-in Step 6 whatever the auditors find.
+The citation index searches `test/` and `src/` once per clause, so give the Bash call `timeout: 600000`.
+The script writes everything to `.autofeature/awards/<CODE>/clause-audit/` in the service and prints a
+short summary. It stops (exit 3) when the award has no clause text loaded: zero clauses means
+`npm run award:fetch` and `npm run award:load` have not run for this award. There is no audit to do,
+not "no gaps" but *no enumeration*, which is the same distinction the whole command is about. Say so
+and stop.
 
-Then pull the whole enumeration, one record per clause, with everything that points at it:
+What it does, and the rules each part holds:
 
-```bash
-TABLES=$(psql_query "
-  SELECT table_name FROM information_schema.columns
-   WHERE table_schema = 'public' AND table_name LIKE 'rule\\_%'
-     AND column_name = 'clauses' AND table_name <> 'rule_coverage'
-   ORDER BY 1")
+- **The award's own enumeration is `fwc_clause`**, Layer A, mirrored from the Commission and never
+  edited. Not the coverage ledger, which is a transcription and is smaller.
+- **Two ledger numbers, printed before anything is spent.** `clauses with no ledger row` is the ledger's
+  blind spot stated as a number: clauses of the published award its completeness check cannot report on,
+  because that check counts its own rows. On MA000004 it is 111 of 332. `ledger rows with no clause` is
+  the same error pointed the other way: a disposition about a clause the award does not have, which
+  usually means a renumbering landed and nobody noticed. Report both in Step 6 whatever the auditors
+  find.
+- **The rule tables are discovered, not listed.** `award-verify` works from a fixed list of nine, and a
+  stale list is how `rule_break_entitlement` came to be read by nothing and reported as skipped by
+  nothing. A command whose purpose is finding what nothing points at cannot afford its own version of
+  that hole, so the script asks the database which `rule_*` tables carry a `clauses` column. A rule table
+  created tomorrow is in this audit tomorrow.
+- **A citation is stripped to its clause** (`15.7(b)` counts for `15.7`, the granularity `fwc_clause`
+  numbers at); without it every paragraph-level citation matches nothing. **`clause_text` is dropped
+  from every rule row**, because the auditor already holds the award's own words.
+- **The test-citation index is a hint, and the workflow tells every auditor so.** It matches `cl 15.7`
+  and `clause 15.7`, with a trailing check so `cl 15.1` does not match `cl 15.10`. The first line it
+  returns for MA000004's cl 10 is a sentence in a block comment saying cl 10 is a heading; a run that
+  counted hits would report the award far better covered than it is. `suites.tsv` holds every
+  `describe`/`it`, so an auditor can resolve a citation to an assertion or show there is none.
+- **Groups are whole top-level sections**, packed up to `group-size:` clauses, because judging a
+  sub-clause without its siblings is how a container heading gets read as an obligation. A section
+  larger than the group size is not split: a schedule's classification definitions are judged against
+  each other or not at all.
+- **`sections:`** filters the clause list before partitioning, and the summary says the rest of the
+  award was not audited.
 
-UNION=$(for t in $TABLES; do
-  printf "    SELECT '%s' AS tbl, clauses, to_jsonb(x.*) - 'clause_text' AS row FROM %s x WHERE instrument_id = '<CODE>'\n    UNION ALL\n" "$t" "$t"
-done | sed '$ d')
-
-psql_query "
-WITH latest AS (
-  SELECT DISTINCT ON (clause) clause, heading, text
-    FROM fwc_clause WHERE award_code = '<CODE>'
-   ORDER BY clause, operative_from DESC
-),
-cited AS (
-$UNION
-),
-pointed AS (
-  SELECT regexp_replace(clauses, '\\(.*\$', '') AS clause,
-         jsonb_agg(jsonb_build_object('tbl', tbl, 'citedAs', clauses, 'row', row)) AS rows
-    FROM cited WHERE clauses IS NOT NULL AND clauses <> '' GROUP BY 1
-)
-SELECT jsonb_agg(c ORDER BY c.clause) FROM (
-  SELECT l.clause, l.heading, l.text,
-         CASE WHEN v.clause IS NULL THEN NULL
-              ELSE jsonb_build_object('status', v.status, 'note', v.note, 'source', v.source) END AS coverage,
-         coalesce(p.rows, '[]'::jsonb) AS rules
-    FROM latest l
-    LEFT JOIN rule_coverage v ON v.instrument_id = '<CODE>' AND v.clause = l.clause
-    LEFT JOIN pointed p       ON p.clause = l.clause
-) c" > /tmp/award-clause-audit/clauses.json
-```
-
-**The rule tables are discovered, not listed.** `award-verify` hardcodes its nine, and that list going
-stale is exactly how `rule_break_entitlement` came to be read by nothing and reported as skipped by
-nothing — a table in no list is not skipped, it is invisible. A command whose entire purpose is finding
-what nothing points at cannot afford its own version of that hole, so it asks the database which tables
-carry a `clauses` column and unions whatever comes back. A rule table created tomorrow is in this audit
-tomorrow.
-
-Two details that matter and are not obvious:
-
-- **The clause a row cites is stripped to its clause.** A row citing `15.7(b)` is coverage of clause
-  `15.7`, which is the granularity `fwc_clause` numbers at, hence the `regexp_replace`. Without it every
-  paragraph-level citation matches nothing and the audit reports the award unimplemented.
-- **`clause_text` is dropped from every row.** The auditor is already holding the award's own words from
-  `fwc_clause`, which is better evidence than a transcription of them, and carrying both doubles the
-  file for nothing.
-
-Read the file and confirm it parsed and that `jq length` equals `clauses_in_award`. It should, by
-construction; check anyway, because that equality is the claim this command makes.
-
-## Step 3: Index what the tests cite
-
-```bash
-jq -r '.[].clause' /tmp/award-clause-audit/clauses.json > /tmp/award-clause-audit/clause-list.txt
-
-: > /tmp/award-clause-audit/cites.tsv
-while read -r c; do
-  e=$(printf '%s' "$c" | sed 's/[.[\*^$()+?{}|]/\\&/g')
-  grep -rEn "cl(ause)? ${e}([^0-9A-Za-z.]|\$)" test/ src/ --include=*.ts 2>/dev/null \
-    | sed "s|^|$c\t|" >> /tmp/award-clause-audit/cites.tsv
-done < /tmp/award-clause-audit/clause-list.txt
-
-grep -rEn '^\s*(describe|it)\(' test/ --include=*.test.ts \
-  | sed -E 's/^([^:]+):([0-9]+): *(describe|it)\(\s*"?/\1\t\2\t\3\t/; s/",?\s*(async)?.*$//' \
-  > /tmp/award-clause-audit/suites.tsv
-```
-
-The citation loop above is the slow part (one search of `test/` and `src/` per clause, a few hundred in
-all). Run that call under `timeout --signal=TERM --kill-after=15 10m bash -c '...'` with `timeout: 600000`
-on the Bash call, as `orchestrator/run-limits.md` sets out. If it hits the limit, report it and do not
-write a half-built `cites.tsv` into the audit.
-
-`cl 15.7` and `clause 15.7` are the citation conventions this repo actually uses. The trailing
-`([^0-9A-Za-z.]|$)` is load-bearing: without it `cl 15.1` matches `cl 15.10` and the index reports a
-clause tested by a test about its neighbour.
-
-**This index is a hint and the workflow tells every auditor so.** The first line it returns for
-MA000004's cl 10 is a sentence inside a block comment in `award-text.test.ts` explaining that cl 10 is a
-heading. A clause named in a comment is not a clause with a test, and a run that counted grep hits would
-report the award far better covered than it is — which is the failure mode this command exists to stop,
-reproduced inside the command. `suites.tsv` is what lets an auditor check: it holds every test file's
-`describe`/`it` strings, so a citation can be resolved to an assertion or shown not to have one.
-
-## Step 4: Partition, and write one file per group
-
-Group by top-level section — clause `15.7` and clause `15` belong to one auditor, because judging a
-sub-clause without its siblings is how a container heading gets read as an obligation. Pack sections
-into groups up to `group-size:` clauses.
-
-```bash
-jq -R 'split("\t") | {clause: .[0], hit: (.[1:] | join(":"))}' /tmp/award-clause-audit/cites.tsv \
-  | jq -s . > /tmp/award-clause-audit/cites.json
-
-jq --argjson size 40 --slurpfile cites /tmp/award-clause-audit/cites.json '
-  ($cites[0] | group_by(.clause) | map({key: .[0].clause, value: map(.hit)}) | from_entries) as $idx
-  | map(. + {tests: ($idx[.clause] // []), section: (.clause | capture("^(?<s>[0-9]+|[A-Z])").s)})
-  | group_by(.section)
-  | reduce .[] as $sec ([]; if (.[-1] and ((.[-1].clauses | length) + ($sec | length)) <= $size)
-        then .[0:-1] + [{sections: (.[-1].sections + [$sec[0].section]), clauses: (.[-1].clauses + $sec)}]
-        else . + [{sections: [$sec[0].section], clauses: $sec}] end)
-' /tmp/award-clause-audit/clauses.json > /tmp/award-clause-audit/groups.json
-
-i=0
-while read -r g; do
-  i=$((i + 1))
-  printf '%s' "$g" | jq --arg a '<CODE>' '{award: $a, sections: .sections, clauses: .clauses}' \
-    > "/tmp/award-clause-audit/g$i.json"
-done < <(jq -c '.[]' /tmp/award-clause-audit/groups.json)
-```
-
-`< <(...)` rather than a pipe, because a `while` loop on the right of a pipe runs in a subshell and `i`
-comes back out as 0 — every group written to `g0.json`, each overwriting the last, and eight ninths of
-the award silently absent from the audit. The whole command is about absences that nothing reports; it
-should not manufacture one in its own plumbing.
-
-A section larger than `group-size:` on its own is not split — Schedule A's 42 clauses go to one auditor
-at the default 40. That is deliberate: a schedule's classification definitions are judged against each
-other or not at all.
-
-Then build the `groups` argument the workflow takes — sections, the clause **ids** (small, and the
-script checks the returned verdicts against them), and the file path:
-
-```bash
-jq -c 'to_entries | map({sections: .value.sections,
-                         clauses: [.value.clauses[].clause],
-                         file: ("/tmp/award-clause-audit/g" + ((.key + 1) | tostring) + ".json")})' \
-  /tmp/award-clause-audit/groups.json
-```
-
-Confirm the clause ids across all groups, concatenated, equal `clause-list.txt` exactly. A partition
-that drops a clause produces an audit that never knew the clause existed, and that is precisely the
-state the sixteen gaps were in.
-
-If `sections:` was given, filter `clauses.json` to those sections before this step and carry the fact
-into the report.
+The summary ends with the checks this command relies on, each PASS or FAIL: `clauses.json` has one
+record per clause of the award; the group clause ids, concatenated, equal the clause list exactly; every
+group file was written; and every requested section exists. A partition that drops a clause produces an
+audit that never knew the clause existed, which is precisely the state the sixteen gaps were in. Any
+FAIL stops the run (exit 3). Do not start the workflow on it.
 
 ## Step 5: Run the Workflow
 
-Pass the script **inline** — the Workflow tool persists it to a file on its own and returns the path,
-which is what you would use to resume, not what you pass on a first run.
+Read `.autofeature/awards/<CODE>/clause-audit/workflow-args.json` and pass its content as `args`. It is a
+JSON object (`{ award, service, suites, groups }`), not a string, and the script cannot read the file
+itself.
 
 ```
-Workflow({
-  script: "<the Workflow script from awards/clause-audit-workflow.md, verbatim>",
-  args: {
-    award:   "<CODE>",
-    service: "<the absolute service path printed by pwd in Step 1>",
-    suites:  "/tmp/award-clause-audit/suites.tsv",
-    groups:  <the array from the last command in Step 4>
-  }
-})
+Workflow({ scriptPath: "${CLAUDE_PLUGIN_ROOT}/workflow-scripts/award-clause-audit.js", args: { award: "<CODE>", service: "<service path>", suites: "<suites path>", groups: <the groups array from workflow-args.json> } })
 ```
 
 Unlike `award-verify`, the clause text is **not** passed inline. A whole award's verbatim text is
 hundreds of kilobytes and the auditors need to read files anyway to check citations, so they are handed
 paths and read them.
 
-Cost is **one auditor per group plus one synthesizer** — nine agents for a 332-clause award at the
-default group size. That is small next to `award-verify`, which spends two readers per distinct clause
-text and a skeptic on every disagreement. It is not small in wall time: each auditor reads dozens of
-clauses in full and opens test files to confirm what the citation index only suggests, and that reading
-is the work. Say the group count and the agent count before firing it. A `sections:`-scoped re-audit is
-one or two agents and can be run without asking.
+Cost is **one auditor per group plus one synthesizer**, nine agents for a 332-clause award at the
+default group size (the summary prints the number). That is small next to `award-verify`. It is not
+small in wall time: each auditor reads dozens of clauses in full and opens test files to confirm what
+the citation index only suggests, and that reading is the work. Say the group count and the agent count
+before firing it. A `sections:`-scoped re-audit is one or two agents and can be run without asking.
+
+The workflow runs in the background and returns a finished `report` string. When it finishes, save that
+report (Step 6) and print it; do not rebuild it.
 
 ## Step 6: Report
 
-Present, in this order:
+The workflow's `report` already holds this order, built in code so this turn only has to save and print
+it, whatever model the session is on when the workflow finishes. Add item 5 from the Step 2 summary.
 
-1. **Unverdicted clauses first, before any count.** `unverdicted` and `lostGroups` from the workflow. A
+1. **Unverdicted clauses first, before any count.** `cutByLimit`, `unverdicted` and `lostGroups` from the workflow. A
    run that verdicted 290 of 332 clauses did not audit the award — it audited 290 clauses and does not
    know about 42, and each of those is in the same state the sixteen gaps were in: nothing pointing at
    it and nothing saying so. Re-run those sections scoped before quoting a total. Leading with the

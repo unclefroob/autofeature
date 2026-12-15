@@ -33,31 +33,7 @@ fix them before the PR ships. This is a code and docs review — not a live test
 Before anything else, detect if this feature has developer-facing surface area:
 
 ```bash
-# Base branch (same snippet as feature-ship.md "Base branch"; paste it at the top of this call, variables do not carry over)
-BASE=""   # If the request or CLAUDE.md / .autofeature/patterns.md names a base branch, set it here: BASE=develop
-if [ -n "$BASE" ]; then
-  WHY="named by the request or the repo's notes"
-else
-  git fetch origin --quiet 2>/dev/null
-  DEFAULT=$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null | sed 's#^origin/##')
-  if [ -z "$DEFAULT" ]; then
-    for b in main master; do git rev-parse --verify --quiet "origin/$b" > /dev/null && { DEFAULT=$b; break; }; done
-  fi
-  HAS_STAGING=no; git rev-parse --verify --quiet origin/staging > /dev/null && HAS_STAGING=yes
-  NOTES_SAY_STAGING=no
-  grep -hiE 'staging' CLAUDE.md .autofeature/patterns.md 2>/dev/null | grep -qiE 'pull request|\bPRs?\b' && NOTES_SAY_STAGING=yes
-  PR_BASE=$(gh pr list --state merged --limit 10 --json baseRefName --jq '[.[].baseRefName] | group_by(.) | max_by(length) | .[0] // empty' 2>/dev/null)
-  if [ "$HAS_STAGING" = yes ] && [ "$NOTES_SAY_STAGING" = yes ]; then
-    BASE=staging; WHY="origin/staging exists and the repo notes say pull requests go there"
-  elif [ -n "$PR_BASE" ] && git rev-parse --verify --quiet "origin/$PR_BASE" > /dev/null; then
-    BASE=$PR_BASE; WHY="most of the last ten merged pull requests went there"
-  else
-    BASE=$DEFAULT; WHY="origin/HEAD, or whichever of main/master exists"
-    [ "$HAS_STAGING" = yes ] && WHY="$WHY (origin/staging also exists, but nothing in the repo notes says pull requests go there)"
-  fi
-fi
-[ -z "$BASE" ] && { echo "NO BASE BRANCH FOUND: ask the user"; exit 1; }
-echo "BASE=$BASE ($WHY)"
+BASE=<base branch>   # written out: the `base:` line of `af-detect --online` (feature-ship.md, "Base branch")
 git diff "origin/$BASE" --name-only
 ```
 
@@ -225,7 +201,7 @@ Check:
 
 ```bash
 # Check if new endpoints/commands have corresponding doc changes
-# (paste the same base-branch snippet from the Applicability Gate at the top of this call)
+BASE=<base branch>   # the same branch as in the Applicability Gate
 git diff "origin/$BASE" --name-only | grep -E '(route|command|controller|handler)' | head -10
 git diff "origin/$BASE" --name-only | grep -E '(README|docs/|CHANGELOG)' | head -10
 ```

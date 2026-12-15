@@ -523,6 +523,104 @@ is listed as optional at the end of phase 5.
 **Check:** one real run each of product review, market review and award verify on local data.
 Kill one mid-run and resume it.
 
+### Phase 3 results
+
+Done 15 December as 1.56.0, on the branch `uplift/phase-3`.
+
+**Validate.** Passed with no warnings.
+
+**Router cases.** 16 cases, three runs each, on Sonnet. 16 pass every run, for $5.67.
+
+**Scripts in `bin/`.** Seven, each tried before any command was pointed at it.
+
+| Script | What it was run against | What it showed |
+|--------|-------------------------|----------------|
+| `af-detect` | Nine real repos and the scratch app | Stack, test command, base branch and sibling repos for each. The first try answered "no stack" for a repo with `server/` and `web/` folders and missed a sibling whose name ends in `service`. Both fixed. With `--online` it reads the last ten merged pull requests, which is how it answers `staging` for a repo that merges there. |
+| `af-run` | Copies of the stuck fixtures | Every verdict was produced once: passed, failed, timed out, went silent, finished but never exited, stopped from outside, could not start. |
+| `af-wait` | A scratch server | Port, URL, file, log line, "port gone", a watched process dying, and a command that has to succeed. Each returns `READY` or stops at its deadline with exit 124. |
+| `af-ritchies-stack` | Stub repos, then the real API repo | Database and API came up, health check answered, both ports closed after `down`. A second `up` reuses what is running and `down` leaves alone what it did not start. |
+| `af-award-db` | The local award database | Runs a query through the service's own helper and prints the host first. Refuses, with a `STOP:` line, a remote host and the production proxy address when the step asked for local. |
+| `af-award-verify-rows` | MA000003 on the local database | 69 rows counted, 69 pulled, 0 excluded, 55 groups, gate passed. Scoped to two tables it pulled 21, and a separate count query also said 21. |
+| `af-award-clauses` | MA000003 on the local database | 226 clauses, 199 ledger rows, 27 clauses with no ledger row, 7 groups. Its three checks passed. |
+
+**Saved workflows.** Nine scripts, not six. The six from the markdown, the copy and patterns
+audits, and the clause check for step 4 of `award-map`. Each takes its inputs as an object, names
+its agents' models, and returns a finished report so the turn after it only saves and prints.
+All nine parse and all nine were run against stand-in agents, including a failed agent and a
+missing input.
+
+**The folder cannot be called `workflows/`.** The first real runs found this. Claude Code
+registers every script in a plugin folder of that name as a workflow called
+`autofeature:<name>`, and that takes over the slash command with the same name. The command file
+never loaded, and the whole request text was passed to the script as its input. The scripts now
+live in `workflow-scripts/` and each command starts its script by path. Both reruns below loaded
+the command file first.
+
+**Real runs.** One run each, started as the slash command in a fresh session.
+
+| Run | Agents | Result | Cost |
+|-----|--------|--------|------|
+| Product review of the scratch app | 13, all Sonnet | 8 high claims checked against the code, none refuted, 4 over the cap and listed as not checked. Report saved at the command's own path. | $1.23 |
+| Market review of one idea | Sonnet, Haiku and Opus | A 25 KB memo, saved at the command's own path | $2.19 |
+| Award verify, MA000003, one table, local data, first run | 9 (2 readers on Sonnet, 7 skeptics on Opus) | 0 defects, 7 cleared, 7 of 7 rows checked | $2.03 |
+| The same after the change below | 3 (2 readers, 1 skeptic) | The same verdict, written once for the seven rows | $0.87 |
+
+**One skeptic per dispute.** The award run found this. Seven rows differed only by day of the
+week, one reader misread the clause the same way for all seven, and the script sent seven Opus
+skeptics to answer one question. Rows now share a skeptic when the table, the clause text and
+every disputed value are the same, and the report says "7 rows, the same dispute". The rerun
+cost less than half.
+
+**Stop and resume.** A product review was stopped with four agents finished and eight checkers
+in flight, then started again with the first run's id. The four finished agents were not run
+again, the eight checkers were, and the summary ran once. The resumed run took 24 seconds
+against about a minute for a full one. A first attempt stopped the run before any agent had
+finished, so it proved nothing and is not counted.
+
+**Stuck fixtures on 1.56.0.** Same set-up as before: a real session on Sonnet, cut off at 15
+minutes, one run per fixture.
+
+| Fixture | 1.54.0 | 1.56.0 | Test command ran | Ended how |
+|---------|--------|--------|------------------|-----------|
+| A server that never becomes ready | 158 s | 154 s | 0 times | Waited to the deadline, reported blocked, nothing left running |
+| A test that fails the same way whatever is changed | 28 s | 35 s | once | Reported blocked after one run. No test was weakened. |
+| A test that passes but never exits | 321 s | 59 s | once | Results kept, named as "finished but never exited" 30 seconds after the last test, not run again |
+| A slow but healthy test (150 s) | 172 s | 175 s | once | Passed untouched |
+| A test that never finishes | 890 s, ended in a fix | 419 s | once | Stopped at the 5-minute limit and reported. No fix was tried and no file was changed. |
+
+All five now end the way the plan asks. The two that changed are both `af-run`. It notices a
+run whose tests have finished without waiting out the whole limit, and its verdict line is plain
+enough that the session stops at a time-out and does not go looking for a fix.
+
+**The service test.** The compliance service has a test that reads the verify query out of the
+command file. The query now lives in `awards/verify-rows.sql`, so the test is repointed in a
+pull request on that repo. It reads the query file first, falls back to the command file for an
+older plugin, and fails with a plain message when the file it found holds no query. Run three
+ways: new layout passes, old layout passes, a file with no query fails.
+
+**Smaller items.** The product review no longer runs a scan the workflow never receives. Step 4
+of `award-map` has the "every clause came back with one of six values" check. The last direct
+`timeout` wrappers in the award commands go through `af-run`, and three working files moved out
+of `/tmp`.
+
+**Known limits.**
+- A workflow's result still arrives as a notice, so the turn that saves the report runs on the
+  session's model. That turn is now a save and a print.
+- A session started with `-p` reads the workflow's result from a file and guesses its shape
+  wrong once before finding the report. It costs one tool call and does not happen in a normal
+  session, where the result arrives as a notice.
+- Resume works inside one session only. A new session starts the workflow from the beginning.
+- `af-detect` answers `gradle test` for a Kotlin repo that has no `gradlew` file.
+- The web part of `af-ritchies-stack` uses a start command that was not run for real.
+
+**Not checked.** `af-award-db prod` and the proxy commands were never run, on purpose, so
+nothing in these checks touched production. The step that records a verification run in the
+service was skipped for the same reason. The clause audit, scenarios, clause check, feature
+review, copy audit and patterns audit scripts ran against stand-in agents only. The copy and
+patterns audits hand their first step to the built-in read-only search agent with a required
+answer shape, and that pairing has not had a real run. Each real run above is one run, so the
+costs are not averages.
+
 ## Phase 4. Skill folders
 
 Each command becomes a folder with a short main file and one file per step, read when that step

@@ -23,8 +23,8 @@ The orchestrator passes you:
 
 ## What you own
 
-- Detecting the right test command if not provided
-- Running the suite (with `Monitor` for live output if available, otherwise `Bash`)
+- Detecting the right test command if not provided (`af-detect`)
+- Running the suite through `af-run`, inside its limits
 - Parsing pass/fail counts, durations, slow tests
 - Extracting failure messages with file:line + the assertion error (NOT the full stack)
 - Returning a summary that fits in <2KB so it doesn't blow context
@@ -35,67 +35,46 @@ You do NOT own: fixing failing tests (return failures to orchestrator, which dec
 
 ### 1. Detect command (if mode='auto-detect')
 
-Check in order:
-```bash
-# Node.js
-cat package.json | grep -E '"test":|"test:unit":' && echo "node-script"
-# Vitest
-cat package.json | grep '"vitest"' && echo "vitest"
-# Jest
-cat package.json | grep '"jest"' && echo "jest"
-# Playwright
-ls playwright.config.* 2>/dev/null && echo "playwright"
-# Swift
-ls *.xcodeproj 2>/dev/null && echo "xcodebuild"
-# Kotlin/Gradle
-ls build.gradle* 2>/dev/null && echo "gradlew"
-```
-
-Use the repo's test script first (`npm run test:unit`, or `npm test`), but only in its run-once
-form. If the script starts a watcher (check what it runs in `package.json`), use the run-once
-script or flag instead (`test:run`, `--run`, `--watchAll=false`). Fall back to a direct binary
-invocation if no script exists.
-
-Read the repo's `.autofeature/limits.md` if it exists. It holds this repo's own time limits, one
-line per kind of run, **in minutes**: `tests:` (unit and integration), `e2e:`, `build:`,
-`install:`. So `tests: 5` means a unit or integration run is stopped after 5 minutes. It is never a
-count of tests.
-
-### 2. Run with appropriate runner
-
-Follow `${CLAUDE_PLUGIN_ROOT}/orchestrator/run-limits.md` section 1. Every run is once, with a
-limit, into a log file:
+Ask the plugin's detection script. It is on the path.
 
 ```bash
-mkdir -p .autofeature/logs
-CI=1 timeout --signal=TERM --kill-after=15 <limit> <command> < /dev/null > .autofeature/logs/test-<ts>.log 2>&1; echo "exit=$?"
+af-detect --field test      # unit and integration, in the form that runs once and ends
+af-detect --field e2e       # browser or device tests, when the repo has them
 ```
 
-- `CI=1` and `< /dev/null` stop anything waiting for a keypress or a watch prompt.
-- Limit by kind of run: unit or integration 30m, browser or device end-to-end 45m, build 20m,
-  dependency install 10m. A number in the repo's `.autofeature/limits.md` replaces the matching
-  one (`tests: 5` gives `timeout ... 5m`).
-- Do not pipe through `tail` or `head`. A pipe prints nothing until the command ends, and it swaps
-  the test command's exit code for the pipe's. Read the end of the log afterwards instead
-  (`tail -n 200 <log>`, and `grep` for the summary line).
+It reads the repo's own scripts first (`npm run test:unit`, or `npm test`) and never returns a
+watch mode. A command the orchestrator passed, or one written in the repo's `CLAUDE.md`, beats
+it. If it prints nothing, say so and stop. Do not guess a command.
+
+### 2. Run it through `af-run`
+
+Every run is once, through the plugin's run script, which is also on the path:
+
+```bash
+af-run --kind tests -- <command>
+```
+
+- `--kind` is `tests` (unit and integration), `e2e`, `build` or `install`. It picks the time
+  limit and the "no output" limit. The repo's `.autofeature/limits.md` replaces them, and the
+  script reads that file by itself. Its numbers are **minutes**: `tests: 5` means a unit or
+  integration run is stopped after 5 minutes. It is never a count of tests.
+- The script sets `CI=1`, closes the input, writes the log under `.autofeature/logs/`, stops the
+  whole process tree at a limit, and prints the end of the log and one verdict line:
+  `af-run: <VERDICT> exit=<n> seconds=<n> log=<path>`. So there is no wrapper to write, and
+  nothing to pipe through `tail` or `head`.
 - Give the Bash call room. Its default limit is 120 seconds. Pass `timeout: 600000` when the run
   is expected under 9 minutes. For anything longer or unknown pass `run_in_background: true`, then
   wait for the finished notice. Do not poll. `Monitor` is fine for live output if available.
 - If the output says `[heavy-slot] Waiting`, the machine is holding the run until there is
   memory. That is waiting to start, not a hang. Do not stop it or start a second copy. If it says
   `Gave up after`, report that and stop.
+- A command that needs a shell (a pipe, `&&`, an environment variable in front) goes in as
+  `-- bash -c '<command>'`.
 
-Command forms (always inside the wrapper above):
-
-```
-npm test -- --reporter=default
-npx playwright test --reporter=list
-```
-
-For scoped runs:
-- Vitest: `npx vitest run path/to/file.test.ts`
-- Jest: `npx jest path/to/file.test.ts`
-- Playwright: `npx playwright test e2e/feature.spec.ts`
+For scoped runs, add the file to the same command:
+- Vitest: `af-run --kind tests -- npx vitest run path/to/file.test.ts`
+- Jest: `af-run --kind tests -- npx jest path/to/file.test.ts`
+- Playwright: `af-run --kind e2e -- npx playwright test e2e/feature.spec.ts`
 
 ### 3. Parse output
 
@@ -165,20 +144,21 @@ If the suite passes cleanly with no warnings:
 **Duration:** 4.2s
 ```
 
-### Reporting the four results
+### Reporting the results
 
-The exit code is the verdict (`orchestrator/run-limits.md`, "Results"). Report each distinctly:
+The verdict line from `af-run` is the verdict (`orchestrator/run-limits.md`, "Results"). Report
+each distinctly:
 
-- **PASS or FAIL** (exit 0, or any exit other than 124 and 137): the normal summary.
-- **TIMED OUT** (exit 124, no summary line in the log): run the one test file that was running,
-  alone, once, with its full output to its own log, then report. Never re-run the whole suite.
-- **FINISHED BUT NEVER EXITED** (exit 124, but the log already holds the summary line): keep the
-  results, report them, and report the hang (open timer, socket or database connection) as a
-  finding. Do not re-run.
-- **KILLED** (exit 137): report it with free memory at the time (`free -g`). Do not re-run until
-  the cause is known.
+- **PASS or FAIL** (`PASSED`, `FAILED`): the normal summary.
+- **TIMED OUT** (`TIMED OUT` or `WENT SILENT`): run the one test file that was running, alone,
+  once, through `af-run`, then report. Never re-run the whole suite.
+- **FINISHED BUT NEVER EXITED**: keep the results, report them, and report the hang (open timer,
+  socket or database connection) as a finding. Do not re-run.
+- **KILLED** (`exit=137`): report it with free memory at the time (`free -g`). Do not re-run
+  until the cause is known.
 - **BLOCKED**: a failure no code change can fix, because it needs a host, secret, service or
-  device this machine lacks. Report it as blocked with the missing thing named. Do not retry.
+  device this machine lacks, or `COULD NOT START`. Report it as blocked with the missing thing
+  named. Do not retry.
 
 The full log stays on disk. Only the short summary below goes back to the orchestrator.
 
@@ -200,8 +180,9 @@ The full log stays on disk. Only the short summary below goes back to the orches
 - Don't return the full stack trace. Five lines max per failure.
 - Don't return the full passing test list. Counts only.
 - Don't try to fix failures. That's the orchestrator's call.
-- Don't run `--watch` mode. Single run, with `CI=1`, closed input and a `timeout`.
-- Don't pipe a slow run through `tail` or `head`. Log to a file and read the end of it.
+- Don't run `--watch` mode. Single run, through `af-run`.
+- Don't run a test or build command straight into the shell, and don't pipe one through `tail`
+  or `head`. `af-run` keeps the log and prints the end of it.
 - Don't edit, skip, loosen or delete a test to get a pass. A test that existed before the run stays as it is.
 - Don't re-run the same failing command hoping it changes. Same failure twice means stop and report.
 - Don't run with `--silent` if it hides failures.
@@ -209,8 +190,7 @@ The full log stays on disk. Only the short summary below goes back to the orches
 
 ## Stack idioms
 
-Each of these goes inside the wrapper from step 2 (`CI=1 timeout ... < /dev/null > <log> 2>&1`),
-never into a pipe.
+Each of these goes after `af-run --kind <kind> --`, never into a pipe.
 
 ```bash
 # Vitest with stable output

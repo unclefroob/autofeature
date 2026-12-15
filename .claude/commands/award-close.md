@@ -79,25 +79,23 @@ each changes what the command must do:
 
 ## Step 0: Preflight
 
-Resolve the service exactly as `award-map` Step 0 does — the same directory
-probe, the same `scripts/lib/psql.sh` (there is no system `psql` on this
-machine). Then:
+Resolve the service exactly as `award-map` Step 0 does: `cd "$(af-award-db path)"`.
 
-**Every Bash call is a fresh shell.** The service path, anything `export`ed and
-anything `source`d in one call is gone in the next; only the working directory carries over. So every Bash
-call below that touches the database starts with `cd "<service path>" && source scripts/lib/psql.sh`, and
-loads `.env` in that same call when it runs an `npm run` script (`set -a; . ./.env; set +a`). Slow
-commands (`npm test`, `npm run verify`, builds, loads) follow `orchestrator/run-limits.md`: run under
-`timeout`, write to a log under `.autofeature/logs/` instead of piping through `tail`, and give the Bash
-call `timeout: 600000` or `run_in_background: true`. For example:
+**Every call that touches the database goes through `af-award-db local`** (`-c '<commands>'`, or
+`-- <one command>`). Each Bash call is a fresh shell, so nothing set up in one call survives to the next;
+the script loads `.env`, prints which database it is using, refuses anything that is not local, and makes
+`psql_query` and `npm run` work inside the call. There is no system `psql` on this machine. Slow
+commands (`npm test`, `npm run verify`, builds, loads) follow `orchestrator/run-limits.md`: each goes
+through `af-run`, which sets the time limit, keeps the log under `.autofeature/logs/` and prints the end
+of it with one verdict line. Give the Bash call `timeout: 600000` or `run_in_background: true`. For
+example:
 
 ```bash
-mkdir -p .autofeature/logs; git check-ignore -q .autofeature/logs || printf '.autofeature/logs/\n.autofeature/run-state/\n' >> "$(git rev-parse --git-path info/exclude)"
-CI=1 timeout --signal=TERM --kill-after=15 30m npm test < /dev/null > .autofeature/logs/close-test.log 2>&1; echo "exit=$?"
+af-run --kind tests --log .autofeature/logs/close-test.log -- npm test
 ```
 
 This command works on the local database. If it is ever pointed at the deployed one, that is promotion
-and belongs to `award-map` Step 9.5, including its production block that prints the database host.
+and belongs to `award-map` Step 9.5 and `af-award-db prod`.
 
 1. `git status --porcelain` clean, or the user confirms the tree.
 2. Database up and loaded; `npm run verify` and `npm test` both green. Record the
@@ -195,13 +193,12 @@ would need — a list somebody can schedule in the other repo, not a shrug.
 
 ### The checkpoint
 
-Run it the Step 0 way (a limit, a log, the exit code as the verdict), with `timeout: 600000` or
+Run it the Step 0 way (through `af-run`, the verdict line as the verdict), with `timeout: 600000` or
 `run_in_background: true` on the Bash call:
 
 ```bash
-CI=1 timeout --signal=TERM --kill-after=15 30m bash -c \
-  'npm run rules:load && npm run closure -- <CODE> && npm test' \
-  < /dev/null > .autofeature/logs/close-checkpoint.log 2>&1; echo "exit=$?"
+af-run --kind tests --log .autofeature/logs/close-checkpoint.log -- bash -c \
+  'npm run rules:load && npm run closure -- <CODE> && npm test'
 ```
 
 Axis 8 at zero means the award is ACCOUNTED and the backlog is complete. Present:

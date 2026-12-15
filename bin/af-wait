@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+"""af-wait: the one way to wait for something, always with a deadline.
+
+    af-wait port <port> [--host HOST]          something is listening
+    af-wait url <url> [--status CODE]          the URL answers (any status below 500, or CODE)
+    af-wait file <path>                        the file exists and is not empty
+    af-wait log <path> <regex>                 a line in the file matches
+    af-wait gone <port> [--host HOST]          nothing is listening any more (after a teardown)
+    af-wait cmd -- <command> [args...]         the command exits 0 (a booted emulator, a deploy check)
+
+    Common options:  --deadline SEC (default 120)   --every SEC (default 2)
+                     --pid PID   give up at once if this process dies (the server being waited on)
+
+Exit codes: 0 ready, 124 deadline passed, 1 the watched process died, 2 bad arguments.
+On anything but 0 it prints what it last saw, so the caller can report it and stop.
+A wait is retried once at most, and only after something was changed.
+"""
+import os
+import re
+import socket
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+
+def fail(msg):
+    sys.stderr.write("af-wait: %s\n" % msg)
+    sys.stderr.write(__doc__.split("\n\n")[1] + "\n")
+    sys.exit(2)
+
+
+def take(args, name, default=None, cast=str):
+    if name in args:
+        i = args.index(name)
+        if i + 1 >= len(args):
+            fail("%s needs a value" % name)
+        val = args[i + 1]
+        del args[i:i + 2]
+        try:
+            return cast(val)
+        except ValueError:
+            fail("%s: bad value %r" % (name, val))
+    return default
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def check_port(host, port):
+    try:
+        with socket.create_connection((host, port), timeout=2):
+            return True, "something is listening on %s:%d" % (host, port)
+    except OSError as e:
+        return False, "nothing listening on %s:%d (%s)" % (host, port, e.strerror or e)
+
+
+def check_url(url, want):
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, method="GET"), timeout=5) as r:
+            code = r.status
+    except urllib.error.HTTPError as e:
+        code = e.code
+    except Exception as e:  # refused, reset, timed out, bad TLS
+        return False, "%s did not answer (%s)" % (url, getattr(e, "reason", e))
+    ok = (code == want) if want else code < 500
+    return ok, "%s answered %d" % (url, code)
+
+
+def check_file(path):
+    try:
+        size = os.path.getsize(path)
+    except OSError:
+        return False, "%s does not exist" % path
+    return size > 0, "%s is %d bytes" % (path, size)
+
+
+def check_log(path, pattern):
+    try:
+        with open(path, errors="replace") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return False, "%s does not exist" % path
+    for line in lines:
+        if pattern.search(line):
+            return True, "matched: %s" % line.strip()[:200]
+    last = lines[-1].strip()[:200] if lines else "(empty)"
+    return False, "no match in %d lines of %s; last line: %s" % (len(lines), path, last)
+
+
+def check_cmd(argv, each):
+    try:
+        r = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, timeout=each)
+    except subprocess.TimeoutExpired:
+        return False, "the command did not finish in %d s" % each
+    except OSError as e:
+        fail("could not run %s: %s" % (argv[0], e.strerror or e))
+    out = r.stdout.decode(errors="replace").strip().splitlines()
+    last = out[-1][:200] if out else "(no output)"
+    return r.returncode == 0, "exit %d, last line: %s" % (r.returncode, last)
+
+
+def main():
+    args = sys.argv[1:]
+    command = None
+    if "--" in args:
+        i = args.index("--")
+        args, command = args[:i], args[i + 1:]
+    if not args or args[0] in ("-h", "--help"):
+        print(__doc__)
+        sys.exit(0 if args else 2)
+    deadline = take(args, "--deadline", 120.0, float)
+    every = take(args, "--every", 2.0, float)
+    pid = take(args, "--pid", None, int)
+    host = take(args, "--host", "127.0.0.1")
+    status = take(args, "--status", None, int)
+    what, rest = args[0], args[1:]
+
+    if what == "cmd" and command and not rest:
+        each = max(5.0, min(30.0, deadline))
+        check = lambda: check_cmd(command, each)
+    elif command is not None:
+        fail("only the cmd form takes a command after --")
+    elif what in ("port", "gone") and len(rest) == 1 and rest[0].isdigit():
+        port = int(rest[0])
+        if what == "port":
+            check = lambda: check_port(host, port)
+        else:
+            def check():
+                up, seen = check_port(host, port)
+                return (not up), seen
+    elif what == "url" and len(rest) == 1:
+        check = lambda: check_url(rest[0], status)
+    elif what == "file" and len(rest) == 1:
+        check = lambda: check_file(rest[0])
+    elif what == "log" and len(rest) == 2:
+        try:
+            pattern = re.compile(rest[1])
+        except re.error as e:
+            fail("bad pattern: %s" % e)
+        check = lambda: check_log(rest[0], pattern)
+    else:
+        fail("could not read: %s" % " ".join(sys.argv[1:]))
+
+    start = time.time()
+    seen = ""
+    while True:
+        ok, seen = check()
+        waited = time.time() - start
+        if ok:
+            print("af-wait: READY after %d s (%s)" % (waited, seen))
+            sys.exit(0)
+        if pid is not None and not alive(pid):
+            print("af-wait: PROCESS DIED after %d s, process %d is gone (last seen: %s)" % (waited, pid, seen))
+            sys.exit(1)
+        if waited >= deadline:
+            print("af-wait: DEADLINE PASSED after %d s (last seen: %s)" % (deadline, seen))
+            sys.exit(124)
+        time.sleep(min(every, max(0.1, deadline - waited)))
+
+
+if __name__ == "__main__":
+    main()

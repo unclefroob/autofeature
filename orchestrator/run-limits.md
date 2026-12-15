@@ -17,48 +17,63 @@ exited. The same failing command run over and over was rare. Watch mode never ca
 
 ## 1. Slow commands (tests, builds, installs, server starts)
 
-**Run it once, with a limit, into a log.**
+**Run it once, through `af-run`.** The plugin puts `af-run` on the path.
 
 ```bash
-CI=1 timeout --signal=TERM --kill-after=15 <limit> <command> < /dev/null > <log> 2>&1; echo "exit=$?"
+af-run --kind tests -- npm test
 ```
 
-- `CI=1` and the closed input (`< /dev/null`) stop anything waiting for a keypress, a watch
-  prompt or an install question.
-- Use the run-once form of the command. Never a watch mode. If a repo's `test` script starts a
-  watcher, use its run-once script or flag (`test:run`, `--run`, `--watchAll=false`).
-- Write to a log file under `.autofeature/logs/`. Do not pipe a slow command through `tail` or
-  `head`: a pipe prints nothing until the command ends, so slow and hung look the same, and it
-  swaps the command's exit code for the pipe's. Read the end of the log afterwards.
-- The exit code is the verdict. `exit=0` passed. `exit=124` hit the limit. `exit=137` was killed
-  (by the limit's second signal, or by the machine running out of memory). Anything else failed.
-- `.autofeature/logs/` and `.autofeature/run-state/` are scratch and must never be committed.
-  Before the first slow command of a run in a repo, run this once. It adds both to the repo's
-  local exclude file when they are not already ignored, which changes nothing that is tracked:
-  ```bash
-  mkdir -p .autofeature/logs; git check-ignore -q .autofeature/logs || printf '.autofeature/logs/\n.autofeature/run-state/\n' >> "$(git rev-parse --git-path info/exclude)"
-  ```
-- On a Mac, `timeout` and `setsid` are not installed by default. Use `gtimeout` (from Homebrew's
-  coreutils) in place of `timeout`. If neither exists, say so and ask before running anything slow
-  without a limit. In place of `setsid ... &`, start the server as its own Bash call with
-  `run_in_background: true` and stop it by stopping that background task.
+`--kind` is `tests`, `e2e`, `build` or `install` and picks the limits below. `af-detect --field
+test` prints the repo's run-once test command (a command written in the repo's `CLAUDE.md` beats
+it). A command that needs a shell goes in as `-- bash -c '<command>'`, and one that belongs in
+another folder takes `--cwd <dir>`.
+
+What `af-run` does, so no step has to remember to:
+
+- Sets `CI=1` and closes the input, which stops anything waiting for a keypress, a watch prompt
+  or an install question. Still give it the run-once form of the command, never a watch mode.
+- Writes all output to a log under `.autofeature/logs/` and keeps that folder out of git (it adds
+  it to the repo's local exclude file when it is not already ignored). So never pipe a slow
+  command through `tail` or `head`: a pipe prints nothing until the command ends, so slow and
+  hung look the same, and it swaps the command's exit code for the pipe's.
+- Stops the whole process tree at a hard time limit, when the output goes quiet for too long, or
+  when the summary line has printed and the process will not exit.
+- Prints the end of the log and one verdict line, and exits with a code that says which.
+
+| Verdict line | Exit code | Meaning |
+|--------------|-----------|---------|
+| `PASSED` | 0 | The command exited 0. |
+| `FAILED` | the command's own | The command exited by itself with an error. |
+| `TIMED OUT` | 124 | It reached the hard limit. |
+| `WENT SILENT` | 123 | No output for the quiet limit. |
+| `FINISHED BUT NEVER EXITED` | 122 | The summary printed and the process stayed alive. The results in the log are good. |
+| `COULD NOT START` | 121 | The command was not found or could not run. |
+| `STOPPED FROM OUTSIDE` | 128 + signal | The shell call was cancelled. The process tree was stopped with it. |
+
+It needs only `python3`, so it works the same on a Mac, where `timeout` and `setsid` are missing.
+A server that has to stay up is not a job for `af-run`: start it the way
+`adapted/feature-test.md` does (its own process group with the id recorded in a file, or on a Mac
+its own Bash call with `run_in_background: true`), wait for it with `af-wait` (section 2) and
+stop it in the same step.
 
 **Limits.** Sized from real runs, where a healthy test run takes under 3 minutes at the median
 and 1 in 10 takes more than 5.
 
-| Kind | Limit |
-|------|-------|
-| Unit or integration tests | 30 minutes |
-| Browser or device end-to-end tests | 45 minutes |
-| Build | 20 minutes |
-| Dependency install | 10 minutes |
+| Kind | Hard limit | No output for |
+|------|------------|---------------|
+| Unit or integration tests | 30 minutes | 10 minutes |
+| Browser or device end-to-end tests | 45 minutes | 15 minutes |
+| Build | 20 minutes | 10 minutes |
+| Dependency install | 10 minutes | 5 minutes |
 
-A repo may set its own in `.autofeature/limits.md`, and the file is read before the first slow
-command of a run. One line per kind, in minutes. A repo with a known long suite should raise its
-number, and a repo whose whole suite takes seconds should lower it, so a hang is caught sooner.
+A repo may set its own in `.autofeature/limits.md`, which `af-run` reads by itself. One line per
+kind, in minutes. A repo with a known long suite should raise its number, and a repo whose whole
+suite takes seconds should lower it, so a hang is caught sooner. `--limit` and `--quiet` on the
+command line beat the file.
 
 ```
 tests: 45
+tests-quiet: 5
 e2e: 60
 build: 20
 install: 10
@@ -78,18 +93,18 @@ than an ordinary test run. For every slow command do one of these.
 **The memory queue is not a hang.** Some machines hold a test or build until there is memory for
 it and print `[heavy-slot] Waiting`. That is waiting to start. Do not stop it, do not start a
 second copy, do not report it as stuck. Time in the queue counts against the shell call's limit
-but not against `timeout`, which is one more reason to run in the background. If the queue itself
+but not against `af-run`'s own limit, which only starts once the command does. If the queue itself
 gives up (`Gave up after`), report that and stop. Do not retry in a loop.
 
 **Results**
 
 | What happened | What to do |
 |---------------|------------|
-| Passed or failed inside the limit | Report it. |
-| Hit the limit with no summary line in the log | "Timed out." Run the one test file that was running, alone, once, with its full output. Then report. Never re-run the whole suite blind. |
-| Hit the limit and the log already holds the summary line | "Finished but never exited" (an open timer, socket or database connection). Keep the results, stop the process, report it as a finding. Do not re-run. |
-| The shell call's own limit passed before the command's | Read the end of the log before anything else. Summary line there: finished but never exited, as above. Still printing progress: it is slow, not stuck, so let it run in the background to its limit. Nothing new for several minutes: timed out, as above. |
-| Killed with `exit=137` | Report it as killed, with free memory at the time (`free -g`). Do not re-run until the cause is known. |
+| `PASSED` or `FAILED` | Report it. |
+| `TIMED OUT` or `WENT SILENT` | Run the one test file that was running, alone, once, through `af-run`. Then report. Never re-run the whole suite blind. |
+| `FINISHED BUT NEVER EXITED` | Something is holding the process open (a timer, a socket, a database connection). Keep the results, report it as a finding. Do not re-run. |
+| The shell call's own limit passed before `af-run` printed its verdict | Read the end of the log before anything else. Summary line there: finished but never exited, as above. Still printing progress: it is slow, not stuck. Nothing new for several minutes: timed out, as above. |
+| Exit code 137 | Killed, most often by the machine running out of memory. Report it with free memory at the time (`free -g`). Do not re-run until the cause is known. |
 
 **Stop what you started.** Every server, emulator, proxy or daemon a step starts is stopped by
 that step before it returns, by process group and not just the parent. Before starting a server,
@@ -101,18 +116,30 @@ Every wait has a deadline and a next move. This covers a server becoming ready, 
 simulator booting, a deploy, a pull request check, the Mac hand-off and an element in a browser.
 
 ```bash
-for i in $(seq 1 60); do curl -sf -m 2 http://127.0.0.1:3000/health > /dev/null && { echo READY; break; }; [ "$i" = 60 ] && echo "NOT READY after 60 checks"; sleep 2; done
+af-wait url http://127.0.0.1:3000/health --deadline 120
 ```
 
-- The loop is counted. Never `until ...; do sleep; done` and never `while true`, which wait for
-  ever when the thing never comes.
+`af-wait` is on the path with the plugin. It waits for one thing and always stops at its deadline.
+
+| Form | Ready when |
+|------|------------|
+| `af-wait port <port>` | Something is listening. |
+| `af-wait url <url>` | The URL answers (any status below 500, or `--status <code>`). |
+| `af-wait file <path>` | The file exists and is not empty. |
+| `af-wait log <path> <regex>` | A line in the file matches. |
+| `af-wait gone <port>` | Nothing is listening any more, after a teardown. |
+| `af-wait cmd -- <command>` | The command exits 0. For anything the other forms cannot see: a booted emulator, a deploy status, pull request checks. |
+
+- `--deadline <seconds>` (default 120) and `--every <seconds>` (default 2). `--pid <pid>` gives up
+  at once if the process being waited on dies.
+- Exit code 0 is ready, 124 is the deadline, 1 is "the watched process died". On anything but 0
+  it prints what it last saw, so the next step never has to guess.
+- Do not write a wait loop by hand. Never `until ...; do sleep; done` and never `while true`,
+  which wait for ever when the thing never comes.
 - Never wait on a lock file or folder another run left behind. Report it.
 - Give the wait's shell call room, as for any slow command. The default limit on a shell call
-  is 120 seconds, which is shorter than even the 2-minute wait above. A wait of up to 9 minutes
-  passes `timeout: 600000`. A longer one runs with `run_in_background: true`, and the run acts
-  when its finished notice arrives.
-- End the wait by printing what happened (`READY` or `NOT READY after N checks`), so the next
-  step never has to guess.
+  is 120 seconds, which is no longer than the default deadline. A wait of up to 9 minutes passes
+  `timeout: 600000`. A longer one is an agent's job, not the main loop's (section 1).
 - Keep the names of test tools out of a wait command's text. The memory queue matches on the
   text and will hold a harmless wait as if it were a test run.
 

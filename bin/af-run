@@ -1,0 +1,267 @@
+#!/usr/bin/env python3
+"""af-run: the one way to run a test, a build, an install or any other slow command.
+
+    af-run [--kind tests|e2e|build|install] [--limit MIN] [--quiet MIN]
+           [--exit-grace SEC] [--log PATH] [--cwd DIR] -- <command> [args...]
+
+What it does, so no caller has to remember to:
+  - runs the command once, with CI=1 and closed input, so nothing waits for a keypress
+  - writes all output to a log file (under .autofeature/logs/, kept out of git) and prints
+    nothing until the end
+  - stops the whole process tree (not just the parent) at a hard time limit, at a
+    "no output" limit, or when the summary has printed and the process will not exit
+  - prints one verdict line and the end of the log, and exits with a code that says which
+
+Limits are minutes. Defaults by kind: tests 30 (quiet 10), e2e 45 (quiet 15), build 20
+(quiet 10), install 10 (quiet 5). A line such as `tests: 5` in the repo's
+`.autofeature/limits.md` replaces the hard limit for that kind, and `tests-quiet: 2`
+the "no output" limit. --limit and --quiet beat both.
+
+Exit codes: the command's own code when it exits by itself. Otherwise
+  124  TIMED OUT                  hard limit reached
+  123  WENT SILENT                no output for the quiet limit
+  122  FINISHED BUT NEVER EXITED  summary printed, process still alive (results are in the log)
+  121  could not start the command
+
+Works on Linux and macOS with python3 alone (no `timeout`, no `setsid`).
+"""
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+
+DEFAULTS = {  # kind: (hard limit, quiet limit) in minutes
+    "tests": (30, 10),
+    "e2e": (45, 15),
+    "build": (20, 10),
+    "install": (10, 5),
+}
+
+# A line that means "the run has finished and counted its results". Once one of these has
+# printed, a process that stays alive with no more output is holding something open.
+SUMMARY = re.compile(
+    r"^\s*Tests:\s+\d+"                       # jest, and many home-made runners
+    r"|^\s*Test Files\s+\d+"                  # vitest
+    r"|^\s*\d+ passing\b"                     # mocha
+    r"|^\s*\d+ passed\b.*\(\d"                # playwright
+    r"|^# (pass|fail) \d+"                    # node:test (TAP)
+    r"|^ℹ (pass|fail) \d+"                    # node:test (spec)
+    r"|BUILD (SUCCESSFUL|FAILED)"             # gradle
+    r"|\*\* (TEST|BUILD) (SUCCEEDED|FAILED) \*\*"  # xcodebuild
+    r"|did not exit one second after the test run",
+    re.M,
+)
+
+
+def usage(msg=None):
+    if msg:
+        sys.stderr.write("af-run: %s\n" % msg)
+    sys.stderr.write(__doc__.split("\n\n")[1] + "\n")
+    sys.exit(121)
+
+
+def parse(argv):
+    opts = {"kind": "tests", "limit": None, "quiet": None, "exit_grace": 30.0, "log": None, "cwd": None}
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "--":
+            return opts, argv[i + 1:]
+        if a in ("-h", "--help"):
+            print(__doc__)
+            sys.exit(0)
+        key = a[2:].replace("-", "_") if a.startswith("--") else None
+        if key not in opts or i + 1 >= len(argv):
+            usage("unknown or incomplete option: %s" % a)
+        val = argv[i + 1]
+        if key in ("limit", "quiet", "exit_grace"):
+            try:
+                val = float(val)
+            except ValueError:
+                usage("%s needs a number" % a)
+        opts[key] = val
+        i += 2
+    usage("no command given (put it after --)")
+
+
+def repo_limits(cwd):
+    """Read `kind: minutes` lines from .autofeature/limits.md, if the repo has one."""
+    found = {}
+    try:
+        with open(os.path.join(cwd, ".autofeature", "limits.md")) as f:
+            for line in f:
+                m = re.match(r"^\s*[-*]?\s*`?([a-z0-9-]+)`?\s*:\s*([0-9.]+)", line)
+                if m:
+                    found[m.group(1)] = float(m.group(2))
+    except OSError:
+        pass
+    return found
+
+
+def stop_tree(proc):
+    """TERM the whole process group, then KILL what is left."""
+    for sig, wait in ((signal.SIGTERM, 15), (signal.SIGKILL, 5)):
+        try:
+            os.killpg(proc.pid, sig)
+        except (ProcessLookupError, PermissionError):
+            pass
+        end = time.time() + wait
+        while time.time() < end:
+            if proc.poll() is not None and not group_alive(proc.pid):
+                return
+            time.sleep(0.2)
+
+
+def group_alive(pgid):
+    try:
+        os.killpg(pgid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def tail(path, lines=40, max_bytes=20000):
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, 2)
+            size = f.tell()
+            f.seek(max(0, size - max_bytes))
+            text = f.read().decode("utf-8", "replace")
+    except OSError:
+        return ""
+    return "\n".join(text.splitlines()[-lines:])
+
+
+def keep_out_of_git(cwd):
+    """Logs and run state are scratch. If the repo does not already ignore them, add them to its
+    local exclude file, which changes nothing that is tracked."""
+    def git(*a):
+        try:
+            return subprocess.run(("git", "-C", cwd) + a, capture_output=True, text=True, timeout=10)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+    r = git("check-ignore", "-q", ".autofeature/logs/x")
+    if r is None or r.returncode != 1:      # 0 = already ignored, 128 = not a repo
+        return
+    r = git("rev-parse", "--git-path", "info/exclude")
+    if r is None or r.returncode != 0:
+        return
+    path = r.stdout.strip()
+    path = path if os.path.isabs(path) else os.path.join(cwd, path)
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "a") as f:
+            f.write(".autofeature/logs/\n.autofeature/run-state/\n")
+    except OSError:
+        pass
+
+
+def main():
+    opts, cmd = parse(sys.argv[1:])
+    if not cmd:
+        usage("no command given (put it after --)")
+    kind = opts["kind"]
+    if kind not in DEFAULTS:
+        usage("--kind must be one of: %s" % ", ".join(DEFAULTS))
+    cwd = os.path.abspath(opts["cwd"] or os.getcwd())
+    repo = repo_limits(cwd)
+    hard, quiet = DEFAULTS[kind]
+    hard = opts["limit"] if opts["limit"] is not None else repo.get(kind, hard)
+    quiet = opts["quiet"] if opts["quiet"] is not None else repo.get(kind + "-quiet", quiet)
+    quiet = min(quiet, hard)
+    hard_s, quiet_s, grace_s = hard * 60, quiet * 60, opts["exit_grace"]
+
+    log = opts["log"]
+    if not log:
+        logdir = os.path.join(cwd, ".autofeature", "logs")
+        os.makedirs(logdir, exist_ok=True)
+        keep_out_of_git(cwd)
+        log = os.path.join(logdir, "%s-%s-%d.log" % (kind, time.strftime("%Y%m%d-%H%M%S"), os.getpid()))
+    else:
+        os.makedirs(os.path.dirname(os.path.abspath(log)) or ".", exist_ok=True)
+        if os.path.abspath(log).startswith(os.path.join(cwd, ".autofeature", "logs") + os.sep):
+            keep_out_of_git(cwd)
+
+    env = dict(os.environ, CI="1")
+    start = time.time()
+    try:
+        out = open(log, "wb")
+        proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=out,
+                                stderr=subprocess.STDOUT, start_new_session=True)
+    except OSError as e:
+        print("af-run: COULD NOT START exit=121 seconds=0 log=%s (%s)" % (log, e))
+        sys.exit(121)
+
+    verdict = None
+    last_size, last_change, seen_summary, scanned = 0, start, False, 0
+    # A stop from outside (the Bash tool being cancelled, a session ending) takes the tree with it.
+    def on_signal(signum, _frame):
+        stop_tree(proc)
+        print("af-run: STOPPED FROM OUTSIDE exit=%d seconds=%d log=%s" % (128 + signum, time.time() - start, log))
+        sys.exit(128 + signum)
+    for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(s, on_signal)
+
+    while True:
+        code = proc.poll()
+        now = time.time()
+        try:
+            size = os.path.getsize(log)
+        except OSError:
+            size = last_size
+        if size != last_size:
+            last_change = now
+            if not seen_summary:
+                try:
+                    with open(log, "rb") as f:
+                        f.seek(max(0, scanned - 200))
+                        chunk = f.read().decode("utf-8", "replace")
+                    scanned = size
+                    seen_summary = bool(SUMMARY.search(chunk))
+                except OSError:
+                    pass
+            last_size = size
+        if code is not None:
+            break
+        if now - start >= hard_s:
+            verdict = ("TIMED OUT", 124, "stopped at the %g minute limit" % hard)
+        elif seen_summary and now - last_change >= grace_s:
+            verdict = ("FINISHED BUT NEVER EXITED", 122,
+                       "the summary printed, then nothing for %d s and the process was still alive" % grace_s)
+        elif now - last_change >= quiet_s:
+            verdict = ("WENT SILENT", 123, "no output for %g minutes" % quiet)
+        if verdict:
+            stop_tree(proc)
+            break
+        time.sleep(0.5)
+
+    out.close()
+    secs = time.time() - start
+    if verdict is None:
+        # The command exited by itself. Anything it left behind in its group goes too.
+        left = group_alive(proc.pid)
+        if left:
+            stop_tree(proc)
+        name = "PASSED" if code == 0 else "FAILED"
+        note = "left child processes running, now stopped" if left else ""
+        exit_code = code if code >= 0 else 128 - code
+    else:
+        name, exit_code, note = verdict
+    line = "af-run: %s exit=%d seconds=%d log=%s" % (name, exit_code, secs, log)
+    if note:
+        line += " (%s)" % note
+    end = tail(log)
+    if end:
+        print("--- last lines of the log ---")
+        print(end)
+        print("---")
+    print(line)
+    sys.exit(exit_code)
+
+
+if __name__ == "__main__":
+    main()

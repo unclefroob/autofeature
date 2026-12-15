@@ -1,0 +1,242 @@
+#!/usr/bin/env bash
+# af-award-db: every award step that touches a database says which one, in one place.
+#
+#     af-award-db path                         print the rosterio-compliance-service folder
+#     af-award-db which                        print which database `local` would use; runs nothing
+#     af-award-db local -c '<shell snippet>'   run the snippet against the LOCAL database
+#     af-award-db local -- <cmd> [args...]     the same, for one command
+#     af-award-db prod  -c '<shell snippet>'   run the snippet against PRODUCTION, through the proxy
+#     af-award-db prod  -- <cmd> [args...]
+#     af-award-db proxy up | down | status     start, stop or report the Cloud SQL proxy on 127.0.0.1:55433
+#
+# Finding the service: $AWARD_SVC if set, else the current folder or one above it, else a sibling
+# or a child folder named rosterio-compliance-service. It is recognised by db/schema.sql and src/awards.
+#
+# `local` and `prod` change to the service folder, load .env, decide the database address, print one
+# line naming the host (never the password), source scripts/lib/psql.sh, and then run the snippet in
+# that same shell, so `psql_query "..."`, `apply_sql <file>` and `npm run ...` all work inside it.
+#
+#   local  refuses unless the database is local: no DATABASE_URL (the podman container), or a
+#          DATABASE_URL whose host is localhost or 127.0.0.1 on any port but 55433, which is the
+#          production proxy. An address already in the environment beats the one in .env, so a
+#          stray production address is refused rather than hidden.
+#   prod   loads .env first, then reads the password from the production secret and points
+#          DATABASE_URL at the proxy, so nothing local can win. It refuses unless the host is
+#          exactly 127.0.0.1:55433 and something is listening there.
+#
+# Why this exists: each Bash call is a fresh shell, so an address set in one call is gone in the
+# next, and a call without it quietly uses the local database. That is how production was once
+# reported as verified from local data. There is also deliberately no system psql assumed:
+# scripts/lib/psql.sh routes every query through a container (or a native psql where there is
+# no container runtime).
+#
+# Exit codes: the snippet's own code when it runs. Otherwise
+#    1  the service folder was not found
+#    2  bad arguments
+#   78  STOP: refused (wrong database, no secret, proxy missing or port taken)
+set -u
+
+STOP_CODE=78
+PROXY_PORT=55433
+PROXY_HOST="127.0.0.1:${PROXY_PORT}"
+# From docs/deploy.md in the service. Nothing here is a secret.
+PROXY_INSTANCE="rosterio:australia-southeast1:rosterio-award"
+PROD_SECRET="compliance-database-url"
+PROD_PROJECT="rosterio"
+SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+usage() {
+  [ -n "${1:-}" ] && printf 'af-award-db: %s\n' "$1" >&2
+  sed -n '2,10p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
+  exit 2
+}
+
+stop() { printf 'STOP: %s\n' "$1" >&2; exit "$STOP_CODE"; }
+
+is_service() { [ -f "$1/db/schema.sql" ] && [ -d "$1/src/awards" ]; }
+
+find_service() {
+  if [ -n "${AWARD_SVC:-}" ]; then
+    is_service "$AWARD_SVC" && { (cd "$AWARD_SVC" && pwd); return 0; }
+    printf 'af-award-db: AWARD_SVC=%s is not rosterio-compliance-service (no db/schema.sql and src/awards)\n' "$AWARD_SVC" >&2
+    return 1
+  fi
+  local d
+  d="$(pwd)"
+  while [ -n "$d" ]; do
+    is_service "$d" && { printf '%s\n' "$d"; return 0; }
+    [ "$d" = "/" ] && break
+    d="$(dirname "$d")"
+  done
+  for d in "$(dirname "$(pwd)")/rosterio-compliance-service" "$(pwd)/rosterio-compliance-service"; do
+    is_service "$d" && { (cd "$d" && pwd); return 0; }
+  done
+  printf 'af-award-db: rosterio-compliance-service not found from %s. Run from the service, its parent or a sibling, or set AWARD_SVC.\n' "$(pwd)" >&2
+  return 1
+}
+
+# host:port of a postgres URL, never the user or password: everything up to the LAST @ goes, so
+# no part of a password can survive into the line. Empty when there is no URL.
+url_host() {
+  printf '%s' "$1" | sed -E 's#^[a-z]+://##; s#^.*@##; s#[/?].*$##'
+}
+
+# Decide what `local` would talk to, after .env. Sets DB_DESC; returns non-zero with a reason in
+# DB_REFUSAL when it must refuse.
+local_target() {
+  DB_REFUSAL=""
+  if [ -z "${DATABASE_URL:-}" ]; then
+    DB_DESC="local container ${AWARD_DB_CONTAINER:-rosterio-award-db} (no DATABASE_URL)"
+    return 0
+  fi
+  local hp host port
+  hp="$(url_host "$DATABASE_URL")"
+  host="${hp%:*}"; port="${hp##*:}"
+  [ "$host" = "$hp" ] && port=5432
+  DB_DESC="$hp (from ${DB_SOURCE:-the environment})"
+  case "$host" in
+    localhost|127.0.0.1) ;;
+    *) DB_REFUSAL="DATABASE_URL points at $hp, which is not local. Use 'af-award-db prod' for production, or unset it."; return 1 ;;
+  esac
+  if [ "$port" = "$PROXY_PORT" ]; then
+    DB_REFUSAL="DATABASE_URL points at $hp, the production proxy port. Use 'af-award-db prod' for production."
+    return 1
+  fi
+  return 0
+}
+
+load_env_local() {
+  # An address already in the environment wins over .env, so it is checked rather than masked.
+  local inherited="${DATABASE_URL-__unset__}"
+  DB_SOURCE=".env"
+  if [ -f .env ]; then set -a; . ./.env; set +a; fi
+  if [ "$inherited" != "__unset__" ] && [ -n "$inherited" ]; then
+    DATABASE_URL="$inherited"; export DATABASE_URL; DB_SOURCE="the environment"
+  fi
+}
+
+port_open() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
+
+make_state_dir() {
+  local d="$1"
+  mkdir -p "$d"
+  if git -C "$SVC" rev-parse --git-dir >/dev/null 2>&1 && ! git -C "$SVC" check-ignore -q "$d/x" 2>/dev/null; then
+    printf '.autofeature/logs/\n.autofeature/run-state/\n' >> "$(git -C "$SVC" rev-parse --git-path info/exclude)"
+  fi
+}
+
+run_snippet() {
+  # $1 = -c or --, the rest is the snippet or the command.
+  local mode="$1"; shift
+  # shellcheck disable=SC1091
+  source scripts/lib/psql.sh || stop "could not load scripts/lib/psql.sh in $SVC"
+  if [ "$mode" = "-c" ]; then
+    eval "$1"
+  else
+    "$@"
+  fi
+}
+
+cmd="${1:-}"; [ $# -gt 0 ] && shift
+case "$cmd" in
+  -h|--help) sed -n '2,36p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  path)
+    find_service ;;
+
+  which)
+    SVC="$(find_service)" || exit 1
+    cd "$SVC" || exit 1
+    load_env_local
+    if local_target; then
+      printf 'local database: %s\n' "$DB_DESC"
+    else
+      printf 'local would REFUSE: %s\n' "$DB_DESC"
+      stop "$DB_REFUSAL"
+    fi ;;
+
+  local|prod)
+    [ $# -ge 2 ] || usage "$cmd needs -c '<snippet>' or -- <command>"
+    case "$1" in
+      -c) [ $# -eq 2 ] || usage "-c takes one quoted snippet" ;;
+      --) ;;
+      *) usage "$cmd needs -c '<snippet>' or -- <command>" ;;
+    esac
+    SVC="$(find_service)" || exit 1
+    cd "$SVC" || exit 1
+    if [ "$cmd" = "local" ]; then
+      load_env_local
+      local_target || stop "$DB_REFUSAL"
+      printf 'LOCAL step: database is %s\n' "$DB_DESC" >&2
+    else
+      # The production block, as award-map Step 9.5 has always written it. .env first, so the
+      # address set below wins over any local DATABASE_URL.
+      set -a; [ -f .env ] && . ./.env; set +a
+      PW=$(gcloud secrets versions access latest --secret="$PROD_SECRET" --project="$PROD_PROJECT" \
+        | sed -E 's#.*://award:([^@]*)@.*#\1#')
+      [ -n "$PW" ] || stop "could not read the production secret"
+      export DATABASE_URL="postgresql://award:${PW}@${PROXY_HOST}/award"; unset PW
+      DB_HOST="$(url_host "$DATABASE_URL")"
+      printf 'PRODUCTION step: database host is %s (expected %s)\n' "$DB_HOST" "$PROXY_HOST" >&2
+      [ "$DB_HOST" = "$PROXY_HOST" ] || stop "not the production proxy address"
+      port_open "$PROXY_PORT" || stop "nothing is listening on $PROXY_HOST. Start it with 'af-award-db proxy up'."
+    fi
+    run_snippet "$@"
+    exit $? ;;
+
+  proxy)
+    sub="${1:-}"
+    SVC="$(find_service)" || exit 1
+    STATE="$SVC/.autofeature/run-state"
+    PIDF="$STATE/cloud-sql-proxy.pid"
+    LOG="$STATE/cloud-sql-proxy.log"
+    pid=""; [ -f "$PIDF" ] && pid="$(cat "$PIDF")"
+    alive() { [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; }
+    WAIT="$SELF_DIR/af-wait"; [ -x "$WAIT" ] || WAIT="af-wait"
+    case "$sub" in
+      up)
+        if alive && port_open "$PROXY_PORT"; then
+          echo "af-award-db: READY, the proxy started earlier is still up (process $pid) on $PROXY_HOST"; exit 0
+        fi
+        port_open "$PROXY_PORT" && stop "something else is already listening on $PROXY_HOST. Find out what before starting a second proxy."
+        command -v cloud-sql-proxy >/dev/null 2>&1 || stop "cloud-sql-proxy is not installed"
+        make_state_dir "$STATE"
+        # Started the way docs/deploy.md does. setsid detaches it, so it outlives this call.
+        DETACH=""; command -v setsid >/dev/null 2>&1 && DETACH="setsid"
+        $DETACH nohup cloud-sql-proxy --token "$(gcloud auth print-access-token)" \
+          --port "$PROXY_PORT" "$PROXY_INSTANCE" < /dev/null > "$LOG" 2>&1 &
+        pid=$!
+        echo "$pid" > "$PIDF"
+        if "$WAIT" port "$PROXY_PORT" --deadline 120 --pid "$pid"; then
+          echo "af-award-db: READY, proxy is process $pid on $PROXY_HOST (log: $LOG). Stop it with 'af-award-db proxy down' when the step is done."
+          exit 0
+        fi
+        echo "af-award-db: PROXY DID NOT START. Last lines of $LOG:"
+        tail -n 15 "$LOG" 2>/dev/null
+        kill "$pid" 2>/dev/null; rm -f "$PIDF"
+        exit 1 ;;
+      down)
+        if ! alive; then
+          rm -f "$PIDF"
+          if port_open "$PROXY_PORT"; then
+            echo "af-award-db: no proxy started by af-award-db is running, but something is listening on $PROXY_HOST. Not touched."
+          else
+            echo "af-award-db: no proxy running; nothing to stop"
+          fi
+          exit 0
+        fi
+        kill "$pid" 2>/dev/null
+        if "$WAIT" gone "$PROXY_PORT" --deadline 30 >/dev/null; then
+          rm -f "$PIDF"; echo "af-award-db: STOPPED proxy process $pid"; exit 0
+        fi
+        kill -9 "$pid" 2>/dev/null; rm -f "$PIDF"
+        echo "af-award-db: proxy process $pid did not stop in 30 s and was killed"; exit 0 ;;
+      status)
+        if alive; then echo "af-award-db: proxy process $pid is running"; else echo "af-award-db: no proxy started by af-award-db is running"; fi
+        if port_open "$PROXY_PORT"; then echo "something is listening on $PROXY_HOST"; else echo "nothing is listening on $PROXY_HOST"; fi
+        exit 0 ;;
+      *) usage "proxy needs up, down or status" ;;
+    esac ;;
+
+  "") usage ;;
+  *) usage "unknown command: $cmd" ;;
+esac
