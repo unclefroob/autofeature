@@ -8,3 +8,5 @@ Ritchies features arrive as **Claude-design HTML exports**, and the flows are on
 - The Flow Map becomes the **UI source of truth**: feed it (and the screenshots) to every architect alongside `ritchies/conventions.md` in Step 5b/7b, and feed the **UI-implied fields** into the API design + `api-contract-broker` so the backend returns what the mockups show.
 
 This runs even for API-only work when a design is provided (the mockups still pin the contract fields). Skip it cleanly when no design is given.
+
+Then run **Step 1.6 (`steps/01-6-design-fit.md`)** before Step 2, with or without a design.

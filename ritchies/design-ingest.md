@@ -75,13 +75,14 @@ Rendered: <N> screens, <M> interaction states (screenshots in design-shots/<feat
 - The Flow Map is the **UI source of truth** fed to every architect alongside `ritchies/conventions.md`. Screens/states/variants map to: web pages+routes, iOS `Features/<Name>/` views + `AccessModel`, Android `ui/<feature>/` screens + `AccessModel`.
 - **Fields visible in the design that the API must supply** are contract inputs — feed them to the API design and `api-contract-broker` so the backend returns them.
 - **Never invent flows the design doesn't show, and never silently pick between design options** — list them under Open design questions and ask.
+- **Next, check fit (`ritchies/design-fit.md`, Step 1.6).** The Flow Map records what the design shows; the fit step decides what to build. Once it has run, its `## Agreed build` section outranks the literal screens for every architect, and the screenshots show intent and content.
 
 ## Phase 2 — Parity (after the build)
 
 After ship, verify the built app renders the design's flows. Reuse the `adapted/feature-test.md` / `/autofeature:test` machinery:
 - Drive the built app — web via Chrome DevTools MCP at the preview/local URL; iOS in the simulator / Android in the emulator — logged in at the access level(s) the design targets.
 - Walk the same flow, `take_screenshot` of each screen/state captured in Phase 1.
-- Compare each built screen against its `design-shots/` reference: layout, presence of the elements the Flow Map listed, the correct per-level variant, and the states (empty/error/loading). Report **per-screen PASS / DIVERGES (what differs) / MISSING**.
+- Compare each built screen against `## Agreed build` in the Flow Map first, then its `design-shots/` reference: layout, presence of the elements the Flow Map listed, the correct per-level variant, and the states (empty/error/loading). Report **per-screen PASS / ADAPTED (differs from the screenshot as agreed in Step 1.6: name the decision) / DIVERGES (what differs, not agreed) / MISSING**. A REUSE element passes when the build opens the existing feature.
 - Advisory only: hand divergences back to the user or into a follow-up run; do not silently rewrite the design or the app to force a match. Brand/token exactness defers to the `ritchies-design` skill.
 
 ## Notes
