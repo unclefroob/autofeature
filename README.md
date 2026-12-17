@@ -302,7 +302,7 @@ autofeature/
 ├── orchestrator/                  ← shared rules: router, scope gate, model tiers, run limits
 ├── awards/                        ← award-mapping reference and workflow scripts
 ├── backend/                       ← the portable backend API standard
-├── ritchies/                      ← Ritchies platform conventions and design ingest
+├── ritchies/                      ← Ritchies platform conventions, design ingest and design fit
 ├── docs/                          ← notes for people (agent roster)
 ├── evals/                         ← checks: router cases and the five stuck fixtures
 ├── source/                        ← original gstack extracts (do not edit)

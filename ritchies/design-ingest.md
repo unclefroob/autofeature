@@ -26,6 +26,34 @@ Two phases: **Ingest** (front of the pipeline, produces the Design Flow Map) and
 ### 1. Get the path (ask every run)
 Prompt: **"Path to the design export for this feature? (a file or the folder of `.dc.html` screens)"** Do not auto-scan. Accept a single file or a directory. If a directory, list the candidate screens and confirm which belong to this feature (prefer `FINAL`/`Working`, prefer `- Standalone.html`, drop obvious old drafts and `copy` duplicates). If the user gives nothing, tell them the ingest is skipped and the build proceeds from their text description only.
 
+### 1b. Check the pack is complete (before rendering)
+A `.dc.html` is often not self-contained. Screens are pulled in as components
+(`<dc-import name="OnboardingPhone" level="2">`), and the page loads a runtime and the design
+system from folders beside it. A single file uploaded on its own renders its headings and empty
+phone frames, which looks like a mockup with no screens rather than a broken one.
+
+```bash
+F=<literal file>; DIR=$(dirname "$F")
+grep -oE '<dc-import[^>]*name="[^"]+"' "$F" | sed -E 's/.*name="([^"]+)".*/\1/' | sort -u |
+  while read -r n; do
+    hit=$(find "$DIR" -maxdepth 3 -iname "*$n*" | head -1)
+    echo "component $n: ${hit:-MISSING}"
+  done
+grep -oE '(src|href)="\.?/?[^"#:]+"' "$F" | sed -E 's/^(src|href)="//; s/"$//' | sort -u |
+  while read -r p; do [ -e "$DIR/$p" ] && echo "file $p: ok" || echo "file $p: MISSING"; done
+grep -oE '§ ?[0-9]+(\.[0-9]+)*' "$F" | sort -u | tr '\n' ' '; echo
+grep -oE '[A-Z][A-Za-z&]+( [A-Z][A-Za-z&]+)* (Governance|Policy|Procedure|Framework|SOP)( v?[0-9.]+)?' "$F" | sort -u
+```
+
+- **Any component MISSING:** stop and ask for the whole exported folder (the unzipped download,
+  not one file). Do not render, and do not fall back to reading the text: the screens are not in
+  this file, so there is nothing to read.
+- **Only runtime or design-system files MISSING** (`support.js`, `_runtime/`, `_ds/`): ask for the
+  folder too. If the user can't provide it, carry on, and mark layout and states "unverified".
+- **Section numbers or a named governance or policy document:** the pack is built on a document
+  that is not in it. Record the name under Open design questions and ask for it. Step 1.6 needs
+  it to sort the rules.
+
 ### 2. Render every screen (Chrome DevTools MCP)
 For each selected file, using the `mcp__chrome-devtools__*` tools:
 - `new_page` / `navigate_page` to the local `file://<absolute-path>` URL. (If a `file://` load is blocked or renders blank, serve the folder — `python3 -m http.server` in the export dir, started with `run_in_background: true` after checking the port is free, wait for it at most 2 minutes per `orchestrator/run-limits.md`, and stop it when rendering is done — and open `http://localhost:<port>/<file>`.)
@@ -66,6 +94,12 @@ Rendered: <N> screens, <M> interaction states (screenshots in design-shots/<feat
 ## Data model implied by the UI
 - <entity>: fields visible in the mockups → [name, type, source] — flag any the API must return
 
+## Rules the design states
+- <gate / ordering / no-override / trigger / notification> — <where it appears, and its § if cited>
+
+## Source documents
+- <name> — provided / cited but not provided
+
 ## Open design questions (do NOT guess — surface to the user)
 - Multiple options present (e.g. "Chat Design A vs Design B") → which to build?
 - Anything shown but ambiguous (placeholder copy, lorem, inconsistent states)
@@ -75,13 +109,14 @@ Rendered: <N> screens, <M> interaction states (screenshots in design-shots/<feat
 - The Flow Map is the **UI source of truth** fed to every architect alongside `ritchies/conventions.md`. Screens/states/variants map to: web pages+routes, iOS `Features/<Name>/` views + `AccessModel`, Android `ui/<feature>/` screens + `AccessModel`.
 - **Fields visible in the design that the API must supply** are contract inputs — feed them to the API design and `api-contract-broker` so the backend returns them.
 - **Never invent flows the design doesn't show, and never silently pick between design options** — list them under Open design questions and ask.
+- **Next, check fit (`ritchies/design-fit.md`, Step 1.6).** The Flow Map records what the design shows; the fit step decides what to build. Once it has run, its `## Agreed build` section outranks the literal screens for every architect, and the screenshots show intent and content.
 
 ## Phase 2 — Parity (after the build)
 
 After ship, verify the built app renders the design's flows. Reuse the `adapted/feature-test.md` / `/autofeature:test` machinery:
 - Drive the built app — web via Chrome DevTools MCP at the preview/local URL; iOS in the simulator / Android in the emulator — logged in at the access level(s) the design targets.
 - Walk the same flow, `take_screenshot` of each screen/state captured in Phase 1.
-- Compare each built screen against its `design-shots/` reference: layout, presence of the elements the Flow Map listed, the correct per-level variant, and the states (empty/error/loading). Report **per-screen PASS / DIVERGES (what differs) / MISSING**.
+- Compare each built screen against `## Agreed build` in the Flow Map first, then its `design-shots/` reference: layout, presence of the elements the Flow Map listed, the correct per-level variant, and the states (empty/error/loading). Report **per-screen PASS / ADAPTED (differs from the screenshot as agreed in Step 1.6: name the decision) / DIVERGES (what differs, not agreed) / MISSING**. A REUSE element passes when the build opens the existing feature.
 - Advisory only: hand divergences back to the user or into a follow-up run; do not silently rewrite the design or the app to force a match. Brand/token exactness defers to the `ritchies-design` skill.
 
 ## Notes

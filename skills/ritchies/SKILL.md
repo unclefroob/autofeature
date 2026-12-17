@@ -106,6 +106,7 @@ pipeline's own step file in `${CLAUDE_PLUGIN_ROOT}/skills/autofeature/steps/`, u
 | Step | What it does | Pipeline step it adds to or replaces | File |
 |------|--------------|--------------------------------------|------|
 | 1.5 | New: design ingestion, run before interrogation | adds before Step 2 (`steps/02-interrogation.md`) | `steps/01-5-design-ingest.md` |
+| 1.6 | New: design fit. Checks the design against the app as it is, sorts every element, stops on conflicts in both modes, writes the stakeholder questions | adds after 1.5, before Step 2 | `steps/01-6-design-fit.md` |
 | 4 | Override: cross-repo detection, hard-wired; which API owns the feature | replaces Step 4 (`steps/04-cross-repo.md`) | `steps/04-cross-repo.md` |
 | 5b | Override: which architects, API first, contract freeze, client picker | replaces Step 5b inside Step 5 (`steps/05-planning.md`) | `steps/05-architects.md` |
 | 6 | Override: branches. **Merging to `main` deploys the API and web; on iOS it starts an App Store Connect build, so iOS is never merged on ship.** | replaces Step 6 (`steps/06-branches.md`) and governs the merges in Step 10 (`steps/10-ship.md`) | `steps/06-branches.md` |
@@ -114,6 +115,8 @@ pipeline's own step file in `${CLAUDE_PLUGIN_ROOT}/skills/autofeature/steps/`, u
 | 10.6 | New: design parity, after ship, only if a design was ingested | adds after Step 10.5 (`steps/10-5-test-manifest.md`) | `steps/10-6-design-parity.md` |
 
 ## Everything else
+
+When Step 1.6 ran, Step 2 copies the Flow Map's `## Agreed build` into the Feature Brief under `## Design fit` and does not ask again about anything decided there; the Step 4.5 product review, the planner and the contract broker read it from the Brief.
 
 Interrogation, scope-gate, product-review, planning, review fan-out (+ `security-review` on triggers, `simplify` after fixes), ship, PR bodies, and the test-manifest all run per the autofeature pipeline (`${CLAUDE_PLUGIN_ROOT}/skills/autofeature/SKILL.md` and its step files). Design docs and checkpoints go in each touched repo's `.autofeature/designs/<slug>-<date>.md` and `.autofeature/checkpoints/`.
 
