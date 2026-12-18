@@ -9,3 +9,6 @@ If siblings are found and selected:
 - All subsequent file paths in the run are relative to a "current target repo" that the orchestrator iterates over
 
 For non-cross-repo tiers: skip this step.
+
+**Started from an Ardour handoff?** The repositories named in the pack's `evidence.md` are the
+siblings. Do not search for others unless a NEW row of the Design fit needs one.

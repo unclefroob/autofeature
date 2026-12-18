@@ -4,6 +4,11 @@ Design packs and ideas often come from someone who doesn't know what the app alr
 step checks the design against the app as it is today, before anything is planned. **Read
 `${CLAUDE_PLUGIN_ROOT}/ritchies/design-fit.md` and follow it.**
 
+- **Started from an Ardour handoff?** Do not run the fit again from nothing. The brief's
+  "Design fit" is the `## Agreed build`, and Ardour's check against the app is where it came from.
+  Survey only the rows `${CLAUDE_PLUGIN_ROOT}/orchestrator/ardour-pack.md` sections 2c and 2d sent
+  back (code that moved, facts found wrong). A CONFLICT or UNCLEAR row still stops the run, as
+  below. No stakeholder questions file is written: Ardour's `client-questions.md` already is one.
 - **When:** always after Step 1.5. With no design ingested, run it on the feature request text.
   It is cheap, and a text idea can conflict with the app as easily as a mockup.
 - **Survey GitHub, not the checkout:** fetch each repo and survey a detached copy of

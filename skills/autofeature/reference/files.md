@@ -39,6 +39,7 @@ This orchestrator reads these at runtime. Edit them to change behavior.
 | `cross-repo-detect.md` | Find sibling `*-api`/`*-mobile`/etc repos |
 | `skill-wiring.md` | When to invoke Plan/Explore/security-review/simplify/frontend-design |
 | `trello-scope.md` | Fetch Trello card via MCP, generate technical scope, post comment |
+| `ardour-pack.md` | Read what the Ardour plugin hands over: load a handoff pack as the brief and Flow Map, answer a sizing request or a developer check |
 | `model-tiers.md` | Per-task model tier (cost/quality) — what `model:` each spawned agent gets |
 | `run-limits.md` | Time limits, waits, retry caps and the `## Limits` checkpoint block — every step that runs tests, builds or servers follows it |
 

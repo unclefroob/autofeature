@@ -4,6 +4,13 @@ Read and follow `${CLAUDE_PLUGIN_ROOT}/adapted/feature-interrogation.md`.
 
 **Goal:** Produce a Feature Brief at `.autofeature/designs/[slug]-[date].md`.
 
+**Started from an Ardour handoff (Step 0.6)?** The brief already exists and its slug is the pack's
+feature name. Run 2a and 2b, adding to the context scan what `${CLAUDE_PLUGIN_ROOT}/orchestrator/ardour-pack.md`
+sections 2c and 2d ask for: confirm each reference under "Existing Code to Touch", re-check the
+files that moved, and check each fact no developer has checked. **Do not ask the six questions in
+2c**, and do not ask about anything under "Decisions already made". In CHECKPOINT mode still show
+the brief for approval, with what this run added to it.
+
 **Slug:** Convert feature request to kebab-case, max 5 words.
 Example: "add user profile photo upload" → `user-profile-photo-upload`
 

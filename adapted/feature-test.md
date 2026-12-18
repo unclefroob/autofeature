@@ -87,6 +87,9 @@ If a Test Manifest exists (see `feature-test-manifest.md`), its **Acceptance flo
 spine of the plan, and its **Setup** tells you the credentials/seed/env needed. Honor its **Out of
 scope** — do not flag intended gaps as failures.
 
+When the run was pointed at an Ardour handoff pack or its `acceptance.md`, those checks are the
+spine instead, read as `orchestrator/ardour-pack.md` section 3 says. Report by AC number.
+
 ### 2b. Review what's actually there (always — manifest or not)
 Delegate the read-heavy surface mapping to an **`Explore`** subagent so it doesn't fill main-loop
 context. Drive the browser/simulator from the **main loop** (the live MCP session lives here) — only
