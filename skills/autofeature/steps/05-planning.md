@@ -1,5 +1,10 @@
 ## Step 5: Technical Planning
 
+**Started from an Ardour handoff?** Add to the planner's prompt and to every architect's, in 5b and
+again in Step 7: the Flow Map path, the pack's `shots/` path, the copied `design-system.md` (use
+those components before making one) and a line saying the brief's "Decisions already made" and
+"Rules that always apply for this client" are settled. The brief's Design fit is what gets built.
+
 ### 5a. Delegate the plan to the planner agent
 
 ```

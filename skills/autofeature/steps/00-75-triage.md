@@ -11,6 +11,7 @@ the intent, resolves the target repo, picks the route and model, and emits a Rou
 - **Any other route** → dispatch it as the router says and **stop this pipeline**. No mode question,
   no brief, no branch, no pipeline tasks.
 
-Skip this step (straight to Step 1) when resuming a checkpoint, when Step 0.5 loaded a Trello card, or
+Skip this step (straight to Step 1) when resuming a checkpoint, when Step 0.5 loaded a Trello card,
+when Step 0.6 loaded an Ardour handoff, or
 when the request starts with `build:` or `fix:` — the user has already said it is a build. A mode
 keyword alone doesn't skip triage: a clear build passes through it without a question anyway.

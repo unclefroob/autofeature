@@ -68,6 +68,38 @@ own command (copy, SEO, API shape, conventions), live tests, reviews and award w
 command. Only builds and fixes enter the pipeline. `/autofeature:do` is the same triage under its
 own name. Add `route-only` to see the decision without running anything.
 
+### Starting from an Ardour handoff
+
+Ardour is the plugin a design and requirements team works in. It writes no code. When a feature is
+agreed it writes a handoff pack, and the pack's README ends with the line to run:
+
+```
+/autofeature checkpoint: build settings from the Ardour handoff at ardour/clients/acme/features/settings/handoff/feature-brief.md
+```
+
+The pipeline loads the pack instead of interviewing you (`orchestrator/ardour-pack.md`):
+
+- The pack's brief, screen list, pictures, checks and decisions become the Feature Brief and Flow
+  Map. The six interrogation questions are not asked, and nothing under "Decisions already made"
+  is asked again by any step.
+- A **draft** pack stops the run, in both modes, and asks whether to build only the settled part.
+  A pack that finds the app already does it stops before any branch is made.
+- Each repository is compared with the commit Ardour read. Code that has moved is re-checked
+  before it is planned on, and facts no developer has checked are checked against the code.
+- The pull request and the test manifest keep Ardour's AC numbers, and the run ends with a short
+  note for the Ardour team: what was built, what was left out and why, and any fact found wrong.
+
+Three more of Ardour's files are understood, wherever they are named:
+
+| Hand it | It does |
+|---|---|
+| `/autofeature:scope <path to sizing-request.md>` | Sizes each row in the unit asked, with the risks, for a developer to confirm |
+| `/autofeature:do <path to dev-check.md>` | Checks each statement about the app against the code: right, wrong (and what's true) or not sure |
+| `/autofeature:test <path to handoff/acceptance.md>` | Drives the checks on the running app and reports by AC number |
+
+Ardour's folder is only ever read. Set **Ardour workspace** in `/plugin configure autofeature` so
+a path written the way Ardour writes it is found without asking.
+
 ---
 
 ## Modes

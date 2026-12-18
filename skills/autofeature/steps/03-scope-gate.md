@@ -6,6 +6,10 @@ Classify into: `micro | single-layer | cross-stack | cross-repo`. Append the `##
 
 **CHECKPOINT** mode: show the classification before proceeding (per scope-gate.md).
 
+**Started from an Ardour handoff?** Classify from the repositories and layers under "Existing Code
+to Touch" and the classes in the Design fit. If the pack has a `sizing.md`, show it beside the
+tier. It does not set the tier.
+
 The scope tier determines:
 - Which specialist agents are spawned in Step 6
 - Whether `api-contract-broker` runs

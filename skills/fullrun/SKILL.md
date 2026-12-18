@@ -86,6 +86,7 @@ never paste a placeholder into a shell command.
 |---------|-------|---------------------|
 | Default mode | `${user_config.default_mode}` | ask, as Step 1 of the pipeline says |
 | Repos folder | `${user_config.repos_folder}` | the folder that holds the current repo, then `~/dev` |
+| Ardour workspace | `${user_config.ardour_workspace}` | ask once, when a request names an Ardour handoff that can't be found |
 
 ## Pipeline
 
