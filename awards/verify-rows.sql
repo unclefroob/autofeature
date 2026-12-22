@@ -66,7 +66,12 @@ WITH base AS (
 
   UNION ALL
   SELECT 'rule_allowance', clauses, clause_text, operative_to,
-         jsonb_build_object('trigger', trigger, 'unit', unit, 'all_purpose', all_purpose)
+         -- `informational`: a row that is never paid on its own line and only states a figure
+         -- another row reads, such as the weekly maximum on a daily allowance (MA000119 cl 21.4(a)).
+         -- Without it that row's per_week reads as the unit the allowance is PAID in, which two
+         -- readers and a reviewer called a defect on 23 December 2026 after clearing it the day before.
+         jsonb_build_object('trigger', trigger, 'unit', unit, 'all_purpose', all_purpose,
+                            'informational', informational)
     FROM rule_allowance
    WHERE instrument_id = :'award'
 

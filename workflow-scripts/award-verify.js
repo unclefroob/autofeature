@@ -171,13 +171,18 @@ const SCHEMAS = {
   rule_allowance: {
     fields: 'trigger (employee_attribute|location_attribute|shift_event|claim), ' +
       `unit (${ALLOWANCE_UNITS.join('|')}), ` +
-      'all_purpose (true only if the allowance is added to the BASE before penalties, not listed beside them)',
+      'all_purpose (true only if the allowance is added to the BASE before penalties, not listed beside them), ' +
+      'informational (true = this row is never paid on its own line: it states a figure another row reads, ' +
+      'such as the weekly MAXIMUM on an allowance paid per day; a clause like "$X per day up to a maximum of $Y ' +
+      'per week" is TWO rows, a per_day row that is paid and a per_week informational row holding the maximum. ' +
+      'false for every row that is paid)',
     schema: {
       type: 'object', required: ['trigger', 'unit', 'allPurpose', 'reasoning'],
       properties: {
         trigger: { type: 'string', enum: ['employee_attribute', 'location_attribute', 'shift_event', 'claim'] },
         unit: { type: 'string', enum: ALLOWANCE_UNITS },
         allPurpose: { type: 'boolean' },
+        informational: { type: 'boolean' },
         reasoning: { type: 'string' },
       },
     },
@@ -387,7 +392,8 @@ const FIELD_MAP = {
     ['longDayHours', 'long_day_hours'], ['weeklyHours', 'weekly_hours']],
   rule_junior_band: [['ageFrom', 'age_from'], ['ageTo', 'age_to'],
     ['serviceMonthsFrom', 'service_months_from'], ['serviceMonthsTo', 'service_months_to']],
-  rule_allowance: [['trigger', 'trigger'], ['unit', 'unit'], ['allPurpose', 'all_purpose']],
+  rule_allowance: [['trigger', 'trigger'], ['unit', 'unit'], ['allPurpose', 'all_purpose'],
+    ['informational', 'informational']],
   rule_roster: [['kind', 'kind'], ['value', 'value'], ['valueSecondary', 'value_secondary'],
     ['windowDays', 'window_days'], ['overtimeConsequence', 'overtime_consequence']],
   rule_leave: [['source', 'source'], ['paid', 'paid'], ['appliesTo', 'applies_to'],
