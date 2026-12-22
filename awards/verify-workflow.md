@@ -109,9 +109,17 @@ disagreements and the coverage line. Beside it the structured fields: `checked`,
 `unresolved`, `defects` (each with `confidence`, `diffs`, `explanation`, `correctedFields`),
 `skipped`, `lostRows`, `cutByLimit`.
 
-The per-table vocabulary (`SCHEMAS`, `ROSTER_KINDS`) is kept in the script and has to match
-`db/schema.sql` in the service. A reader whose vocabulary cannot express the shipped value will always
-disagree with it, so a stale list manufactures false findings.
+The per-table vocabulary (`SCHEMAS`, `ROSTER_KINDS`, `BREAK_PLACEMENT_KINDS`, `ALLOWANCE_UNITS`) is
+kept in the script and has to match `db/schema.sql` in the service. A reader whose vocabulary cannot
+express the shipped value will always disagree with it, so a stale list manufactures false findings.
+`af-award-verify-rows` checks the pulled rows against those lists and fails the gate on a value the
+script does not hold, so a list that has fallen behind stops the run instead of colouring it.
+
+`rule_condition` rows carry `qualifying_window`. A window row is a definition ("shiftwork means a
+shift starting at or after 6.00 pm"): it decides which shifts a set of rates applies to, by the shift's
+start, and states no rate. Without the field a reader gives such a row `whole_shift = true` and the
+shipped `false` reads as a defect, which is what three of MA000004's four findings were on
+22 December 2026.
 
 ## Reading the result
 

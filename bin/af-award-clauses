@@ -133,19 +133,30 @@ SELECT (SELECT count(DISTINCT clause) FROM fwc_clause WHERE award_code = {a}) ||
                            WHERE f.award_code = {a} AND f.clause = v.clause))""".format(a=a))
     in_award, ledger_rows, no_ledger_row, no_clause = (int(x) for x in recon.split())
 
-    # The rule tables are discovered, not listed: any rule_* table with a `clauses` column. A table
+    # The rule tables are discovered, not listed: any rule_* table that cites a clause. A table
     # created tomorrow is in this audit tomorrow. A table in no list is not skipped, it is invisible.
-    tables = query(mode, r"""
-SELECT table_name FROM information_schema.columns
- WHERE table_schema = 'public' AND table_name LIKE 'rule\_%'
-   AND column_name = 'clauses' AND table_name <> 'rule_coverage'
- ORDER BY 1""").split()
+    #
+    # Most cite in a `clauses` column. rule_span_limb cites one clause in `clause`, so asking for
+    # `clauses` alone left it out and its rows pointed at nothing an auditor was shown. The citing
+    # column is read with the table; rule_coverage is the ledger, not a rule, and stays out.
+    found = query(mode, r"""
+SELECT string_agg(table_name || ':' || cite, ' ' ORDER BY table_name) FROM (
+  SELECT c.table_name, max(c.column_name) AS cite
+    FROM information_schema.columns c
+   WHERE c.table_schema = 'public' AND c.table_name LIKE 'rule\_%'
+     AND c.column_name IN ('clauses', 'clause') AND c.table_name <> 'rule_coverage'
+     AND EXISTS (SELECT 1 FROM information_schema.columns i
+                  WHERE i.table_schema = 'public' AND i.table_name = c.table_name
+                    AND i.column_name = 'instrument_id')
+   GROUP BY 1) t""").split()
+    tables = [f.split(":")[0] for f in found]
+    cite_of = dict(f.split(":") for f in found)
     if not tables:
-        print("STOP: no rule_* table with a clauses column was found")
+        print("STOP: no rule_* table citing a clause was found")
         sys.exit(3)
     union = "\n    UNION ALL\n".join(
-        "    SELECT '%s' AS tbl, clauses, to_jsonb(x.*) - 'clause_text' AS row FROM %s x WHERE instrument_id = %s"
-        % (t, t, a) for t in tables)
+        "    SELECT '%s' AS tbl, %s AS clauses, to_jsonb(x.*) - 'clause_text' AS row FROM %s x WHERE instrument_id = %s"
+        % (t, cite_of[t], t, a) for t in tables)
     # Two details that matter: a citation like 15.7(b) is stripped to 15.7, the granularity fwc_clause
     # numbers at (without it every paragraph-level citation matches nothing); and clause_text is
     # dropped from every row, because the auditor already holds the award's own words.

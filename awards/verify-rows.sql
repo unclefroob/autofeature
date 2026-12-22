@@ -32,7 +32,12 @@ WITH base AS (
            'hour_type', hour_type, 'days_of_week', days_of_week, 'time_from', time_from,
            'time_to', time_to, 'public_holiday', public_holiday, 'ot_hours_from', ot_hours_from,
            'ot_hours_to', ot_hours_to, 'priority', priority, 'worker_type', worker_type,
-           'whole_shift', whole_shift
+           'whole_shift', whole_shift,
+           -- A window row (cl 24.1's "shiftwork means a shift starting at or after 6.00 pm") decides
+           -- which shifts a rate applies to and carries no rate. Without this field a reader derives
+           -- whole_shift = true for it and the shipped false reads as a defect: three of MA000004's
+           -- four findings on 22 December 2026 were this.
+           'qualifying_window', qualifying_window
          ) AS predicate
     FROM rule_condition
    WHERE instrument_id = :'award'

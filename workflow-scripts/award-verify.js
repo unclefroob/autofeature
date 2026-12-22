@@ -43,7 +43,55 @@ const ROSTER_KINDS = [
   // value will always disagree with it, so this list going stale manufactures
   // false findings, the opposite failure to the one this workflow exists for.
   'sunday_overtime_minimum','cycle_ordinary_hours',
+  // Added 22 December 2026, when a run on MA000119 was about to hand readers a list of 24 kinds
+  // for an award using 16 others: every one of those rows would have come back as a disagreement.
+  // The engine had 46 kinds by then (src/engine/roster/types.ts, RosterRuleKind). This list is a
+  // copy and af-award-verify-rows now refuses to start when a pulled row uses a value it lacks.
+  'break_times_in_roster','days_off_per_week','long_day_rest','max_long_days_per_cycle',
+  'max_split_spread','meal_break_agreed_limit','meal_break_late_payment','min_daily_hours',
+  'min_full_days_off_per_cycle','nes_weekly_hours','no_overtime','one_off_roster_change',
+  'paid_meal_break_if_meal_late','part_time_weekly_minimum','pattern_change_notice',
+  'public_holiday_minimum','rdo_minimum','rdo_notice','rest_after_overtime',
+  'roster_change_avoidance','short_day_agreement','special_clothing_reimbursement',
 ]
+
+// What each later kind's `value` holds. The first 24 kinds are named after what they measure; these
+// are not, and a reader who cannot tell hours from days disagrees with a correct row.
+const ROSTER_KIND_NOTES = {
+  pattern_change_notice: "notice of an employer's change to a part-timer's agreed pattern of hours; value = days of notice, value_secondary = hours of notice in an emergency",
+  one_off_roster_change: "a one-off roster change; value is a 0 placeholder",
+  special_clothing_reimbursement: "reimbursing the cost of clothing the employer requires; value is a 0 placeholder",
+  paid_meal_break_if_meal_late: "a paid meal break owed when the unpaid meal break is rostered late; value = the hours into the shift after which it is owed, value_secondary = its length in minutes",
+  meal_break_late_payment: "extra pay while a meal break has not been given; value = hours after starting work from which it runs, value_secondary = the percentage of the ordinary hourly rate paid extra",
+  meal_break_agreed_limit: "the later limit for a meal break under an agreement between employer and employee; value = hours",
+  break_times_in_roster: "the roster must show break times; value is a 0 placeholder",
+  public_holiday_minimum: "the fewest hours paid for work on a public holiday; value = hours (one row per employment type where the figures differ)",
+  rdo_minimum: "the fewest hours paid for work on a rostered day off; value = hours",
+  short_day_agreement: "a full-timer's day shorter than value hours needs an agreement",
+  rdo_notice: "notice of a rostered day off; value = days",
+  rest_after_overtime: "the break after overtime before the next start; value = hours",
+  no_overtime: "a class of employee must not be required to work overtime; value is 0",
+  long_day_rest: "a break required after a run of long days; value = the break in hours, value_secondary = the number of long days in a row that must be exceeded",
+  max_long_days_per_cycle: "the most long days in a roster cycle; value = the most days, value_secondary = the hours a day must exceed to count as long",
+  min_full_days_off_per_cycle: "the fewest full days off in a roster cycle; value = days",
+  max_split_spread: "the longest spread of a split (broken) shift from first start to last finish; value = hours",
+  part_time_weekly_minimum: "the fewest hours a week a part-timer is engaged for; value = hours",
+  min_daily_hours: "the fewest hours rostered on a day; value = hours (one row per employment type)",
+  days_off_per_week: "days off each week; value = days",
+  nes_weekly_hours: "the weekly hours past which additional hours must be reasonable; value = hours",
+  roster_change_avoidance: "a shift moved to avoid a payment is paid as if the roster had not changed; value is a 0 placeholder",
+}
+
+// rule_break_placement.kind, from the CHECK in db/schema.sql. MA000119 cl 16 added the last six.
+const BREAK_PLACEMENT_KINDS = [
+  'no_break_in_first_hour','no_break_in_last_hour','no_combined_breaks','max_hours_before_meal',
+  'rest_breaks_split','unpaid_meal_break_not_before','meal_break_within_first_hours',
+  'paid_meal_break_not_before','paid_meal_break_within','rest_break_after_meal_run',
+  'rest_break_after_overtime',
+]
+
+// rule_allowance.unit, from rule_allowance_unit_check_v2. per_day came with MA000119 cl 21.4(a).
+const ALLOWANCE_UNITS = ['per_hour', 'per_shift', 'per_day', 'per_week', 'per_occasion', 'per_km']
 
 const SCHEMAS = {
   rule_condition: {
@@ -51,7 +99,11 @@ const SCHEMAS = {
       'time_from/time_to (local wall-clock, null=all day), public_holiday (true|false|null=either), ' +
       'ot_hours_from/ot_hours_to (hours INTO that day\'s overtime, not into the shift), ' +
       'priority (integer, highest wins), worker_type (standard|shiftworker|null=either), ' +
-      'whole_shift (true = evaluate at shift START and apply to every hour)',
+      'whole_shift (true = evaluate at shift START and apply to every hour), ' +
+      'qualifying_window (true = the clause DEFINES which shifts a set of rates applies to by when the shift ' +
+      'starts, e.g. "shiftwork means a shift starting at or after 6.00 pm"; such a row carries no rate, ' +
+      'its times are the window the START must fall in, and whole_shift is false on it. false for every ' +
+      'row that states a rate)',
     schema: {
       type: 'object', required: ['hourType', 'reasoning'],
       properties: {
@@ -65,6 +117,7 @@ const SCHEMAS = {
         priority: { type: ['integer', 'null'] },
         workerType: { type: ['string', 'null'], enum: ['standard', 'shiftworker', null] },
         wholeShift: { type: 'boolean' },
+        qualifyingWindow: { type: 'boolean' },
         reasoning: { type: 'string' },
       },
     },
@@ -114,20 +167,21 @@ const SCHEMAS = {
   },
   rule_allowance: {
     fields: 'trigger (employee_attribute|location_attribute|shift_event|claim), ' +
-      'unit (per_hour|per_shift|per_week|per_occasion|per_km), ' +
+      `unit (${ALLOWANCE_UNITS.join('|')}), ` +
       'all_purpose (true only if the allowance is added to the BASE before penalties, not listed beside them)',
     schema: {
       type: 'object', required: ['trigger', 'unit', 'allPurpose', 'reasoning'],
       properties: {
         trigger: { type: 'string', enum: ['employee_attribute', 'location_attribute', 'shift_event', 'claim'] },
-        unit: { type: 'string', enum: ['per_hour', 'per_shift', 'per_week', 'per_occasion', 'per_km'] },
+        unit: { type: 'string', enum: ALLOWANCE_UNITS },
         allPurpose: { type: 'boolean' },
         reasoning: { type: 'string' },
       },
     },
   },
   rule_roster: {
-    fields: `kind (CLOSED vocabulary, pick exactly one: ${ROSTER_KINDS.join(', ')}), ` +
+    fields: `kind (CLOSED vocabulary, pick exactly one: ${ROSTER_KINDS.join(', ')}). ` +
+      `What the less obvious kinds hold: ${Object.entries(ROSTER_KIND_NOTES).map(([k, v]) => `${k} = ${v}`).join('; ')}. Then: ` +
       'value/value_secondary (the threshold the clause states), window_days (surrounding roster needed), ' +
       'overtime_consequence (none|whole_day — whole_day ONLY if the clause can name the breaching day)',
     schema: {
@@ -170,15 +224,20 @@ const SCHEMAS = {
     },
   },
   rule_break_placement: {
-    fields: 'kind (CLOSED vocabulary: no_break_in_first_hour, no_break_in_last_hour, no_combined_breaks, ' +
-      'max_hours_before_meal, rest_breaks_split), value (hours or minutes — read which the clause states; ' +
+    fields: `kind (CLOSED vocabulary: ${BREAK_PLACEMENT_KINDS.join(', ')}; the last six are all HOURS: ` +
+      'unpaid_meal_break_not_before = the unpaid meal break may not start in the first N hours, ' +
+      'meal_break_within_first_hours = the unpaid meal break is taken within the first N hours, ' +
+      'paid_meal_break_not_before = a paid meal break may not start before N hours, ' +
+      'paid_meal_break_within = a paid meal break is taken within the first N hours, ' +
+      'rest_break_after_meal_run = a stretch of more than N hours after the meal break earns a rest break, ' +
+      'rest_break_after_overtime = more than N hours of overtime past the rostered finish earns a rest break), ' +
+      'value (hours or minutes — read which the clause states; ' +
       'no_break_in_first_hour/last_hour and max_hours_before_meal are HOURS, no_combined_breaks is MINUTES ' +
       'of contiguity, rest_breaks_split has no meaningful value beyond a placeholder)',
     schema: {
       type: 'object', required: ['kind', 'value', 'reasoning'],
       properties: {
-        kind: { type: 'string', enum: ['no_break_in_first_hour', 'no_break_in_last_hour',
-          'no_combined_breaks', 'max_hours_before_meal', 'rest_breaks_split'] },
+        kind: { type: 'string', enum: BREAK_PLACEMENT_KINDS },
         value: { type: 'number' },
         reasoning: { type: 'string' },
       },
@@ -318,7 +377,8 @@ function normalize(v, field) {
 const FIELD_MAP = {
   rule_condition: [['hourType', 'hour_type'], ['daysOfWeek', 'days_of_week'], ['timeFrom', 'time_from'],
     ['timeTo', 'time_to'], ['publicHoliday', 'public_holiday'], ['otHoursFrom', 'ot_hours_from'],
-    ['otHoursTo', 'ot_hours_to'], ['priority', 'priority'], ['workerType', 'worker_type'], ['wholeShift', 'whole_shift']],
+    ['otHoursTo', 'ot_hours_to'], ['priority', 'priority'], ['workerType', 'worker_type'], ['wholeShift', 'whole_shift'],
+    ['qualifyingWindow', 'qualifying_window']],
   rule_span: [['dayOfWeek', 'day_of_week'], ['workerType', 'worker_type'], ['timeFrom', 'time_from'], ['timeTo', 'time_to']],
   rule_overtime_threshold: [['employmentType', 'employment_type'], ['dailyHours', 'daily_hours'],
     ['longDayHours', 'long_day_hours'], ['weeklyHours', 'weekly_hours']],

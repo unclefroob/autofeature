@@ -92,11 +92,12 @@ yet; author one against its clauses before running, or say plainly that there is
 ```bash
 af-award-db local -c 'mkdir -p .autofeature/awards/<CODE>
 git check-ignore -q .autofeature/awards/<CODE>/x || echo ".autofeature/awards/*/" >> "$(git rev-parse --git-path info/exclude)"
-npm run --silent scenarios > .autofeature/awards/<CODE>/scenarios.json'
+npm run --silent scenarios -- <CODE> > .autofeature/awards/<CODE>/scenarios.json'
 ```
 
 (The second line keeps the generated files out of git; `--silent` keeps npm's own header lines out of
-the JSON.) This runs each scenario through the engine
+the JSON. The award code is passed to the script: with none it prices MA000004, which is how a run
+meant for another award once would have judged General Retail's scenarios under the wrong name.) This runs each scenario through the engine
 in-process, gathers the verbatim clause text for the clauses it cites, and emits one self-contained
 record per scenario: the situation, the exact input, the clause text, and what the engine actually did,
 a refusal included. It is the deterministic half: no judgement, just the engine's answer and the award's
