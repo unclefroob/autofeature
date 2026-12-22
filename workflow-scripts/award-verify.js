@@ -52,7 +52,9 @@ const ROSTER_KINDS = [
   'min_full_days_off_per_cycle','nes_weekly_hours','no_overtime','one_off_roster_change',
   'paid_meal_break_if_meal_late','part_time_weekly_minimum','pattern_change_notice',
   'public_holiday_minimum','rdo_minimum','rdo_notice','rest_after_overtime',
-  'roster_change_avoidance','short_day_agreement','special_clothing_reimbursement',
+  'roster_change_avoidance',
+  // 23 December 2026: the Restaurant award's definition of a rostered day off (cl 2).
+  'rdo_continuous_hours','short_day_agreement','special_clothing_reimbursement',
 ]
 
 // What each later kind's `value` holds. The first 24 kinds are named after what they measure; these
@@ -80,6 +82,7 @@ const ROSTER_KIND_NOTES = {
   days_off_per_week: "days off each week; value = days",
   nes_weekly_hours: "the weekly hours past which additional hours must be reasonable; value = hours",
   roster_change_avoidance: "a shift moved to avoid a payment is paid as if the roster had not changed; value is a 0 placeholder",
+  rdo_continuous_hours: "the continuous period a rostered day off must be, from the end of the last shift before it to the start of the next; value = hours",
 }
 
 // rule_break_placement.kind, from the CHECK in db/schema.sql. MA000119 cl 16 added the last six.
