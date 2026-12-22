@@ -1,39 +1,49 @@
-## Step 7: Record the run — which there is currently nowhere to do
+## Step 7: Record the run, which is not optional
 
 `award-verify` ends by calling `npm run verified -- <CODE>`, and that step exists because a verification
 whose result lived only in a markdown file was invisible to `npm run closure`, which printed
 `IMPLEMENTED` identically for a verified award and a never-verified one. The same argument applies here
-with the same force, and **this command must not reuse that record**:
+with the same force. Until 23 December 2026 there was nowhere to record a clause audit, and this step
+said so. There is now: the service has `npm run audited`, a `clause_audit_run` table, a checked-in
+manifest beside each award's rules (`src/awards/<CODE>/clause-audit.json`), and a third verdict line,
+`audit`, in `npm run closure`.
 
-- `verification_run` records rows checked, defects found and defects real over `PREDICATE_TABLES`. This
-  command checks no predicate and reads no `PREDICATE_TABLES` row for correctness. Writing 332 clauses
-  into `--rows` would make `closure` print `correctness VERIFIED — 332 rows` for an award whose
-  predicates nobody re-derived. That is the same lie the record was built to stop, wearing the record's
-  own uniform.
-- The staleness key is wrong in both directions. The predicate fingerprint hashes rule rows, so a
-  variation that **adds a clause** to `fwc_clause` — the thing that most obviously invalidates a clause
-  audit — does not move it at all, and an unrelated edit to a rule row moves it when the audit is still
-  perfectly good.
+**This command must not use `npm run verified`.** That record counts predicate rows re-derived from their
+clauses. This command checks no predicate. Writing 332 clauses into `--rows` would make `closure` print
+`correctness VERIFIED — 332 rows` for an award whose predicates nobody re-derived.
 
-So: do **not** call `npm run verified` from this command. Report the run, write it to the review file,
-and say in the report, in one sentence, that this audit is recorded nowhere the tooling can see. That
-sentence is the finding, and it should be uncomfortable to write, because it is the identical shape of
-failure `verified.ts` was written to end.
+Run it through `af-award-db local --` (or `af-award-db prod --` for a production run), so the record is
+written to the same database that was audited:
 
-What closing it properly would take, concretely, so this is a specification rather than a complaint:
+```bash
+af-award-db local -- npm run audited -- <CODE> \
+  --clauses <clauses given a verdict> \
+  --gaps <gap verdicts> --mismodelled <mismodelled verdicts> \
+  --sections <all | the sections: list you were given> \
+  --report .autofeature/awards/<CODE>-review.md \
+  --note "<one sentence a person can act on>"
+```
 
-- a `clause_audit_run` table alongside `verification_run` — `instrument_id`, `audited_at`,
-  `award_fingerprint`, `git_commit`, `sections_audited`, `clauses_in_award`, `clauses_verdicted`,
-  `gaps`, `mismodelled`, `report_path`, `note`;
-- `award_fingerprint` hashed over `(fwc_clause.clause, fwc_clause.text)` for the award **plus**
-  `(rule_coverage.clause, rule_coverage.status)` — the enumeration and the dispositions, which are what
-  this command reads. Deliberately not `rule_coverage.note`, for the reason `predicateFingerprint`
-  excludes `clause_text`: lengthening a note is what an audit asks for, and hashing it would mark an
-  award stale for having acted on the report;
-- `clauses_verdicted < clauses_in_award` recorded rather than rounded, so a partial run can never read
-  as a whole one;
-- a `scripts/clause-audit.ts` and an `"audited"` npm script with `verified.ts`'s read/write split — no
-  arguments reads the state and must never write, arguments write it — and a third `closure` verdict
-  line beside `coverage` and `correctness`.
+- `--clauses` is the workflow's `clausesVerdicted`. The clauses in the award are counted by the script
+  from `fwc_clause`, never passed, so a run that lost a group reads as the partial run it was.
+- `--gaps` and `--mismodelled` are the counts as the run FOUND them. Do not record zero because the
+  gaps were closed afterwards: fix them, run the audit again, and record that run. A record that says
+  "3 gaps, closed the same day" in its note is not an audit of the closed state.
+- A scoped run (`sections:`) records its sections, and the verdict quotes them back.
+- If the service has no `audited` script (a checkout from before it existed), do not invent a command.
+  Report the run, write it to the review file, and say in the report, in one sentence, that this audit
+  is recorded nowhere the tooling can see.
 
-Until that exists, say so. Do not invent a command to call.
+The record lapses to STALE when a clause's text or a clause's coverage status changes, which is the
+point: an audit is about the award and the dispositions that existed when it ran. Lengthening a coverage
+note does not move it, because that is what an audit asks for.
+
+Then check that the record reads back, with the no-argument form, which never writes:
+
+```bash
+af-award-db local -- npm run audited -- <CODE>
+af-award-db local -- npm run closure -- <CODE>     # the `audit` line
+```
+
+Commit the manifest with the review file. A fresh database is seeded from it by the rules load, as
+`verification.json` is.

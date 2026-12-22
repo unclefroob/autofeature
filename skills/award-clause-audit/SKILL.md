@@ -117,7 +117,7 @@ else and run nothing.
 | 2 to 4 | Enumerate, index and partition, in one script | `steps/02-enumerate.md` |
 | 5 | Run the Workflow | `steps/05-workflow-and-report.md` |
 | 6 | Report | `steps/05-workflow-and-report.md` |
-| 7 | Record the run, which there is currently nowhere to do | `steps/07-record.md` |
+| 7 | Record the run, which is not optional | `steps/07-record.md` |
 
 ## Step 1: Resolve the service and connect
 
