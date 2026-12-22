@@ -24,8 +24,9 @@ What it does, and the rules each part holds:
 - **The rule tables are discovered, not listed.** `award-verify` works from a fixed list of nine, and a
   stale list is how `rule_break_entitlement` came to be read by nothing and reported as skipped by
   nothing. A command whose purpose is finding what nothing points at cannot afford its own version of
-  that hole, so the script asks the database which `rule_*` tables carry a `clauses` column. A rule table
-  created tomorrow is in this audit tomorrow.
+  that hole, so the script asks the database which `rule_*` tables cite a clause, in a `clauses` column
+  or (as `rule_span_limb` does) a single `clause`. A rule table created tomorrow is in this audit
+  tomorrow.
 - **A citation is stripped to its clause** (`15.7(b)` counts for `15.7`, the granularity `fwc_clause`
   numbers at); without it every paragraph-level citation matches nothing. **`clause_text` is dropped
   from every rule row**, because the auditor already holds the award's own words.
