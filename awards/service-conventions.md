@@ -36,52 +36,42 @@ nothing will say so.
   code. A new award needs no data import.
 - **`scripts/rules-load.sh` loops over every directory under `src/awards/`.** A
   new `src/awards/<CODE>/` folder is picked up with no code change.
-- **`scripts/verify.ts` runs across every mapped award**, not just retail.
-- The engine itself contains six references to `MA000004`, only one of them a
-  live query (a parental-leave lookup in `src/engine/parentalLeave.ts`).
+- **`scripts/verify.ts`, `scripts/closure.ts`, `test/coverage.test.ts`,
+  `test/golden/published-rates.test.ts` and `test/snapshot.test.ts` walk every
+  mapped award** (one with an `enumeration.ts`), not just retail.
+- **The ordinary week comes from the award's own rows** (`weeklyDivisorOn`,
+  `src/data/award-figures.ts`), not from a 38 in the code.
+- **Facts about how one award's clause is built are rows** in `rule_award_term`,
+  read by key (`src/data/award-terms.ts`). The engine asks for a term and never
+  which award it is.
 
 ## What is NOT yet award-agnostic
 
-Four known hardcodes. Check each against the award being mapped and fix the ones
-that bite, as part of the run.
+Counted on 23 December 2026. `af-award-compare <CODE>` lists the current ones under
+`CODE`; trust it over this table.
 
 | Where | What | Bites when |
 |---|---|---|
-| `src/data/rates.ts` (`ORDINARY_WEEK_HOURS`) | `38` hardcoded for turning a weekly rate into an hourly one | the award's ordinary week is not 38. Should read `rule_overtime_threshold.weekly_hours`. |
 | `src/engine/employeeFacts.ts` | classification levels filtered with `classification_level ~ '^[0-9]+$'` | the award's levels are not plain integers (grades, pay points, named levels) |
-| `test/golden/published-rates.test.ts` | `const AWARD = "MA000004"` plus a `shiftFor()` switch keyed on retail's condition names | always. The README's claim that this suite picks a new award up on its own is not true today. |
-| `test/coverage.test.ts` | `const AWARD = "MA000004"`, `CLAUSES` and `SUBCLAUSE_COUNT` inline | always. See the enumeration manifest in `gap-axes.md`. |
+| `src/rules/facts-applies.ts` | award codes in the conditions for asking a question | this award has the clause and is not named, so the question is never asked |
+| `src/rules/readings/`, `src/rules/facts/`, `src/rules/clause-control.json` | written per award, or as a list of awards | always. A missing entry is silent: the choice or question is not offered |
+| `test/` | many files name a fixed set of awards | always. A test that does not name an award passes without looking at it |
 
 ## File layout for an award
 
 Every award is a directory of SQL under `src/awards/<CODE>/`, applied in the
-order `scripts/rules-load.sh` names. **The order is load-bearing.** Only
-`rules.sql` is required; an award that does not have a part simply has no file.
+order of the `PARTS` list in `scripts/rules-load.sh`. **The order is load-bearing,
+and that list is the only one**: it had 42 files on 23 December 2026, each with a
+comment saying what it holds and why it sits where it does. Read it. A copy kept
+here went out of date by half. Only `rules.sql` is required; an award that does not
+have a part simply has no file, **which nothing reports**. `af-award-compare` is what
+notices that every other award has one.
 
-```
-rules.sql                  clause groups, conditions, spans, thresholds, junior bands
-coverage.sql               one row per top-level clause
-coverage-subclauses.sql    one row per sub-clause (depends on coverage.sql)
-coverage-schedules.sql     schedules itemised
-coverage-parents.sql       corrects parent notes against the children above
-allowances.sql
-roster.sql
-shiftwork.sql
-apprentices.sql
-breaks.sql
-break-placement.sql
-leave.sql
-pay-admin.sql
-termination.sql
-supported-wage.sql
-evidence.sql
-evidence-remaining.sql
-evidence-procedural.sql
-award-text.sql             replaces hand-typed clause_text with the award's own words
-coverage-dispositions.sql  stamps Pending: / By design: on every remaining gap
-```
+Beside the SQL: `enumeration.ts` (the clause list), `test-shifts.ts` (a shift that
+earns each published condition), and `verification.json` and `clause-audit.json`,
+which the record commands write.
 
-`award-text.sql` and `coverage-dispositions.sql` go **last**, in that order.
+`award-text.sql` and the `coverage-*` files after it go **last**, in the order listed.
 Run them earlier and they classify rows that later files then rewrite.
 
 ## Doctrine
@@ -118,28 +108,32 @@ data to say otherwise is the exact quiet wrongness the service exists to avoid.
 instrument, which chains out to the modern award at the root. That is what keeps
 the annual wage review a data reload rather than a migration.
 
-**Readings the award leaves open are settings, not gaps.** Where the award is
-genuinely ambiguous and the market does not agree, the reading becomes a
-per-employer setting recorded against their instrument, not a decision taken
-here. `docs/interpretation-settings.md` holds the doctrine and the constraint
-that only a rule which can NAME the breaching day may carry a pay consequence.
+**Readings the award leaves open are the customer's choice, not gaps and not
+ours.** Where the award can honestly be read two ways, the question is written in
+`src/rules/readings/` with every option and what it does, and the customer picks.
+The one it starts from never pays an employee less. `docs/award-rules.md` has the
+mechanism, and the constraint that only a rule which can NAME the breaching day
+may carry a pay consequence.
 
 **Re-authoring after a variation never deletes a superseded row.** Every
-`rule_*` table already carries `operative_from`/`operative_to`, and the engine's
-query layer already resolves against them (`asOf`/`PointInTime` in
-`src/data/rates.ts`, `src/data/instrument.ts`) — a shift dated before a
-variation is meant to still price against the reading that was actually in
-force then. `rules-load.sh`'s blanket `DELETE FROM rule_* WHERE instrument_id =
-'<CODE>'` is correct and safe for a **first** mapping, where there's no history
-yet to lose. It is not safe for a re-mapping: the fix is to close the old row's
-`operative_to` in the source SQL file and add a new row from the new date,
-never to edit the old row's predicate or remove it, because the file is
-reconstructed from scratch on every `db:reset` and has to hold the full
-history for a fresh database to have it. See `award-drift.md` Step 5 for the
-full procedure. Any completeness check answering "is the CURRENT reading
-correct" must filter `operative_to IS NULL`; any check answering "was this
-clause ever read" must not, since a clause doesn't stop being read because its
-reading later changed.
+`rule_*` table carries `operative_from`/`operative_to`, and the engine resolves
+against them — a shift dated before a variation is meant to still price against
+the reading that was actually in force then. A database trigger refuses any write
+to an award's rule rows outside a recorded load, so the way to change them is a
+**dated load**: `npm run rules:load -- --award <CODE> --from <date> --reason "..."`
+applies the files to a private copy, compares, closes what changed on that date
+and opens the new rows from it. Rows that did not change keep their ids. Always
+`--dry-run` first. An award's first load is `--initial`. Rows that end and start on
+a date of the award's own (a rate from 1 December) carry those dates in the files,
+because a fresh database is built from the files alone. See `docs/deploy.md`,
+"Loading changed award rules", and `award-drift`. Any completeness check answering
+"is the CURRENT reading correct" must filter `operative_to IS NULL`; any check
+answering "was this clause ever read" must not, since a clause doesn't stop being
+read because its reading later changed.
+
+**A fix is not dated; a change of default is.** A corrected rule takes effect the day
+it is released. Only a change to what Rosterio starts a customer on waits for a
+Monday, because a default never changes inside a pay week.
 
 ## Commands
 
@@ -148,9 +142,14 @@ npm run db:up                    # Postgres in podman
 npm run db:load                  # the five workbooks
 npm run award:fetch -- <CODE>    # the award's own words, from the FWO library
 npm run award:load               # into fwc_clause
-npm run rules:load               # apply every award's SQL, in order
+af-award-build <CODE>            # a fresh local database with this award's files (plugin)
+npm run rules:load -- --award <CODE> --from <date> --reason "..." --dry-run   # a dated change
+npm run rules:same -- --other <url> --award <CODE>   # are two databases' rules the same
+npm run migrate                  # pending migrations, once each
 npm run verify                   # our reading against the Commission's data
-npm test                         # every test, against a real loaded database
+npm run closure -- <CODE>        # read, checked, audited: three verdicts
+npm run snapshot -- <CODE>       # what the award answers now, recorded
+npm test                         # every test, against a real loaded database (not one named `award`)
 ```
 
 Raw source files are **not committed** (they are the Commission's to distribute).

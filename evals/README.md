@@ -85,6 +85,7 @@ when it should not), so a script that always says yes fails.
 
 | Check | Covers |
 |-------|--------|
+| `checks/award.py` | `bin/af-award-failures`: a new failing name found when the count is the same; `bin/af-award-compare`: each kind of difference found, settled only with a reason; `bin/af-award-db`: the copy `af-award-build` chose is used, a remote address still refused |
 | `checks/hooks.py` | `hooks/af-hook`: the spawn guard, the repeated-failure stop, the "tests pass" check, the weakened-test check, the checkpoint before a summary, stopping leftovers |
 | `checks/serve.py` | `bin/af-serve`: start, reuse, deadline, stop by group, the watcher after a hard kill, a reused process id left alone |
 | `checks/worktree.py` | `bin/af-worktree`: the working copy beside the repo, the user's checkout untouched, links kept out of git, the uncommitted-work stop |

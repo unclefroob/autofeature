@@ -1,11 +1,17 @@
 ## Step 3: Run the Workflow
 
 Read `.autofeature/awards/<CODE>/verify-args.json` and pass its content as `args`. It is a JSON object
-(`{ award, rows }`), not a string, and the script cannot read the file itself.
+(`{ award, rows, choices }`), not a string, and the script cannot read the file itself.
 
 ```
-Workflow({ scriptPath: "${CLAUDE_PLUGIN_ROOT}/workflow-scripts/award-verify.js", args: { award: "<CODE>", rows: <the rows array from verify-args.json> } })
+Workflow({ scriptPath: "${CLAUDE_PLUGIN_ROOT}/workflow-scripts/award-verify.js", args: { award: "<CODE>", rows: <the rows array from verify-args.json>, choices: <its choices array> } })
 ```
+
+`choices` are the questions the award leaves open, which each customer answers in the app. The readers
+never see them. The reviewer of a disagreement does, because a row that holds the starting answer to
+such a question looks like a defect to anybody who is shown only the clause: on 23 December 2026 one was
+"corrected" on a high-confidence finding and had to be put back. Before changing a row on any finding,
+look for a choice on the same clause in `src/rules/readings/`.
 
 Cost scales with **distinct `(table, clause_text)` groups, not row count**: two blind readers per group
 always, and one skeptic per distinct dispute where a shipped row disagrees. Step 2 printed the group count. For a first run on

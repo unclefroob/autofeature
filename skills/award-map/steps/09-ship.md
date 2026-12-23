@@ -5,12 +5,18 @@ Follow `${CLAUDE_PLUGIN_ROOT}/adapted/feature-ship.md`. The branch
 voice (they explain what was found, not what was typed), PR body carrying the
 closure table and the refusal ledger. Attach the review pack.
 
+One pull request per repo that changed (engine, app, manager), each naming the others and the order
+they go out in: engine, then app, then manager. An older engine ignores fields it does not know, so
+that order leaves nothing broken in between.
+
 Do not merge. An award mapping nobody read is worth less than no mapping at all.
 
 ## After it ships
 
 The method keeps learning after an award is mapped, so a mapping is never
-permanently verified. Two commands re-open it deliberately:
+permanently verified. Run `af-award-compare` for every award already shipped too:
+this one is now something they can be compared with, and what it does better they
+may be missing. Two commands re-open an award deliberately:
 
 - **`/autofeature:award-audit <CODE>`** — read-only, against the principles as
   they stand today rather than when the award was mapped. Run it when a principle

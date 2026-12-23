@@ -9,7 +9,7 @@ export const meta = {
 }
 
 // Method: awards/verify-workflow.md. Started by skills/award-verify/SKILL.md with
-// args = { award, rows, maxRows? }, where rows is the array af-award-verify-rows wrote.
+// args = { award, rows, choices?, maxRows? }, where rows is the array af-award-verify-rows wrote.
 //
 // Some runs deliver `args` as the raw JSON text even when the caller passed an object. Parsing here
 // is what kept a correct run from silently checking zero rows.
@@ -19,6 +19,9 @@ if (typeof A === 'string') {
 }
 const AWARD = A.award
 const ALL_ROWS = A.rows || []
+// The open questions of this award the customer answers in the app (the service's readings), as
+// { clause, question, suggested, options }. Only the skeptic sees them: the readers stay blind.
+const CHOICES = A.choices || []
 
 // A safety limit, not a sample: a normal award has a few hundred predicate rows, so every row is
 // checked. Anything the limit cuts is logged and returned, and the report lists it first.
@@ -55,6 +58,8 @@ const ROSTER_KINDS = [
   'roster_change_avoidance',
   // 23 December 2026: the Restaurant award's definition of a rostered day off (cl 2).
   'rdo_continuous_hours','short_day_agreement','special_clothing_reimbursement',
+  // 23 December 2026: Fast Food cl 10.5 and 10.7.
+  'pattern_change_record',
 ]
 
 // What each later kind's `value` holds. The first 24 kinds are named after what they measure; these
@@ -82,6 +87,7 @@ const ROSTER_KIND_NOTES = {
   days_off_per_week: "days off each week; value = days",
   nes_weekly_hours: "the weekly hours past which additional hours must be reasonable; value = hours",
   roster_change_avoidance: "a shift moved to avoid a payment is paid as if the roster had not changed; value is a 0 placeholder",
+  pattern_change_record: "a change to a part-timer's agreed pattern must be recorded in writing in time; value is a 0 placeholder",
   rdo_continuous_hours: "the continuous period a rostered day off must be, from the end of the last shift before it to the start of the next; value = hours",
 }
 
@@ -459,6 +465,13 @@ function diffRow(row, groupResultsByKey) {
 // every row it is answering for.
 function disputeKey(d) { return JSON.stringify([d.row.tbl, d.row.clauseText, d.diffs]) }
 
+// "20.7(b), 20.7(c)" names clause 20.7. A choice belongs to a row when they name a clause in common.
+const leafClauses = (cited) => String(cited || '').replace(/\([^)]*\)/g, ' ').match(/\b(?:\d+[A-Z]?|[A-Z])(?:\.\d+)*\b/g) || []
+function choicesFor(row) {
+  const mine = new Set(leafClauses(row.clause))
+  return CHOICES.filter((c) => leafClauses(c.clause).some((x) => mine.has(x)))
+}
+
 async function refute(bundle) {
   const { rows, diffs } = bundle
   const row = rows[0]
@@ -475,6 +488,13 @@ async function refute(bundle) {
     `CLAUSE "${row.clause}" TEXT:\n"""\n${row.clauseText}\n"""\n\n` +
     shipped +
     `FIELDS WHERE THE INDEPENDENT READERS DISAGREED WITH IT:\n${JSON.stringify(diffs, null, 2)}\n\n` +
+    (choicesFor(row).length
+      ? `QUESTIONS THIS CLAUSE LEAVES OPEN, which each customer answers for themselves in the app, with ` +
+        `the answer the shipped rows start from:\n${JSON.stringify(choicesFor(row), null, 2)}\n` +
+        `If the disagreement is exactly one of these questions, and the shipped row holds the starting ` +
+        `answer, the row is a recorded choice and not a defect: say which question. If the clause's own ` +
+        `words rule the starting answer out, that IS a defect, and say that.\n\n`
+      : '') +
     `Decide field by field. Cite the exact words of the clause that settle each one.`
   return agent(prompt, {
     label: `refute:${row.tbl}:${row.clause}`, phase: 'Refute', model: 'opus',

@@ -1,0 +1,303 @@
+#!/usr/bin/env python3
+"""af-award-compare: what the other mapped awards have that this one does not, as a list to settle.
+
+    af-award-compare <CODE> [--prod]
+
+An award's own checks start from its own clauses and rows, so none of them can see that a clause in the
+same words was fixed on another award last month, or that a screen's citation has no label here. This
+starts from the other awards. Five lists, each with an id:
+
+  KEY    a keyed row (clause label, figure, award term, record, roster rule kind, ...) another award has
+         and this one does not, and any rule table others use and this one does not
+  WORDS  a clause here in the same words as another award's, where theirs has a rule row and ours has none
+  STATUS a clause here in the same words as another award's, recorded with a different status
+  ALMOST a clause that reads the same as another award's but for a few words, with the words. This is
+         where "agree in writing" on one award is only "agree" on the other
+  CHOICE a customer choice (src/rules/readings) other awards offer and this one does not
+  CODE   a source or test file that names at least two other mapped awards on a line of code, not this one
+
+An item is TO SETTLE when at least two other mapped awards share it (every other one, for CODE), or
+when it rests on the same words (WORDS, STATUS, ALMOST). What one other award alone has is listed as
+"for reading": most of it is that award's own, and nothing waits on it.
+
+Each item to settle is settled by building it, or by a line in
+.autofeature/awards/<CODE>-compare-settled.tsv:
+    <id><TAB><why it does not apply, quoting this award where the award is the reason>
+An id may end in * to settle everything that starts with it for one reason (KEY:rule_figure:apprentice*).
+A line with no reason does not count, and a line that no longer matches anything is listed.
+
+Writes the whole list to .autofeature/awards/<CODE>/compare.md and prints what is still open.
+Exit codes: 0 everything settled, 3 something is open, 2 bad arguments or nothing to compare,
+1 service not found or a query failed, 78 af-award-db refused the database.
+"""
+import difflib
+import json
+import os
+import re
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+DB = os.path.join(HERE, "af-award-db")
+# The column that says which rule a row is, first match wins. Read against the database's own columns,
+# so a table added to the service later is compared without a change here.
+KEY_COLUMNS = ("key", "figure_key", "term_key", "leave_type", "variation", "relation", "term",
+               "circumstance", "frequency", "kind")
+SAME = 0.92      # the same clause in all but its numbering
+ALMOST = 0.72    # the same clause with something changed
+
+
+def run_db(mode, snippet, **extra):
+    r = subprocess.run([DB, mode, "-c", snippet], capture_output=True, text=True, env=dict(os.environ, **extra))
+    if r.returncode:
+        sys.stderr.write(r.stderr)
+        sys.exit(78 if r.returncode == 78 else 1)
+    return r.stdout.strip()
+
+
+def rows(mode, sql):
+    out = run_db(mode, 'psql_query "$AF_SQL"', AF_SQL="SELECT coalesce(json_agg(x), '[]') FROM (%s) x" % sql)
+    return json.loads(out)
+
+
+def words(text, clause="", award=""):
+    """The clause as words, without the parts that differ only in the award's own numbers and name."""
+    t = text.replace("\u2019", "'").replace("\u2018", "'")
+    if award:
+        t = re.sub(re.escape(award), "award", t, flags=re.I)
+    if clause:
+        t = re.sub(r"(?<![0-9.$A-Za-z])%s(?:\.\d+)*(?:\([a-z]+\))*(?![0-9A-Za-z])" % re.escape(clause.split(".")[0]), "clause", t)
+    t = re.sub(r"\b(sub)?clauses?\s+[0-9A-Z][0-9A-Za-z.()]*(\s*(,|and|or|to)\s*[0-9A-Z]?[0-9.]+[0-9A-Za-z.()]*)*",
+               "clause", t)
+    t = re.sub(r"\bSchedule\s+[A-Z]\b", "schedule", t)
+    return re.findall(r"[a-z0-9$%.']*[a-z0-9%]", re.sub(r"\bclause(\s+clause)+\b", "clause", t.lower()))
+
+
+def leaf_refs(cited):
+    """Every clause a citation names, down to the numbered sub-clause: '20.7(b), 20.7(c)' -> {20.7}."""
+    return set(re.findall(r"\b(?:\d+[A-Z]?|[A-Z])(?:\.\d+)*\b", re.sub(r"\([^)]*\)", " ", cited or "")))
+
+
+def changed(a, b):
+    out = []
+    for op, i, j, k, m in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if op != "equal":
+            out.append("[%s -> %s]" % (" ".join(a[i:j]) or "nothing", " ".join(b[k:m]) or "nothing"))
+    return " ".join(out)
+
+
+def main():
+    args = sys.argv[1:]
+    if not args or args[0] in ("-h", "--help"):
+        print(__doc__)
+        sys.exit(0 if args else 2)
+    mode = "prod" if "--prod" in args else "local"
+    args = [a for a in args if a != "--prod"]
+    if len(args) != 1 or not re.fullmatch(r"MA\d{6}", args[0]):
+        sys.stderr.write("af-award-compare: give exactly one award code, like MA000004\n")
+        sys.exit(2)
+    code = args[0]
+    found = subprocess.run([DB, "path"], capture_output=True, text=True)
+    if found.returncode:
+        sys.stderr.write(found.stderr)
+        sys.exit(1)
+    svc = found.stdout.strip()
+
+    others = sorted(r["a"] for r in rows(mode, "SELECT DISTINCT instrument_id a FROM rule_clause_group "
+                                               "WHERE instrument_id ~ '^MA[0-9]{6}$'") if r["a"] != code)
+    if not others:
+        sys.stderr.write("af-award-compare: no other mapped award in this database, so nothing was compared\n")
+        sys.exit(2)
+    every = others + [code]
+    inlist = ",".join("'%s'" % a for a in every)
+
+    cols = {}
+    for r in rows(mode, "SELECT c.table_name t, c.column_name c FROM information_schema.columns c "
+                        "JOIN information_schema.tables b USING (table_schema, table_name) "
+                        "WHERE table_schema='public' AND b.table_type='BASE TABLE' AND c.table_name LIKE 'rule\\_%'"):
+        cols.setdefault(r["t"], set()).add(r["c"])
+    tables = {t: c for t, c in cols.items() if "instrument_id" in c}
+    if len(tables) < 20:
+        sys.stderr.write("af-award-compare: found only %d rule tables; not a result\n" % len(tables))
+        sys.exit(1)
+
+    names = {r["a"]: re.sub(r"\s+(Industry\s*)?(\([^)]*\)\s*)?Award\s+\d{4}.*$", "", r["n"] or "", flags=re.I)
+             for r in rows(mode, "SELECT award_code a, max(name) n FROM fwc_award WHERE award_code IN (%s) GROUP BY 1" % inlist)}
+    shared = min(2, len(others))
+    reading = set()    # ids listed for reading only
+    found_items = []   # (id, text)
+    # KEY
+    cites = {}         # award -> clause -> set of tables with a row citing it
+    compared = 0
+    for t in sorted(tables):
+        c = tables[t]
+        if t in ("rule_coverage",):
+            continue
+        key = next((k for k in KEY_COLUMNS if k in c), None)
+        if t == "rule_evidence":
+            key = "kind || '.' || requirement_key"
+        cur = " AND operative_to IS NULL" if "operative_to" in c else ""
+        data = rows(mode, "SELECT instrument_id a, %s k, %s cl FROM %s WHERE instrument_id IN (%s)%s" % (
+            key or "''", "clauses" if "clauses" in c else ("clause" if "clause" in c else "''"), t, inlist, cur))
+        compared += len(data)
+        have = {}
+        for r in data:
+            have.setdefault(r["k"], set()).add(r["a"])
+            for ref in leaf_refs(r["cl"]):
+                cites.setdefault(r["a"], {}).setdefault(ref, set()).add(t)
+        if data and not any(code in v for v in have.values()):
+            found_items.append(("KEY:%s" % t, "%s: %s have rows and %s has none at all" % (
+                t, ", ".join(sorted({a for v in have.values() for a in v})), code)))
+            if len({a for v in have.values() for a in v}) < shared:
+                reading.add(found_items[-1][0])
+            continue
+        if key:
+            for k in sorted(have, key=str):
+                if code not in have[k]:
+                    found_items.append(("KEY:%s:%s" % (t, k), "%s `%s`: held by %s" % (
+                        t, k, ", ".join(sorted(have[k])))))
+                    if len(have[k]) < shared:
+                        reading.add(found_items[-1][0])
+
+    # WORDS, STATUS, ALMOST
+    text = {a: {} for a in every}
+    for r in rows(mode, "SELECT award_code a, clause c, text t FROM fwc_clause WHERE award_code IN (%s) "
+                        "AND length(text) > 40" % inlist):
+        text[r["a"]][r["c"]] = r["t"]
+    if not text[code]:
+        sys.stderr.write("af-award-compare: no text loaded for %s, so its clauses cannot be compared\n" % code)
+        sys.exit(2)
+    status = {a: {} for a in every}
+    for r in rows(mode, "SELECT instrument_id a, clause c, status s FROM rule_coverage WHERE instrument_id IN (%s)"
+                        % inlist):
+        status[r["a"]][r["c"]] = r["s"]
+    bag = {a: {c: words(t, c, names.get(a, "")) for c, t in text[a].items()} for a in every}
+    pairs = 0
+    for c in sorted(bag[code], key=lambda s: [int(p) if p.isdigit() else p for p in re.split(r"(\d+)", s) if p != ""] and s):
+        mine, mset = bag[code][c], set(bag[code][c])
+        for o in others:
+            best, score = None, 0.0
+            for oc, theirs in bag[o].items():
+                tset = set(theirs)
+                if not tset or len(mset & tset) / len(mset | tset) < 0.5:
+                    continue
+                s = difflib.SequenceMatcher(None, mine, theirs, autojunk=False).ratio()
+                if s > score:
+                    best, score = oc, s
+            if best is None or score < ALMOST:
+                continue
+            pairs += 1
+            where = "cl %s is %s cl %s" % (c, o, best)
+            if score >= SAME:
+                missing = cites.get(o, {}).get(best, set()) - cites.get(code, {}).get(c, set())
+                for t in sorted(missing):
+                    found_items.append(("WORDS:%s:%s:%s:%s" % (c, o, best, t),
+                                        "%s in the same words. %s has a %s row for it and %s has none" % (where, o, t, code)))
+                mine_s, their_s = status[code].get(c), status[o].get(best)
+                if mine_s != their_s and mine_s and their_s:
+                    found_items.append(("STATUS:%s:%s:%s" % (c, o, best),
+                                        "%s in the same words: `%s` here, `%s` there" % (where, mine_s, their_s)))
+            if mine != bag[o][best]:
+                found_items.append(("ALMOST:%s:%s:%s" % (c, o, best),
+                                    "%s but for (theirs -> ours) %s" % (where, changed(bag[o][best], mine)[:900])))
+
+    # CHOICE. Read through the service's own list; the id without its award number is the choice.
+    tsx = ('import{READINGS}from"./src/rules/readings";'
+           'console.log("AF"+JSON.stringify(READINGS.map(r=>({a:r.award,i:r.id,c:r.clause,q:r.question}))))')
+    r = subprocess.run(["npx", "--no-install", "tsx", "-e", tsx], cwd=svc, capture_output=True, text=True)
+    line = next((x for x in r.stdout.splitlines() if x.startswith("AF[")), None)
+    if line is None:
+        sys.stderr.write("af-award-compare: could not read the customer choices:\n%s\n" % r.stderr[-800:])
+        sys.exit(1)
+    choices = {}
+    for x in json.loads(line[2:]):
+        choices.setdefault(re.sub(r"^\d{3}-", "", x["i"]), {})[x["a"]] = x
+    for i in sorted(choices):
+        if code not in choices[i]:
+            one = choices[i][sorted(choices[i])[0]]
+            found_items.append(("CHOICE:%s" % i, "`%s` (%s): %s" % (
+                i, ", ".join("%s cl %s" % (a, v["c"]) for a, v in sorted(choices[i].items())), one["q"])))
+            if len(choices[i]) < shared:
+                reading.add(found_items[-1][0])
+
+    # CODE
+    files = subprocess.run(["git", "-C", svc, "ls-files", "-co", "--exclude-standard", "--", "src", "scripts", "test"],
+                           capture_output=True, text=True).stdout.split("\n")
+    looked = 0
+    for f in files:
+        if not re.search(r"\.(ts|json|sh)$", f) or re.search(r"src/awards/|/fixtures/|/__snapshots__/|MA\d{6}|ma\d{6}", f):
+            continue
+        try:
+            src = open(os.path.join(svc, f), encoding="utf-8").read()
+        except (OSError, UnicodeDecodeError):
+            continue
+        looked += 1
+        src = re.sub(r"/\*.*?\*/", " ", src, flags=re.S)
+        src = "\n".join(ln for ln in src.split("\n") if not re.match(r"\s*(//|#)", ln))
+        named = {a for a in every if a in src}
+        if len(named - {code}) >= min(2, len(others)) and code not in named:
+            found_items.append(("CODE:%s" % f, "%s names %s and not %s" % (f, ", ".join(sorted(named)), code)))
+            if len(named) < len(others):
+                reading.add(found_items[-1][0])
+
+    settled, bad = {}, []
+    sp = os.path.join(svc, ".autofeature", "awards", code + "-compare-settled.tsv")
+    if os.path.exists(sp):
+        for ln in open(sp, encoding="utf-8").read().split("\n"):
+            if not ln.strip() or ln.startswith("#"):
+                continue
+            i, _, why = ln.partition("\t")
+            if len(why.strip()) < 10:
+                bad.append(i)
+            else:
+                settled[i.strip()] = why.strip()
+    ids = {i for i, _ in found_items}
+    used = set()
+
+    def reason(i):
+        for k in settled:
+            if k == i or (k.endswith("*") and i.startswith(k[:-1])):
+                used.add(k)
+                return settled[k]
+        return None
+
+    why = {i: reason(i) for i in ids}
+    open_items = [i for i, _ in found_items if not why[i] and i not in reading]
+
+    outdir = os.path.join(svc, ".autofeature", "awards", code)
+    os.makedirs(outdir, exist_ok=True)
+    path = os.path.join(outdir, "compare.md")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("# %s against %s\n" % (code, ", ".join(others)))
+        for kind in ("KEY", "WORDS", "STATUS", "ALMOST", "CHOICE", "CODE"):
+            mine = [(i, t) for i, t in found_items if i.startswith(kind + ":")]
+            f.write("\n## %s: %d to settle, %d open\n\n" % (
+                kind, sum(1 for i, _ in mine if i not in reading), sum(1 for i, _ in mine if i in open_items)))
+            for i, t in mine:
+                if i not in reading:
+                    f.write("- %s `%s` %s%s\n" % ("[x]" if why[i] else "[ ]", i, t,
+                                                  ". Settled: " + why[i] if why[i] else ""))
+            rest = [t for i, t in mine if i in reading]
+            if rest:
+                f.write("\nFor reading (one other award has it):\n\n" + "".join("- %s\n" % t for t in rest))
+
+    print("examined: %s against %s; %d rule tables, %d current rows, %d clauses with a match, %d choices, %d files"
+          % (code, ", ".join(others), len(tables), compared, pairs, len(choices), looked))
+    for kind in ("KEY", "WORDS", "STATUS", "ALMOST", "CHOICE", "CODE"):
+        mine = [i for i, _ in found_items if i.startswith(kind + ":")]
+        print("  %-7s %4d to settle, %4d open, and %d for reading" % (
+            kind, sum(1 for i in mine if i not in reading), sum(1 for i in mine if i in open_items),
+            sum(1 for i in mine if i in reading)))
+    for i in bad:
+        print("NOT SETTLED, no reason given: %s" % i)
+    for i in sorted(set(settled) - used):
+        print("matches nothing now, in the settled file: %s" % i)
+    print("full list: %s" % path)
+    if open_items:
+        print("OPEN: %d" % len(open_items))
+        sys.exit(3)
+    print("ALL SETTLED")
+
+
+if __name__ == "__main__":
+    main()

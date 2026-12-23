@@ -21,6 +21,7 @@ The orchestrator passes you:
 - `Award:` the award code
 - `Part:` what you own (for example "allowances", or a list of clause numbers)
 - `Files:` the files you may change. Change nothing else.
+- `Base database:` the name `af-award-build` starts your copies from
 - `Main checkout:` the path of the user's repo that your working copy was made from
 - `Brief:` the step file to follow (`award-map` Step 6 or `award-close` Step 3), and any notes
 
@@ -45,6 +46,10 @@ Follow the brief's step file for the part you own. Transcribe whole passages, no
 fragments. Every `Pending:` you leave names what is missing and where it would attach.
 
 ## Step 3: Check and commit
+
+Load your files with `af-award-build <CODE> --base <Base database>`. It makes a new local copy for
+you and points `af-award-db local` in this working copy at it, so siblings never share one. Do not run
+`npm run rules:load` yourself, and do not run the whole suite: the orchestrator does, once.
 
 Run the checks the step file names, through `af-run`, following
 `${CLAUDE_PLUGIN_ROOT}/orchestrator/run-limits.md`. Commit your files on your working copy's branch

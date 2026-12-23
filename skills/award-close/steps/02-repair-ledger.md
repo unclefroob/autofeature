@@ -42,7 +42,9 @@ Run it the Step 0 way (through `af-run`, the verdict line as the verdict), with 
 
 ```bash
 af-run --kind tests --log .autofeature/logs/close-checkpoint.log -- bash -c \
-  'npm run rules:load && npm run closure -- <CODE> && npm test'
+  'af-award-build <CODE> && af-award-db local -- npm run closure -- <CODE>; af-award-db local -- npx vitest run \
+   --reporter=default --reporter=json --outputFile.json=.autofeature/logs/close-checkpoint.json'
+af-award-failures .autofeature/logs/baseline-test.json .autofeature/logs/close-checkpoint.json
 ```
 
 Axis 8 at zero means the award is ACCOUNTED and the backlog is complete. Present:

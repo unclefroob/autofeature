@@ -1,10 +1,12 @@
 ## Step 1: The state, and the only ordering that matters
 
 ```bash
-npm run closure -- <CODE>
+af-award-build <CODE> && af-award-db local -- npm run closure -- <CODE>
+af-award-compare <CODE>
 ```
 
-Record it. Then triage every residual by **how it fails**, which is the ship
+Record both. The second lists what the other mapped awards have and this one does
+not, which is backlog no `Pending:` names (`award-map` Step 5b). Then triage every residual by **how it fails**, which is the ship
 criterion from `award-map` Step 8 turned into a work order:
 
 ```sql
