@@ -5,7 +5,9 @@
 
 Runs awards/verify-rows.sql through af-award-db (local, or production with --prod) and writes, under
 the service's .autofeature/awards/<CODE>/:
-  verify-args.json      {award, rows}: the Workflow's args object, ready to pass as it stands
+  verify-args.json      {award, rows, choices}: the Workflow's args object, ready to pass as it stands.
+                        choices are the open questions each customer answers for themselves, which only
+                        the reviewer of a disagreement is shown
   verify-excluded.json  every counted row not in rows, with the reason
 
 Then prints a short summary and the gate the command relies on:
@@ -71,6 +73,16 @@ def workflow_vocabulary():
         if values:
             out.setdefault(tbl, {})[field] = values
     return out
+
+
+def customer_choices(svc, award):
+    """The award's open questions, from the service's own list. None when they cannot be read."""
+    code = ('import{readingsForAward}from"./src/rules/readings";'
+            'console.log("AF"+JSON.stringify(readingsForAward(%s).filter(r=>r.choice).map(r=>({clause:r.clause,'
+            'question:r.question,suggested:r.suggested,options:r.options.map(o=>o.key+": "+o.label)}))))' % json.dumps(award))
+    run = subprocess.run(["npx", "--no-install", "tsx", "-e", code], cwd=svc, capture_output=True, text=True)
+    line = next((x for x in run.stdout.splitlines() if x.startswith("AF[")), None)
+    return json.loads(line[2:]) if line else None
 
 
 def lit(s):
@@ -150,10 +162,11 @@ def main():
     outdir = os.path.join(svc, ".autofeature", "awards", award)
     os.makedirs(outdir, exist_ok=True)
     ensure_ignored(svc, os.path.join(outdir, "x"))
+    choices = customer_choices(svc, award)
     args_path = os.path.join(outdir, "verify-args.json")
     excl_path = os.path.join(outdir, "verify-excluded.json")
     with open(args_path, "w") as f:
-        json.dump({"award": award, "rows": rows}, f)
+        json.dump({"award": award, "rows": rows, "choices": choices or []}, f)
     with open(excl_path, "w") as f:
         json.dump(excluded, f, indent=1)
 
@@ -211,6 +224,9 @@ def main():
     print("check: no COUNTED BUT UNREADABLE rows: %s" % ("FAIL" if unreadable else "PASS"))
     print("check: every kind and unit the rows use is in the workflow's lists: %s"
           % ("not run" if not vocab else ("FAIL" if beyond else "PASS")))
+    print("customer choices handed to the reviewer: %s" % (
+        "COULD NOT READ src/rules/readings, so a deliberate choice may come back as a defect"
+        if choices is None else len(choices)))
     print("args file: %s" % args_path)
     if failed:
         for f in failed:

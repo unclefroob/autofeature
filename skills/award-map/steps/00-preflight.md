@@ -1,8 +1,8 @@
 ## Step 0: Preflight
 
-Resolve the service repo and prove the baseline is green **before** anything is
-added to it. A mapping built on top of a red suite cannot be told from a mapping
-that broke it.
+Resolve the service repo and record exactly what passes and fails **before**
+anything is added to it. Without that, a mapping that broke a test cannot be told
+from one that found it broken.
 
 The service folder, its branch and its state are already under "Where things stand" in the main file; still run both lines below, because they prove which database this run will use.
 
@@ -29,30 +29,47 @@ Then, in order, stopping on the first failure:
 2. Database up and loaded. Check it directly rather than via the service's
    `/health`, because nothing says the service is running during a mapping:
    `af-award-db local -- psql_query "SELECT count(*) FROM fwc_penalty"` returning thousands of rows
-   means loaded. Otherwise `af-award-db local -c 'npm run db:up && npm run db:load && npm run award:load
-   && npm run nes:load && npm run rules:load'`. None of those scripts load `.env` on their own (there is
-   no dotenv here); `af-award-db` loads it in the same call.
+   means loaded. Otherwise, with the Commission's workbooks in `data/raw`, `af-award-db local -- npm run
+   db:reset`; without them, `af-award-db local -c 'npm run db:up && npm run db:from-backup --
+   db/seed/award-snapshot.dump'`. None of those scripts load `.env` on their own (there is no dotenv
+   here); `af-award-db` loads it in the same call.
+
+   Where the machine has no podman, a local Postgres 16 stands in for the container. Put its address and
+   its `psql` in the working copy's own `.env` (git ignores it), as `DATABASE_URL=...` and
+   `PATH=<folder holding psql>:$PATH`. An address exported in one Bash call is gone in the next, and one
+   left in the environment beats the copy `af-award-build` chose.
+
+   The suite writes, so it refuses to run against the database named `award`. Run it against a copy
+   (`npm run db:test-up`, or any other name in `DATABASE_URL`).
 3. `npm run verify` passes.
-4. `npm test` passes. Record the test count in the state file. It is the baseline
-   the final run is compared against. Follow `orchestrator/run-limits.md`
+4. **Record the suite by name.** The suite does not pass in full on every machine:
+   a workbook that is not there, a port, a date that has passed. On 23 December 2026
+   an untouched `master` had 49 failures of 12,288. So the baseline is a list of
+   names, kept as a file, and the final run is compared with it by name
+   (`af-award-failures`, Step 8). A count is not a baseline: 48 failures against 49
+   can hide six new ones, and did. Follow `orchestrator/run-limits.md`
    for every test, build and load command in this pipeline: each one goes through
    `af-run`, which sets the time limit, keeps the log under `.autofeature/logs/`
    and prints the end of it with one verdict line. Give the Bash call
    `timeout: 600000` or `run_in_background: true`:
 
    ```bash
-   af-run --kind tests --log .autofeature/logs/baseline-test.log -- npm test
+   af-award-db local -- af-run --kind tests --log .autofeature/logs/baseline-test.log -- npx vitest run \
+     --reporter=default --reporter=json --outputFile.json=.autofeature/logs/baseline-test.json
    ```
 
-   `af-run: PASSED` is a pass. Any other verdict is handled as `orchestrator/run-limits.md` says.
+   A run that timed out, went silent or wrote no JSON is not a baseline. A run that finished with
+   failures is one: put the count and the names in the state file, and say in one line each what they
+   have in common. **A failure nobody can explain in a test about pay stops the run**, because the
+   snapshot and the price samples below rest on it.
 
 4b. **Snapshot every award already mapped**, and commit the result before a line
    of the new award is written:
 
    ```bash
-   for a in $(npx tsx -e 'import{awardsWithEnumerations}from"./src/awards/enumerations";console.log(awardsWithEnumerations().join(" "))'); do
+   af-award-db local -c 'for a in $(npx tsx -e "import{awardsWithEnumerations}from\"./src/awards/enumerations\";console.log(awardsWithEnumerations().join(\" \"))"); do
      npm run snapshot -- "$a"
-   done
+   done'
    git status --porcelain test/fixtures/snapshot-*.json   # expect empty
    ```
 
@@ -79,9 +96,7 @@ Then, in order, stopping on the first failure:
    git worktree add --detach ../award-pre-mapping "<commit before the last mapping began>"
    af-award-db local -- psql_query "CREATE DATABASE award_baseline"   # a second, isolated database
    # in the worktree, with DATABASE_URL pointing at award_baseline
-   # (set it in the SAME Bash call as each npm run below, it does not carry over):
-   #   npm run db:schema && npm run db:load && npm run award:load \
-   #     && npm run nes:load && npm run rules:load
+   # (set it in the SAME Bash call, it does not carry over): npm run db:remote
    # then run the same matrix through the OLD engine and diff the two files
    ```
 
@@ -105,8 +120,8 @@ Then, in order, stopping on the first failure:
    Non-zero means this is a re-run. Switch to `resume` semantics rather than
    deleting anything.
 
-If the baseline is red, **stop and report**. Do not map on top of failing tests.
+If `verify` fails or a snapshot moves, **stop and report**. Do not map on top of either.
 
-With the baseline green, branch now, not at ship: `git checkout -b award/<code-lowercase>`.
+With the baseline recorded, branch now, not at ship: `git checkout -b award/<code-lowercase>`.
 Everything from Step 1 onward happens on the branch, so main never carries a
 half-mapped award.

@@ -19,7 +19,8 @@
 #   local  refuses unless the database is local: no DATABASE_URL (the podman container), or a
 #          DATABASE_URL whose host is localhost or 127.0.0.1 on any port but 55433, which is the
 #          production proxy. An address already in the environment beats the one in .env, so a
-#          stray production address is refused rather than hidden.
+#          stray production address is refused rather than hidden. With none in the environment,
+#          the copy named in .autofeature/run-state/local-db (written by af-award-build) is used.
 #   prod   loads .env first, then reads the password from the production secret and points
 #          DATABASE_URL at the proxy, so nothing local can win. It refuses unless the host is
 #          exactly 127.0.0.1:55433 and something is listening there.
@@ -112,6 +113,18 @@ load_env_local() {
   if [ -f .env ]; then set -a; . ./.env; set +a; fi
   if [ "$inherited" != "__unset__" ] && [ -n "$inherited" ]; then
     DATABASE_URL="$inherited"; export DATABASE_URL; DB_SOURCE="the environment"
+    return 0
+  fi
+  # The copy af-award-build made last, when nothing in the environment says otherwise.
+  local chosen=".autofeature/run-state/local-db" name=""
+  [ -f "$chosen" ] && name="$(tr -cd 'a-z0-9_' < "$chosen")"
+  if [ -n "$name" ]; then
+    if [ -z "${DATABASE_URL:-}" ]; then
+      DATABASE_URL="postgres://${AWARD_DB_USER:-award}:${AWARD_DB_PASSWORD:-award}@localhost:${AWARD_DB_PORT:-55432}/$name"
+    else
+      DATABASE_URL="$(printf '%s' "$DATABASE_URL" | sed -E "s#^([a-z]+://[^/]*)/[^?]*#\\1/$name#")"
+    fi
+    export DATABASE_URL; DB_SOURCE="$name, chosen by af-award-build"
   fi
 }
 

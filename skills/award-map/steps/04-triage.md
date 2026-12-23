@@ -44,10 +44,20 @@ and present it; do not rebuild it.
 
 Every entry cites its clause and quotes the sentence it turns on.
 
-Every `open_reading` entry gets a destination, not just a label: it is written
-into `docs/interpretation-settings.md` following that file's own rules, in
-particular that **only a rule which can name the breaching day may carry a pay
-consequence**, and the setting defaults to the conservative reading.
+Every `open_reading` entry gets a destination, not just a label: it becomes a
+**customer choice**, a reading in `src/rules/readings/<CODE>.ts` (or
+`shared.ts` where other awards have the same words) that states the question, the
+options and what each does to pay or findings. The owner's rule is that
+Rosterio applies the customer's reading and never picks one quietly: both
+readings are shown, and the one it starts from must not pay an employee less
+(`test/readings-defaults.test.ts` enforces that). `docs/award-rules.md`,
+"Readings", is the how; only a rule which can name the breaching day may carry a
+pay consequence.
+
+**"By design" is a claim that gets checked.** It says no system can hold the
+fact: was the agreement genuine, was the refusal reasonable. The clause audit at
+Step 7.6 reads every one of them again against the clause. Anything that could be
+asked, recorded or compared is `needs_capability` or `evidence`, however dull.
 
 ### A capability is not built until it can reach production
 
@@ -60,7 +70,9 @@ priced shift in production would have raised `column "classification_levels" doe
 not exist`.
 
 So an approved capability owes three things, not one: the column, a file in
-`db/migrations/`, and a passing `test/schema-drift.test.ts`. Say so at the
+`db/migrations/` (written so it can run twice), and a passing
+`test/schema-drift.test.ts`. A new kind or unit also owes a line in this
+plugin's `workflow-scripts/award-verify.js`, or Step 7.5 stops. Say so at the
 checkpoint, because the cost quoted for a capability is wrong without them.
 
 ### The second award finds bugs in the first — expect it, and ship them separately
@@ -84,6 +96,11 @@ underpayment behind an unfinished mapping is the wrong trade.
 
 Record them in the triage as a fourth list — *defects in shared code this award
 revealed* — and get a decision on each before Step 5.
+
+**It runs the other way too.** A clause fixed on one award is often in the same
+words on another, and nothing carries the fix across. `af-award-compare` (Step 5)
+lists those from the other awards' side. When a defect is found here in words
+another award shares, check that award as well and put it on this list.
 
 **Stop and present to the user:** the triage table, and separately and
 prominently the `needs_capability` and `refuse` lists, which together are the

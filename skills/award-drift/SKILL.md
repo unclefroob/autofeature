@@ -185,8 +185,7 @@ for Step 5, which only re-authors rows that already exist.
 
 **Never delete a superseded row** — see "Re-authoring after a variation" in `service-conventions.md` for
 why. In short: the engine already resolves rules against `operative_from`/`operative_to`, so a shift
-dated before this variation is supposed to still price against the old reading, and a blind
-delete-and-reinsert throws that away.
+dated before this variation is supposed to still price against the old reading.
 
 The fix lives in the **source SQL files**, not in a live UPDATE against the database, because
 `rules-load.sh` reconstructs the full award from files on every `db:reset` — the files have to contain
@@ -202,8 +201,8 @@ the full history for a fresh database to have it. For each affected row, in the 
 4. **A clause the variation removed** gets only step 1 — close it, insert nothing. Update its
    `rule_coverage` note to say so and when.
 
-Then `npm run rules:load` (which deletes and reconstructs from the files — now correctly holding both
-the old and new rows; run it under `timeout`, into a log, as `orchestrator/run-limits.md` sets out) and run `/autofeature:award-verify <CODE> clauses: <the affected list>`, scoped to
+Then `af-award-build <CODE> --set-base` and `af-award-build <CODE>`, which build a local database from
+the files as a fresh one would be, holding both the old and new rows, and run `/autofeature:award-verify <CODE> clauses: <the affected list>`, scoped to
 the **new** rows only (Step 2 of that command already filters `operative_to IS NULL`, so the closed
 historical rows are left alone rather than re-litigated).
 

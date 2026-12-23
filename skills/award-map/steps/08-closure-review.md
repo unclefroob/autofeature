@@ -1,17 +1,46 @@
 ## Step 8: Closure run and review pack — HARD CHECKPOINT
 
 ```bash
-af-run --kind tests --log .autofeature/logs/step8-closure.log -- bash -c \
-  'npm run rules:load && npm run verify && npm run closure -- <CODE> \
-  && npm run closure -- MA000004 && npm test && npm run typecheck'
+af-award-build <CODE>
+af-award-db local -- npm run verify
+af-award-db local -- npm run closure -- <CODE>     # and for every other mapped award
+af-award-compare <CODE>
+npm run typecheck
+af-award-db local -- af-run --kind tests --log .autofeature/logs/step8.log -- npx vitest run \
+  --reporter=default --reporter=json --outputFile.json=.autofeature/logs/step8.json
+af-award-failures .autofeature/logs/baseline-test.json .autofeature/logs/step8.json
 ```
 
-Handle any verdict other than `af-run: PASSED` as `orchestrator/run-limits.md` says. Run it with
-`timeout: 600000`, or in the background if it is likely to take longer.
+Run the suite with `timeout: 600000`, or in the background if it is likely to take longer. A run that
+timed out or went silent is handled as `orchestrator/run-limits.md` says; one that finished with
+failures is judged by `af-award-failures`.
 
-Every axis zero, retail still accounted, the suite green and no fewer tests than
-the Step 0 baseline. **Anything else is not done**, and the report says which
-axis is open rather than describing the run as nearly finished.
+**Done is all of these, on the commit being shipped. Anything else is not done**, and the report says
+which one is open rather than describing the run as nearly finished:
+
+| Check | Done |
+|---|---|
+| `closure`, coverage | `IMPLEMENTED` |
+| `closure`, correctness | `VERIFIED`, every predicate row, 0 real findings open |
+| `closure`, audit | `AUDITED`, every clause of the award, 0 gaps, 0 mismodelled |
+| `award-scenarios` | 0 engine defects; each ambiguous one explained |
+| `af-award-compare` | `ALL SETTLED`, each line with its reason |
+| Step 7.7's table | no empty cell; the screens driven and pictured |
+| the suite | `GATE PASSED` by name, in the engine, the app and the manager |
+| every other mapped award | `closure` word for word as at Step 5, and no snapshot moved unexplained |
+
+Until 23 December 2026 this step asked for closure, the wording check and the suite. Fast Food met
+that, and was then found to underpay in three places and to lack most of its labels and records.
+
+### Recorded files this award joins
+
+Each is written from the committed rule files, and each has a test that goes stale without it:
+`npm run snapshot -- <CODE>`; the pay samples (`npm run au:record`, after adding the award to
+`test/au-regression/corpus.ts`; it records only from a clean checkout and goes in a commit titled "AU
+CHANGE"); and the seed. The committed seed has no text for this award, so its new source is a dump of
+the Step 1 base: `npm run seed:regenerate -- --source <dump of the base> --dump
+db/seed/award-snapshot.dump`, into an empty database, with PostgreSQL 16's tools. A test that used this
+award as its example of one never mapped or never audited needs a different example.
 
 ### The already-shipped awards must price exactly what they priced at Step 0
 
@@ -45,9 +74,9 @@ precisely so it can be read rather than counted, and a snapshot regenerated
 without reading it is worse than no snapshot, because it launders the change
 into the baseline.
 
-**`closure` now exits 1 while any `Pending:` remains, so the chain above stops
-here on an unimplemented award. That is the gate working, not a failure of the
-command.**
+**`closure` exits 1 while any `Pending:` remains, or while the wording check is
+missing or out of date. That is the gate working, not a failure of the command.
+It does not exit 1 for a missing clause audit: read its `audit` line.**
 
 IMPLEMENTED is the outcome. ACCOUNTED is a step — it tells you the backlog you
 are holding is complete rather than a floor, which is worth knowing and is not a
@@ -128,7 +157,7 @@ expensive to reconstruct months later.
 Then emit `.autofeature/awards/<CODE>-review.md`, for a person who knows the
 award and not SQL:
 
-- the closure table, all eight axes at zero
+- the table of eight checks above, each with its result, then the closure table
 - **every rule row, with its clause reference and the award's own words beside
   it**, grouped by clause, so the whole reading can be reviewed by reading one
   column
@@ -148,6 +177,10 @@ award and not SQL:
   goes first: it is the only part of the backlog that cannot be burned down
   inside the compliance service. See `awards/data-requirements.md`
 - the refusal ledger from Step 4, meaning what this award cannot say and why
+- Step 7.7's table of what each input is entered on, with the screenshots
+- every customer choice this award offers, the answer it starts from, and what
+  the other answer does
+- what `af-award-compare` found that was settled rather than built, with reasons
 - what is `derived` rather than `published`, with the clause that justifies it
 - source provenance: award text URL, retrieval date, compilation date, checksums,
   and the workbook release

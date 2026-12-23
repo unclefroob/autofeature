@@ -1,0 +1,217 @@
+#!/usr/bin/env python3
+"""af-award-build: a fresh local database holding an award's rule files exactly as they are now.
+
+    af-award-build <CODE> --set-base     once, after the award's text is loaded and before any rule is
+    af-award-build <CODE>                after every change to src/awards/<CODE>
+    af-award-build <CODE> --base NAME    build from a base another working copy made (award-author)
+
+Why: rules:load is a dated change. It closes and opens rows from a date, and it takes an award's first
+rows once (`--initial`). An award being written is loaded dozens of times, and each of those is a first
+load, so each one goes into a new copy of a database that has the award's text and none of its rules.
+That is also what production will do with it: one `--initial` load.
+
+--set-base copies the local database af-award-db uses now, which must hold the award's text. Where that
+database already holds rules for the award (award-close, or a re-map), the base is built from
+db/seed/award-snapshot.dump instead: everything but the rule rows, the migrations, then every other
+award's rule files. A plain build copies the base, applies the migrations, loads the
+award with `--initial --dirty`, and points `af-award-db local` in this working copy at the result
+(.autofeature/run-state/local-db). A DATABASE_URL in the environment still beats that file.
+
+Only the named award is loaded. Other awards keep the rows the base has, so a change to another award's
+files is not in the copy, and this says so when it sees one.
+
+Nothing is ever dropped. The copies are listed with their size at the end of each build.
+
+Exit codes: 0 built, 2 bad arguments, 3 refused or the load failed (the loader's own words are printed),
+1 service not found, 78 af-award-db refused the database.
+"""
+import os
+import re
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+DB = os.path.join(HERE, "af-award-db")
+NAME = "af-award-build"
+
+
+def die(msg, code=3):
+    sys.stderr.write("%s: %s\n" % (NAME, msg))
+    sys.exit(code)
+
+
+def local(snippet, db=None, **extra):
+    """Run a snippet through af-award-db local, on database `db` when given."""
+    env = dict(os.environ, **extra)
+    if db:
+        snippet = ('export DATABASE_URL="$(printf %s "${DATABASE_URL:-postgres://${AWARD_DB_USER:-award}:'
+                   '${AWARD_DB_PASSWORD:-award}@localhost:${AWARD_DB_PORT:-55432}/award}" '
+                   '| sed -E "s#^([a-z]+://[^/]*)/[^?]*#\\1/$AF_DB#")"; ' + snippet)
+        env["AF_DB"] = db
+    return subprocess.run([DB, "local", "-c", snippet], capture_output=True, text=True, env=env)
+
+
+def sql(statement, db=None):
+    run = local('psql_query "$AF_SQL"', db, AF_SQL=statement)
+    if run.returncode:
+        sys.stderr.write(run.stderr)
+        sys.exit(78 if run.returncode == 78 else 3)
+    return run.stdout.strip()
+
+
+def main():
+    args = sys.argv[1:]
+    if not args or args[0] in ("-h", "--help"):
+        print(__doc__)
+        sys.exit(0 if args else 2)
+    set_base = "--set-base" in args
+    if set_base:
+        args.remove("--set-base")
+    base = None
+    if "--base" in args:
+        i = args.index("--base")
+        if i + 1 >= len(args):
+            die("--base needs a database name", 2)
+        base = args[i + 1]
+        del args[i:i + 2]
+    if len(args) != 1 or not re.fullmatch(r"[A-Z]{2}\d{6}", args[0]) or (set_base and base):
+        die("usage: af-award-build <CODE> [--set-base | --base NAME]", 2)
+    if base and not re.fullmatch(r"[a-z][a-z0-9_]*", base):
+        die("a database name is lower case letters, digits and _", 2)
+    award = args[0]
+    stem = "award_test_map_" + award.lower()
+
+    found = subprocess.run([DB, "path"], capture_output=True, text=True)
+    if found.returncode:
+        sys.stderr.write(found.stderr)
+        sys.exit(1)
+    svc = found.stdout.strip()
+    state = os.path.join(svc, ".autofeature", "run-state")
+    os.makedirs(state, exist_ok=True)
+    if subprocess.run(["git", "-C", svc, "check-ignore", "-q", os.path.join(state, "x")]).returncode:
+        excl = subprocess.run(["git", "-C", svc, "rev-parse", "--git-path", "info/exclude"],
+                              capture_output=True, text=True).stdout.strip()
+        with open(os.path.join(svc, excl), "a") as f:
+            f.write(".autofeature/logs/\n.autofeature/run-state/\n")
+    base_file = os.path.join(state, "base-db-" + award)
+    chosen_file = os.path.join(state, "local-db")
+
+    if set_base:
+        source = sql("SELECT current_database()")
+        text = int(sql("SELECT count(*) FROM fwc_clause WHERE award_code = '%s'" % award))
+        rules = int(sql("SELECT count(*) FROM rule_clause_group WHERE instrument_id = '%s'" % award))
+        if not text:
+            die("%s has no text for %s. Run Step 1 (award:fetch, award:load) first." % (source, award))
+        name = stem + "_base"
+        if sql("SELECT count(*) FROM pg_database WHERE datname = '%s'" % name) != "0":
+            n = 2
+            while sql("SELECT count(*) FROM pg_database WHERE datname = '%s%d'" % (name, n)) != "0":
+                n += 1
+            name += str(n)
+        if rules:
+            source = "db/seed/award-snapshot.dump"
+            text = from_seed(svc, award, name)
+        else:
+            copy(source, name)
+        with open(base_file, "w") as f:
+            f.write(name + "\n")
+        print("base %s, from %s: %d clauses of %s, no rules of it" % (name, source, text, award))
+        return
+
+    if not base:
+        try:
+            base = open(base_file).read().strip()
+        except OSError:
+            die("no base yet for %s. Run `af-award-build %s --set-base` first." % (award, award))
+    if sql("SELECT count(*) FROM pg_database WHERE datname = '%s'" % base) != "1":
+        die("the base database %s does not exist here" % base)
+
+    for _ in range(5):
+        taken = [int(x) for x in sql(
+            "SELECT substring(datname from '_(\\d+)$') FROM pg_database WHERE datname ~ '^%s_\\d+$'" % stem
+        ).split()]
+        name = "%s_%03d" % (stem, max(taken or [0]) + 1)
+        if copy(base, name, quiet=True):
+            break
+    else:
+        die("could not find a free database name; try again")
+
+    other = subprocess.run(["git", "-C", svc, "status", "--porcelain", "--", "src/awards"],
+                           capture_output=True, text=True).stdout.splitlines()
+    other = sorted({ln[3:].split("/")[2] for ln in other if ln[3:].count("/") >= 2} - {award})
+
+    for label, cmd in (("migrations", "npm run -s migrate"),
+                       ("rules", "npm run -s rules:load -- --award %s --initial --dirty "
+                                 "--reason 'Local build of the %s rule files'" % (award, award))):
+        run = local(cmd, name)
+        if run.returncode:
+            sys.stderr.write((run.stdout + run.stderr)[-6000:] + "\n")
+            die("the %s step failed in %s. The database in use has not changed." % (label, name))
+        if label == "rules":
+            print("\n".join(run.stdout.strip().splitlines()[-3:]))
+
+    with open(chosen_file, "w") as f:
+        f.write(name + "\n")
+    print("built %s from %s; `af-award-db local` now uses it" % (name, base))
+    if other:
+        print("NOT in this copy: uncommitted changes to %s. Only %s was loaded." % (", ".join(other), award))
+    n, size = sql("SELECT count(*), pg_size_pretty(coalesce(sum(pg_database_size(datname)),0)) "
+                  "FROM pg_database WHERE datname ~ '^%s_'" % stem).split("|")
+    print("copies of this award so far: %s, %s. None is dropped for you." % (n, size))
+    if os.environ.get("DATABASE_URL"):
+        print("NOTE: DATABASE_URL is set in this shell and still wins. Unset it to use the new copy.")
+
+
+RESTORE = r"""
+set -e
+dump=db/seed/award-snapshot.dump
+[ -f "$dump" ] || { echo "no $dump" >&2; exit 1; }
+work="$(mktemp -d "${TMPDIR:-/tmp}/af-award-base-XXXXXX")"
+pg() {
+  local tool="$1"; shift
+  if [ -n "$NATIVE_PSQL" ]; then "$(dirname "$NATIVE_PSQL")/$tool" "$@"
+  else podman run --rm -i --network host -v "$work:$work:Z" "$PSQL_IMAGE" "$tool" "$@"; fi
+}
+cp "$dump" "$work/seed.dump"
+tables="$(npx --no-install tsx -e 'import { DATED_RULE_TABLES } from "./src/data/rule-tables"; console.log([...DATED_RULE_TABLES, "rule_coverage", "rule_load"].join(" "))' | tail -1)"
+pg pg_restore -l "$work/seed.dump" > "$work/toc.full"
+awk -v tables=" $tables " '$4 == "TABLE" && $5 == "DATA" && index(tables, " " $7 " ") > 0 { print ";" $0; next } { print }' "$work/toc.full" > "$work/toc.list"
+pg pg_restore --no-owner --no-acl -L "$work/toc.list" -d "$DATABASE_URL" "$work/seed.dump"
+npm run -s migrate
+npm run -s rules:load -- --award "$AF_OTHERS" --initial --dirty --reason "Local base without $AF_AWARD"
+"""
+
+
+def from_seed(svc, award, name):
+    """A base with every rule but this award's, for an award that already has some."""
+    sql("CREATE DATABASE %s" % name, "postgres")
+    root = os.path.join(svc, "src", "awards")
+    others = sorted(d for d in os.listdir(root) if d != award and
+                    any(f.endswith(".sql") for f in (os.listdir(os.path.join(root, d))
+                                                     if os.path.isdir(os.path.join(root, d)) else [])))
+    run = local(RESTORE, name, AF_OTHERS=",".join(others), AF_AWARD=award)
+    if run.returncode:
+        sys.stderr.write((run.stdout + run.stderr)[-6000:] + "\n")
+        die("the base could not be built from the seed; %s is incomplete and not in use" % name)
+    text = int(sql("SELECT count(*) FROM fwc_clause WHERE award_code = '%s'" % award, name))
+    if not text:
+        die("the seed holds no text for %s; %s is not in use" % (award, name))
+    return text
+
+
+def copy(source, name, quiet=False):
+    """CREATE DATABASE ... TEMPLATE, from a connection to neither database."""
+    run = local('psql_query "$AF_SQL"', "postgres", AF_SQL='CREATE DATABASE %s TEMPLATE %s' % (name, source))
+    if run.returncode == 0:
+        return True
+    if "already exists" in run.stderr and quiet:
+        return False
+    if "being accessed by other users" in run.stderr:
+        die("%s has open connections, so it cannot be copied. Stop the service that is using it, or "
+            "point DATABASE_URL at a copy nothing is connected to." % source)
+    sys.stderr.write(run.stderr)
+    sys.exit(78 if run.returncode == 78 else 3)
+
+
+if __name__ == "__main__":
+    main()

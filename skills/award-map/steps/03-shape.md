@@ -34,6 +34,7 @@ Record the answers verbatim in the state file. Condition names are matched
 **exactly** later, em dashes and curly apostrophes included, so they get copied
 from here and never retyped.
 
-Also check the four known hardcodes in `service-conventions.md` against what this
-award needs, in particular whether its ordinary week is 38 and whether its
-classification levels are plain integers.
+Also check "What is NOT yet award-agnostic" in `service-conventions.md` against
+what this award needs, in particular whether its classification levels are plain
+integers. The list of level numbers is what the staff form offers, so an award
+with grades or pay points shows an empty choice.

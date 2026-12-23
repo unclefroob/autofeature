@@ -31,3 +31,21 @@ force TODAY, so a refusal means a variation has landed since the workbooks were
 released, and the text would be from a version of the award the figures do not
 describe. **Stop and report; never bypass the check.** Text from the wrong
 version is worse than no text, because it reads as verified.
+
+### Set the base every later build starts from
+
+With the text in, and before any rule of this award is written:
+
+```bash
+af-award-build <CODE> --set-base
+```
+
+`rules:load` is a dated change: it needs `--from` and `--reason`, it closes and opens rows from that
+date, and it takes an award's first rows once, with `--initial`. A bare `npm run rules:load` is refused
+(`LOAD_FROM_REQUIRED`), and so is a second `--initial` (`LOAD_NOT_INITIAL`). An award being written is
+loaded dozens of times, and each of those is a first load. So from here on, **`af-award-build <CODE>` is
+how the award's files get into a database**: it copies the base, applies the migrations, loads the
+award with `--initial`, and points `af-award-db local` at the copy. It takes about 15 seconds. It never
+drops a copy, and says how many there are.
+
+Write the base's name into the state file.

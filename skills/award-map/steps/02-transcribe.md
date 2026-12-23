@@ -11,13 +11,13 @@ table of contents, then read each clause heading to count its parts.
 Write `src/awards/<CODE>/enumeration.ts` in the shape `gap-axes.md` specifies,
 with a header comment naming the compilation, the retrieval date and the URL.
 
-Creating that directory has a side effect: `rules-load.sh` treats an award
+Creating that directory has a side effect: the loader treats an award
 directory without `rules.sql` as an **error**, deliberately, so every
-`npm run rules:load` between here and Step 6 would die. Write a stub
-`rules.sql` alongside the enumeration — the `DELETE FROM rule_* WHERE
-instrument_id = '<CODE>'` header inside a `BEGIN`/`COMMIT` and a comment saying
-Step 6 replaces it. It inserts nothing, so nothing downstream can mistake it
-for a mapping.
+`--award all` load between here and Step 6 would die. Write a stub
+`rules.sql` alongside the enumeration, copied from the head of another award's
+(`src/awards/MA000003/rules.sql`: the `BEGIN`, the deletes for this instrument,
+the `COMMIT`) with a comment saying Step 6 replaces it. It inserts nothing, so
+nothing downstream can mistake it for a mapping.
 
 Cross-check the transcription two ways before presenting it:
 

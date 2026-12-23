@@ -52,7 +52,10 @@ Only the user starts this command, by typing it. If you were not started by a ty
    `award_text`, meaning somebody opened it.
 4. **Classify every finding on the spot** as unread, inexpressible, or open
    reading (`gap-axes.md`). Only the first opens work.
-5. **Done is the closure run, not an opinion.** No step reports completion on any
+5. **Done is the eight checks in Step 8, not an opinion and not closure alone.**
+   Closure says the award was read and every rate can be reached. It does not say
+   a rule is right, that a clause has a test, that a screen exists, or that the
+   other awards have nothing this one lacks. No step reports completion on any
    other basis.
 
 ## Prohibitions
@@ -65,7 +68,11 @@ Only the user starts this command, by typing it. If you were not started by a ty
 - No residual without a `Pending:` or `By design:` disposition.
 - No editing MA000004's rules to make a shared check pass. If a shared check
   needs to change, it changes for a reason that is written down.
-- No reporting completion on any basis other than a green closure run.
+- No reporting completion on any basis other than Step 8's eight checks.
+- No picking one reading of a clause that can honestly be read two ways. It is a
+  customer choice: both readings shown, starting from the one that does not pay
+  an employee less.
+- No rule in the engine without the screen that feeds it and shows it (Step 7.7).
 - No shipping past a `confidence: high` semantic-verification defect without
   either fixing the row or writing the override and its reasoning into the
   state file.
@@ -103,8 +110,9 @@ variable, so write the path out in any shell command that needs it.
 
 This command's step files are in `${CLAUDE_SKILL_DIR}/steps/`.
 
-**Read all four of these in full before Step 1, and treat them as
-authoritative:**
+**Read all five of these in full before Step 1. Where one disagrees with the
+service's own code, schema or docs, the service is right: say so, and note the
+line to correct.**
 
 - `${CLAUDE_PLUGIN_ROOT}/awards/service-conventions.md` — the service being extended
 - `${CLAUDE_PLUGIN_ROOT}/awards/gap-axes.md` — the eight axes, and why ACCOUNTED and
@@ -151,10 +159,15 @@ never paste a placeholder into a shell command.
 ```
 0 preflight ─ 1 acquire ─ 2 transcribe [HARD CHECKPOINT] ─ 3 shape ─
 4 triage [HARD CHECKPOINT] ─ 5 stand up closure → WORK LIST ─
-6 author (burn down) ─ 7 scenario suite ─ 7.5 semantic verification ─
+6 author (burn down) ─ 7 scenarios ─ 7.5 semantic verification ─
+7.6 clause audit ─ 7.7 app, manager and live screens ─
 8 closure run + review pack [HARD CHECKPOINT] ─ 9 ship ─
 9.5 promote [HARD CHECKPOINT]
 ```
+
+Every load of the award's files into a local database is `af-award-build <CODE>`
+(Step 1 sets it up). `npm run rules:load` on its own is a dated change to a
+database that already has the award, and refuses anything else.
 
 The order matters and was arrived at the hard way. The closure axes cannot run
 before Step 2, because two of them take the transcription as input. They must run
@@ -179,17 +192,19 @@ else and run nothing.
 
 | Step | What it does | File |
 |------|--------------|------|
-| 0 | Preflight: find the service, prove the baseline is green, branch | `steps/00-preflight.md` |
-| 1 | Acquire the award's own words | `steps/01-acquire.md` |
+| 0 | Preflight: find the service, record the baseline by name, branch | `steps/00-preflight.md` |
+| 1 | Acquire the award's own words, and set the base every build starts from | `steps/01-acquire.md` |
 | 2 | Transcribe the enumeration. **Hard checkpoint.** | `steps/02-transcribe.md` |
 | 3 | Read the shape of the extract | `steps/03-shape.md` |
 | 4 | Expressiveness triage. **Hard checkpoint.** | `steps/04-triage.md` |
-| 5 | Stand up the closure axes: the work list | `steps/05-closure.md` |
+| 5 | The work list: closure, and what the other awards have | `steps/05-closure.md` |
 | 6 | Author, burning the list down | `steps/06-author.md` |
-| 7 | The scenario suite | `steps/07-scenarios.md` |
+| 7 | The scenario suite, and whole situations judged blind | `steps/07-scenarios.md` |
 | 7.5 | Semantic verification (high-confidence findings stop the run) | `steps/07-5-semantic-verify.md` |
+| 7.6 | The clause audit: from every clause to what implements it | `steps/07-6-clause-audit.md` |
+| 7.7 | Reach the person using it: every input has a screen, shared screens name this award's clauses, seen live | `steps/07-7-app.md` |
 | 8 | Closure run and review pack. **Hard checkpoint.** | `steps/08-closure-review.md` |
-| 9 | Ship: push the branch and open the PR (no merge), then what re-opens a shipped award | `steps/09-ship.md` |
+| 9 | Ship: push the branches and open the PRs (no merge), then what re-opens a shipped award | `steps/09-ship.md` |
 | 9.5 | Promote to the one deployed database. **Hard checkpoint. Production.** | `steps/09-5-promote.md` |
 
 ---
@@ -198,6 +213,6 @@ else and run nothing.
 
 `git checkout award/<code-lowercase>` first — resume picks up work, not a fresh
 branch. Then read `.autofeature/awards/<CODE>-map.md`, find the last completed
-step, re-run `npm run closure -- <CODE>` to re-establish the balance, and
-continue. The closure run is idempotent and is the source of truth about where
+step, run `af-award-build <CODE>` and `af-award-db local -- npm run closure --
+<CODE>` to re-establish the balance, and continue. The closure run is idempotent and is the source of truth about where
 the mapping actually is, which is the point of having it.
