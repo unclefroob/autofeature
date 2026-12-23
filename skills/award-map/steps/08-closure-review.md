@@ -13,7 +13,8 @@ af-award-failures .autofeature/logs/baseline-test.json .autofeature/logs/step8.j
 
 Run the suite with `timeout: 600000`, or in the background if it is likely to take longer. A run that
 timed out or went silent is handled as `orchestrator/run-limits.md` says; one that finished with
-failures is judged by `af-award-failures`.
+failures is judged by `af-award-failures`. A test renamed or replaced on purpose is explained, one
+line each, in `.autofeature/awards/<CODE>-gone.tsv` and passed with `--gone`; a new failure is fixed.
 
 **Done is all of these, on the commit being shipped. Anything else is not done**, and the report says
 which one is open rather than describing the run as nearly finished:

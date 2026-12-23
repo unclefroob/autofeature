@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """af-award-failures: which tests fail now that did not fail before, by name.
 
-    af-award-failures <baseline.json> <now.json>
+    af-award-failures <baseline.json> <now.json> [--gone <file.tsv>]
 
 Both files are vitest JSON reports:
     npx vitest run --reporter=default --reporter=json --outputFile.json=<file>
@@ -11,8 +11,14 @@ The service's suite does not pass in full on every machine (a missing workbook, 
 The gate is: no test fails by name that did not fail in the baseline, and no test that ran in the
 baseline has gone. A file that failed to load is a failure named after the file.
 
-Prints the new failures, the baseline tests that no longer exist, and the ones now passing.
-Exit codes: 0 nothing new and nothing gone, 3 something is, 2 a file is missing or not a report.
+Prints the new failures, the baseline tests that no longer run, and the ones now passing.
+
+A test that was renamed or replaced on purpose is explained in the --gone file, one per line:
+    <test file> :: <name><TAB><what replaced it, or why it went, 10 characters or more>
+The first part may end in * to cover everything that starts with it. A new failure cannot be explained
+away: fix it.
+
+Exit codes: 0 nothing new, and every test that has gone is explained; 3 otherwise; 2 bad input.
 """
 import json
 import sys
@@ -44,24 +50,61 @@ def read(path):
     return ran, bad
 
 
-def show(title, names):
+def show(title, names, per_file=None):
     print("%s: %d" % (title, len(names)))
+    seen = {}
     for n in sorted(names):
-        print("  " + n)
+        f = n.split(" :: ", 1)[0]
+        seen[f] = seen.get(f, 0) + 1
+        if per_file is None or seen[f] <= per_file:
+            print("  " + n)
+    for f, count in sorted(seen.items()):
+        if per_file is not None and count > per_file:
+            print("  %s: and %d more" % (f, count - per_file))
+
+
+def explained(path, gone):
+    ok = set()
+    try:
+        lines = open(path).read().splitlines()
+    except OSError as e:
+        sys.stderr.write("af-award-failures: cannot read %s (%s)\n" % (path, e))
+        sys.exit(2)
+    for line in lines:
+        if not line.strip() or line.startswith("#"):
+            continue
+        name, _, reason = line.partition("\t")
+        name = name.strip()
+        hit = {g for g in gone if g == name or (name.endswith("*") and g.startswith(name[:-1]))}
+        if len(reason.strip()) < 10 or name == "*":
+            print("NOT EXPLAINED, no reason or no test named: " + (name or line))
+        elif not hit:
+            print("matches nothing now, in the --gone file: " + name)
+        else:
+            ok |= hit
+    return ok
 
 
 def main():
-    if len(sys.argv) != 3 or sys.argv[1] in ("-h", "--help"):
+    args = sys.argv[1:]
+    if "-h" in args or "--help" in args:
         print(__doc__)
-        sys.exit(0 if "-h" in sys.argv or "--help" in sys.argv else 2)
+        sys.exit(0)
+    if len(args) not in (2, 4) or (len(args) == 4 and args[2] != "--gone"):
+        sys.stderr.write(__doc__)
+        sys.exit(2)
     was_ran, was_bad = read(sys.argv[1])
     now_ran, now_bad = read(sys.argv[2])
     new, gone = now_bad - was_bad, was_ran - now_ran
     print("baseline: %d tests ran, %d failing. now: %d ran, %d failing." %
           (len(was_ran), len(was_bad), len(now_ran), len(now_bad)))
     show("NEW failures", new)
-    show("tests in the baseline that did not run now (renamed, deleted, skipped, or in a file that did not load)", gone)
-    show("failed in the baseline and does not now", was_bad - now_bad)
+    if len(args) == 4:
+        ok = explained(args[3], gone)
+        print("tests that have gone and are explained: %d" % len(ok))
+        gone -= ok
+    show("tests in the baseline that did not run now (renamed, deleted, skipped, or in a file that did not load)", gone, 3)
+    show("failed in the baseline and does not now", was_bad - now_bad, 3)
     if new or gone:
         print("GATE FAILED")
         sys.exit(3)
