@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """af-worktree: a build never happens in the folder the user is working in.
 
-    af-worktree new <slug> [--repo DIR] [--base BRANCH] [--branch NAME] [--link PATH]...
+    af-worktree new <slug> [--repo DIR] [--base BRANCH | --from REF] [--branch NAME] [--link PATH]...
                            [--leave-uncommitted]
     af-worktree list   [--repo DIR] [--json]
     af-worktree path   <slug> [--repo DIR]
@@ -15,6 +15,9 @@ touched: no checkout, no pull, no reset, no clean. The slug is lowercase letters
 new     Starts a branch (default feature/<slug>) from origin/<base> in the new working copy.
         <base> is --base, else what `af-detect --field base` says, else main. It fetches that branch
         first; with no origin, or no network, it builds from the local branch and says so.
+        --from REF starts at exactly that commit instead (HEAD, a local branch, a sha), with no fetch
+        and no preference for origin. Use it when the work must start where the user's branch is now:
+        an award author started from origin/<base> is missing every commit not yet pushed.
         If the repo has uncommitted or untracked files (outside .autofeature/) it stops with exit 3
         and creates nothing, because they would not be in the build. --leave-uncommitted builds
         without them. They are left alone either way.
@@ -76,7 +79,7 @@ def git_out(cwd, *args, timeout=60):
 
 
 def parse(argv):
-    opts = {"repo": None, "base": None, "branch": None, "link": [], "leave_uncommitted": False, "json": False}
+    opts = {"repo": None, "base": None, "from": None, "branch": None, "link": [], "leave_uncommitted": False, "json": False}
     pos = []
     i = 0
     while i < len(argv):
@@ -87,7 +90,7 @@ def parse(argv):
         if a in ("--leave-uncommitted", "--json"):
             opts[a[2:].replace("-", "_")] = True
             i += 1
-        elif a in ("--repo", "--base", "--branch", "--link"):
+        elif a in ("--repo", "--base", "--from", "--branch", "--link"):
             if i + 1 >= len(argv):
                 usage("%s needs a value" % a)
             if a == "--link":
@@ -376,6 +379,8 @@ def cmd_new(opts, pos):
     slug = need_slug(pos)
     path = work_path(repo, slug)
     branch = opts["branch"] or "feature/" + slug
+    if opts["from"] and opts["base"]:
+        usage("--base and --from cannot both be given")
     base = opts["base"] or detect_base(repo)
     git(repo, "worktree", "prune")                      # forget working copies whose folder was deleted
     known = worktrees(repo)
@@ -399,15 +404,21 @@ def cmd_new(opts, pos):
             "--leave-uncommitted to build without them. They are left alone either way." % base)
         return 3
 
-    if git(repo, "remote", "get-url", "origin")[0] != 0:
-        say("no origin for this repo, building from the local branch %s" % base)
+    if opts["from"]:
+        sha = git_out(repo, "rev-parse", "--verify", "--quiet", opts["from"] + "^{commit}")
+        if not sha:
+            die("NO SUCH COMMIT %s in %s" % (opts["from"], repo), 1)
+        start = (sha, sha)
     else:
-        rc, _, err = git(repo, "fetch", "origin", base, timeout=30)
-        if rc != 0:
-            say("could not fetch origin/%s (%s), building from what is here" % (base, (err.strip().splitlines() or ["no answer"])[-1]))
-    start = start_ref(repo, base)
-    if not start:
-        die("NO BASE BRANCH %s found, locally or on origin. Name one with --base." % base, 1)
+        if git(repo, "remote", "get-url", "origin")[0] != 0:
+            say("no origin for this repo, building from the local branch %s" % base)
+        else:
+            rc, _, err = git(repo, "fetch", "origin", base, timeout=30)
+            if rc != 0:
+                say("could not fetch origin/%s (%s), building from what is here" % (base, (err.strip().splitlines() or ["no answer"])[-1]))
+        start = start_ref(repo, base)
+        if not start:
+            die("NO BASE BRANCH %s found, locally or on origin. Name one with --base." % base, 1)
 
     os.makedirs(work_dir(repo), exist_ok=True)
     exists = git(repo, "show-ref", "--verify", "--quiet", "refs/heads/" + branch)[0] == 0

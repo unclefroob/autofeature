@@ -1,0 +1,185 @@
+#!/usr/bin/env python3
+"""af-award-au-diff: before recording the regression answers again, show what moved, and that no money did.
+
+    af-award-au-diff [--base REF] [--fixtures DIR] [--award CODE]... [--show N]
+
+Run from the service folder after `npm run au:record`, before committing. It compares every recorded
+answer file under DIR (default test/au-regression/fixtures/price) as it is at REF (default HEAD) with the
+file in the working copy, case by case and field by field, and sorts every field that moved into one of:
+
+  money    a field named for an amount, a rate, a total, pay, a cost or an allowance, moved, appeared
+           or went; or any number (a figure written as "27.81" too) that changed in a field both sides
+           have, such as hours or a percentage. Numbers that name things (clause, id, level) are not
+  wording  notes, messages, reasons, labels, questions and other text a person reads
+  stamp    a version or build hash the recording carries (readingsVersion, gitSha)
+  other    anything else: a code, a flag, a key, a field that appeared or went that is not text
+
+New cases (an award added to the corpus) and cases gone are counted, not compared. Lists are compared
+by position, so one item put into a list moves every item after it. That is fine for priced answers,
+whose lists are short; a whole-account statement (fixtures/statement) reads better by eye.
+
+Why: re-recording the answers of awards already in production is how a change to what they pay gets
+written into the baseline that is meant to catch it. A new award's shared work moves a lot of wording
+on the old awards (a note now names the clause of each award), and hundreds of moved lines read the
+same whether a dollar moved or not. So the moved fields are classified first, the statement this
+prints goes in the commit message, and the re-recording is a commit of its own.
+
+Exit codes: 0 no money moved (prints "No dollar figure moved", and lists any `other` fields, each of
+which is still to be read); 3 money moved, or a case has gone; 2 bad arguments or an unreadable file.
+Examples are printed for money and other, up to N of each (default 5).
+"""
+import collections
+import glob
+import json
+import os
+import re
+import subprocess
+import sys
+
+TEXT = re.compile(r"(notes?|message|reason|why|label|text|words|said|explanation|title|question|description|"
+                  r"summary|help|heading|hint|detail|basis)(\[\d+\])?$", re.I)
+# A field with one of these names is money whether it moved, appeared or went.
+MONEY = re.compile(r"(amount|rate|total|pay|cost|wage|price|allowance|loading|dollars|cents)[A-Za-z]*$", re.I)
+# Numbers that name something rather than measure it.
+NAMES = re.compile(r"^(clause|clauses|id|key|code|level|levels|classificationLevels|rank|index|row|ruleKey|adjustmentId)$", re.I)
+NUMBER = re.compile(r"^-?\d+(\.\d+)?$")
+
+
+def die(msg, code=2):
+    sys.stderr.write("af-award-au-diff: %s\n" % msg)
+    sys.exit(code)
+
+
+def parse(text, where):
+    try:
+        data = json.loads(text)
+    except ValueError:
+        data = {}
+        for line in text.splitlines():
+            m = re.match(r'^"(.+?)": (\{.*\}),?$', line)
+            if m:
+                data[m.group(1)] = json.loads(m.group(2))
+    if not isinstance(data, dict):
+        die("%s is not a JSON object of cases" % where)
+    return data
+
+
+def flat(o, p=""):
+    if isinstance(o, dict):
+        for k, v in o.items():
+            yield from flat(v, "%s.%s" % (p, k) if p else k)
+    elif isinstance(o, list):
+        for i, v in enumerate(o):
+            yield from flat(v, "%s[%d]" % (p, i))
+    else:
+        yield p, o
+
+
+STAMP = re.compile(r"(version|gitsha|sha|hash)$", re.I)
+
+
+def number(v):
+    return (isinstance(v, (int, float)) and not isinstance(v, bool)) or (isinstance(v, str) and bool(NUMBER.match(v)))
+
+
+def kind(path, a, b, missing):
+    last = re.sub(r"\[\d+\]$", "", path.rsplit(".", 1)[-1])
+    if STAMP.search(last):
+        return "stamp"
+    if TEXT.search(last):
+        return "wording"
+    present = [v for v in (a, b) if v is not None] if missing else [a, b]
+    if MONEY.search(last) and (not present or any(number(v) for v in present)):
+        return "money"
+    # A number that changed in a field both sides have (hours, a percentage, a count) moves pay.
+    if not missing and not NAMES.match(last) and all(number(v) for v in present):
+        return "money"
+    if all(isinstance(v, str) and " " in v for v in present) and present:
+        return "wording"
+    return "other"
+
+
+def main():
+    argv = sys.argv[1:]
+    if "-h" in argv or "--help" in argv:
+        print(__doc__)
+        sys.exit(0)
+    base, fixtures, awards, show = "HEAD", "test/au-regression/fixtures/price", [], 5
+    while argv:
+        a = argv.pop(0)
+        if a in ("--base", "--fixtures", "--award", "--show") and argv:
+            v = argv.pop(0)
+            if a == "--base":
+                base = v
+            elif a == "--fixtures":
+                fixtures = v
+            elif a == "--award":
+                awards.append(v)
+            else:
+                show = int(v)
+        else:
+            die("unknown or incomplete option %s; --help says more" % a)
+    files = sorted(glob.glob(os.path.join(fixtures, "**", "*.json"), recursive=True))
+    if awards:
+        files = [f for f in files if any(c in os.path.basename(f) for c in awards)]
+    if not files:
+        die("no recorded answer files under %s" % fixtures)
+
+    totals = collections.Counter()
+    blocking = []
+    for f in files:
+        rel = os.path.relpath(f)
+        got = subprocess.run(["git", "show", "%s:%s" % (base, rel)], capture_output=True, text=True)
+        new = parse(open(f).read(), f)
+        if got.returncode:
+            print("%s: not at %s, %d cases, all new" % (rel, base, len(new)))
+            totals["new cases"] += len(new)
+            continue
+        old = parse(got.stdout, "%s at %s" % (rel, base))
+        moved = [k for k in old if k in new and old[k] != new[k]]
+        added, gone = len(set(new) - set(old)), len(set(old) - set(new))
+        fields = collections.Counter()
+        examples = collections.defaultdict(list)
+        for k in moved:
+            a, b = dict(flat(old[k])), dict(flat(new[k]))
+            for path in set(a) | set(b):
+                if a.get(path) == b.get(path) and (path in a) == (path in b):
+                    continue
+                c = kind(path, a.get(path), b.get(path), (path in a) != (path in b))
+                g = re.sub(r"\[\d+\]", "[]", path)
+                fields[(c, g)] += 1
+                if len(examples[(c, g)]) < show:
+                    examples[(c, g)].append((k, a.get(path, "(absent)"), b.get(path, "(absent)")))
+        by = collections.Counter()
+        for (c, _), n in fields.items():
+            by[c] += n
+        totals.update({"cases": len(old), "moved": len(moved), "new cases": added, "gone": gone})
+        totals.update(by)
+        print("%s: %d cases, %d moved, %d new, %d gone; fields moved: %d money, %d wording, %d stamp, %d other"
+              % (rel, len(old), len(moved), added, gone, by["money"], by["wording"], by["stamp"], by["other"]))
+        for (c, g), n in sorted(fields.items(), key=lambda x: (x[0][0] != "money", x[0][0] != "other", -x[1])):
+            print("    %-7s %5d  %s" % (c, n, g))
+            if c == "money":
+                blocking.append((rel, c, g))
+            if c in ("money", "other"):
+                for case, was, now in examples[(c, g)]:
+                    print("              %s | %s -> %s" % (case, str(was)[:90], str(now)[:90]))
+        if gone:
+            blocking.append((rel, "gone", "%d case(s)" % gone))
+
+    print("all files: %d cases, %d moved, %d new, %d gone; fields moved: %d money, %d wording, %d stamp, %d other"
+          % (totals["cases"], totals["moved"], totals["new cases"], totals["gone"], totals["money"],
+             totals["wording"], totals["stamp"], totals["other"]))
+    if blocking:
+        print("MONEY MOVED, or a case went: read each line above. A figure that moved is a change to what an "
+              "award already in production pays, and needs its own cause and its own commit.")
+        sys.exit(3)
+    print("No dollar figure moved: across %d moved case(s), %d field(s) of wording, %d stamp(s), %d other."
+          % (totals["moved"], totals["wording"], totals["stamp"], totals["other"]))
+    if totals["other"]:
+        print("Read each `other` line above before committing: a flag, a code or a new record is not money, "
+              "but it is a change somebody sees.")
+
+
+if __name__ == "__main__":
+    main()
