@@ -15,7 +15,9 @@ database already holds rules for the award (award-close, or a re-map), the base 
 db/seed/award-snapshot.dump instead: everything but the rule rows, the migrations, then every other
 award's rule files. A plain build copies the base, applies the migrations, loads the
 award with `--initial --dirty`, and points `af-award-db local` in this working copy at the result
-(.autofeature/run-state/local-db). A DATABASE_URL in the environment still beats that file.
+(.autofeature/run-state/local-db). A DATABASE_URL in the environment still beats that file. It also
+notes which files of db/migrations the copy has, and af-award-db warns on every call once a migration
+is added that the copy has not had: run af-award-build again.
 
 Only the named award is loaded. Other awards keep the rows the base has, so a change to another award's
 files is not in the copy, and this says so when it sees one.
@@ -152,6 +154,10 @@ def main():
 
     with open(chosen_file, "w") as f:
         f.write(name + "\n")
+    # The migrations this copy has, so af-award-db can say when a newer one is not in it.
+    mig = os.path.join(svc, "db", "migrations")
+    with open(chosen_file + ".migrations", "w") as f:
+        f.write("".join(n + "\n" for n in sorted(os.listdir(mig)) if n.endswith(".sql")) if os.path.isdir(mig) else "")
     print("built %s from %s; `af-award-db local` now uses it" % (name, base))
     if other:
         print("NOT in this copy: uncommitted changes to %s. Only %s was loaded." % (", ".join(other), award))

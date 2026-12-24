@@ -41,7 +41,9 @@ Then, in order, stopping on the first failure:
 
    The suite writes, so it refuses to run against the database named `award`. Run it against a copy
    (`npm run db:test-up`, or any other name in `DATABASE_URL`).
-3. `npm run verify` passes.
+3. `npm run verify` passes. Where it fails only on sections of the Fair Work Act, the database's copy
+   of the Act is older than the rules citing it: `npm run nes:fetch && npm run nes:load`, then
+   `verify` again (Step 1 says why). That is the one failure here that is fixed rather than stopped on.
 4. **Record the suite by name.** The suite does not pass in full on every machine:
    a workbook that is not there, a port, a date that has passed. On 23 December 2026
    an untouched `master` had 49 failures of 12,288. So the baseline is a list of

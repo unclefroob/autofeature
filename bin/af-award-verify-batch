@@ -1,0 +1,117 @@
+#!/usr/bin/env node
+// af-award-verify-batch: the batched row verification's files, and its diff, outside the workflow.
+//
+//     af-award-verify-batch split <CODE> [files]      blind reader files from verify-args.json (default 4)
+//     af-award-verify-batch diff  <CODE> <answers>    match and diff saved reader answers against the rows
+//
+// Run from the service folder, or anywhere `af-award-db path` finds it. Both read
+// .autofeature/awards/<CODE>/verify-args.json, which af-award-verify-rows wrote.
+//
+// split writes verify-groups.json (every distinct clause text, numbered g = 1, 2, ... in the order the
+// workflow numbers them) and verify-blind-<n>.json, one per reader file: the field guide for the
+// tables it holds and its clause texts, and nothing of the shipped rows. Give each file to two
+// readers who have not seen the rows.
+//
+// diff takes the readers' answers, as [{ b, l: "A" | "B", answers: [{ g, items }] }] or as a saved
+// award-verify result (its readerAnswers), matches each shipped row to the answer most like it, and
+// writes verify-disputes.json: the rows a reader disputes on a legal field, for the skeptic. Rows that
+// differ only in internal fields (window_days, priority, trigger) are counted apart. Run it again after
+// a row is fixed: the clause text has not changed, so the readers' answers still hold.
+//
+// The vocabulary, the matching and the diff are read out of the plugin's own
+// workflow-scripts/award-verify.js, between its "begin vocabulary" / "end vocabulary" and
+// "begin diff" / "end diff" lines, so this and the workflow cannot disagree.
+//
+// Exit codes: 0 done (diff: no legal disputes), 3 diff found disputes or a clause text with no answer,
+// 2 bad arguments or unreadable input.
+'use strict'
+const fs = require('node:fs')
+const path = require('node:path')
+const { execFileSync } = require('node:child_process')
+
+const HERE = path.dirname(fs.realpathSync(__filename))
+const SCRIPT = path.join(HERE, '..', 'workflow-scripts', 'award-verify.js')
+const die = (msg, code = 2) => { process.stderr.write(`af-award-verify-batch: ${msg}\n`); process.exit(code) }
+
+function region(src, name) {
+  const a = src.indexOf(`// ---- begin ${name}`), b = src.indexOf(`// ---- end ${name} ----`)
+  if (a < 0 || b < a) die(`${SCRIPT} has no "begin ${name}" / "end ${name}" lines; this script and it have drifted apart`)
+  return src.slice(a, b)
+}
+
+function service() {
+  if (fs.existsSync('db/schema.sql') && fs.existsSync('src/awards')) return process.cwd()
+  try { return execFileSync(path.join(HERE, 'af-award-db'), ['path'], { encoding: 'utf8' }).trim() } catch { die('the service was not found; run from its folder') }
+}
+
+const [cmd, code, extra] = process.argv.slice(2)
+if (!cmd || cmd === '-h' || cmd === '--help') {
+  console.log(fs.readFileSync(__filename, 'utf8').split('\n').slice(1, 26).map((l) => l.replace(/^\/\/ ?/, '')).join('\n'))
+  process.exit(cmd ? 0 : 2)
+}
+if (!['split', 'diff'].includes(cmd) || !/^[A-Z]{2}\d{6}$/.test(code || '')) die('usage: af-award-verify-batch split|diff <CODE> ...')
+const src = fs.readFileSync(SCRIPT, 'utf8')
+const D = path.join(service(), '.autofeature', 'awards', code)
+let rows
+try { ({ rows } = JSON.parse(fs.readFileSync(path.join(D, 'verify-args.json'), 'utf8'))) } catch (e) { die(`cannot read ${D}/verify-args.json (${e.message}); run af-award-verify-rows ${code} first`) }
+
+const groups = new Map()
+for (const r of rows) {
+  const k = `${r.tbl}::${r.clauseText}`
+  if (!groups.has(k)) groups.set(k, { tbl: r.tbl, clause: r.clause, clauseText: r.clauseText, rows: [] })
+  groups.get(k).rows.push(r)
+}
+const list = [...groups.values()].map((g, i) => ({ g: i + 1, ...g }))
+
+if (cmd === 'split') {
+  const n = Math.max(1, Number(extra || 4))
+  const SCHEMAS = new Function(region(src, 'vocabulary') + ';return SCHEMAS')()
+  fs.writeFileSync(path.join(D, 'verify-groups.json'), JSON.stringify(list))
+  for (let b = 0; b < n; b++) {
+    const part = list.filter((g) => (g.g - 1) % n === b)
+    if (!part.length) continue
+    const used = [...new Set(part.map((g) => g.tbl))]
+    const fieldGuide = Object.fromEntries(used.map((t) => [t, { fields: SCHEMAS[t].fields, answerKeys: Object.keys(SCHEMAS[t].schema.properties) }]))
+    const file = path.join(D, `verify-blind-${b + 1}.json`)
+    fs.writeFileSync(file, JSON.stringify({ fieldGuide, clauses: part.map((g) => ({ g: g.g, table: g.tbl, clause: g.clause, describesMoreThanOneRow: g.rows.length > 1, clauseText: g.clauseText })) }, null, 1))
+    console.log(`${file}: ${part.length} clause texts (${used.join(', ')})`)
+  }
+  console.log(`${list.length} clause texts, ${rows.length} rows, in ${Math.min(n, list.length)} file(s). Two blind readers per file.`)
+  process.exit(0)
+}
+
+if (!extra) die('diff needs the readers\' answers file')
+let res
+try {
+  const j = JSON.parse(fs.readFileSync(extra, 'utf8'))
+  res = Array.isArray(j) ? j : (j.readerAnswers || (j.result && j.result.readerAnswers) || j.result || [])
+} catch (e) { die(`cannot read ${extra} (${e.message})`) }
+if (!Array.isArray(res) || !res.length) die(`${extra} holds no reader answers`)
+const { FIELD_MAP, bestMatch, diffField, isInternal } = new Function(region(src, 'diff') + ';return { FIELD_MAP, bestMatch, diffField, isInternal }')()
+const by = { A: new Map(), B: new Map() }
+for (const r of res) for (const a of r.answers || []) if (by[r.l]) by[r.l].set(a.g, a.items)
+const disputes = new Map()
+const missing = []
+let clean = 0, internal = 0
+for (const g of list) {
+  for (const row of g.rows) {
+    const a = bestMatch(g.tbl, row.predicate, by.A.get(g.g)), b = bestMatch(g.tbl, row.predicate, by.B.get(g.g))
+    if (!a || !b) { missing.push(`[${g.g}] ${g.tbl} cl ${row.clause}`); continue }
+    const all = FIELD_MAP[g.tbl].map(([rk, dk]) => diffField(dk, row.predicate[dk], a[rk], b[rk])).filter(Boolean)
+    const diffs = all.filter((d) => !isInternal(g.tbl, d.field))
+    if (!diffs.length) { if (all.length) internal++; else clean++; continue }
+    const k = JSON.stringify([g.g, diffs])
+    if (!disputes.has(k)) disputes.set(k, { g: g.g, tbl: g.tbl, clause: row.clause, clauseText: g.clauseText, diffs, rows: [], why: [a.reasoning, b.reasoning] })
+    disputes.get(k).rows.push(row.predicate)
+  }
+}
+const out = [...disputes.values()]
+fs.writeFileSync(path.join(D, 'verify-disputes.json'), JSON.stringify(out, null, 1))
+console.log(`rows ${rows.length}: clean ${clean}, internal fields only ${internal}, in dispute ${out.reduce((n, d) => n + d.rows.length, 0)} ` +
+  `(${out.length} distinct), no answer ${missing.length}. Written: ${path.join(D, 'verify-disputes.json')}`)
+for (const m of missing) console.log(`NO ANSWER ${m}`)
+for (const d of out) {
+  console.log(`[${d.g}] ${d.tbl} cl ${d.clause} x${d.rows.length}${d.rows[0].kind ? ` ${d.rows[0].kind}` : ''}: ` +
+    d.diffs.map((x) => `${x.field} shipped=${JSON.stringify(x.shipped)} A=${JSON.stringify(x.readerA)} B=${JSON.stringify(x.readerB)}`).join(' | '))
+}
+process.exit(out.length || missing.length ? 3 : 0)

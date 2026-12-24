@@ -3,7 +3,18 @@
 ```bash
 npm run award:fetch -- <CODE>
 npm run award:load
+npm run nes:fetch && npm run nes:load     # the Fair Work Act sections the rules cite
 ```
+
+Load the Act as well as the award, every time. Rules cite sections of the Fair Work Act (the
+National Employment Standards: s62 for reasonable additional hours, s117 for notice), and `verify`
+checks every cited section against the text the database holds. **A `verify` failure on an Act
+section is a stale local copy of the Act, not a fault in the mapping.** On 24 December 2026 the
+committed seed held 72 sections, s67 to s125B, fetched division by division long before; three rules
+citing s62 failed `verify` on an untouched `master`. `nes:fetch` gets the whole compilation (109
+sections, s59 to s131). Load it, run `verify` again, and say in the state file which compilation
+it is. Do not add the section to an exceptions list to make `verify` pass: the rule is right and the
+copy was old. The seed regenerated at Step 8 then carries the whole Act.
 
 Then confirm what landed, because the fetcher has been wrong before (three
 clauses once went missing when inline tags stopped being replaced by spaces, and

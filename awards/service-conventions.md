@@ -56,6 +56,9 @@ Counted on 23 December 2026. `af-award-compare <CODE>` lists the current ones un
 | `src/rules/facts-applies.ts` | award codes in the conditions for asking a question | this award has the clause and is not named, so the question is never asked |
 | `src/rules/readings/`, `src/rules/facts/`, `src/rules/clause-control.json` | written per award, or as a list of awards | always. A missing entry is silent: the choice or question is not offered |
 | `test/` | many files name a fixed set of awards | always. A test that does not name an award passes without looking at it |
+| `src/data/rates.ts` | a classification looked up by award, rate type and level number (or name), first row taken | the award has more than one pay table sharing level numbers or names (Hospitality: general, casino and hotel managers). Found on Hospitality, 24 December 2026; read the lookup on your branch. Step 3 checks the award; the name is then the value, and an ambiguous match must refuse |
+| shared code generally | a clause NUMBER from the first award mapped (`17.7` for the training wage, `11.4` for casual pay) | always on the next award: the same rule sits at another number. Read the award's own label or term instead |
+| notes in shared pricing and roster code | an award's name in a sentence ("For General Retail that is ...") | on every other award's answer. Step 6 greps for them |
 
 ## File layout for an award
 

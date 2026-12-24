@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""award.py: self-test for bin/af-award-failures, bin/af-award-compare and af-award-db's choice of database.
+"""award.py: self-test for bin/af-award-failures, bin/af-award-compare, bin/af-award-au-diff and af-award-db's choice of database.
 
     python3 evals/checks/award.py
 
@@ -74,6 +74,11 @@ code, out = run([F, was, os.path.join(TMP, "n1.json"), "--gone", why])
 check("failures: a new failure cannot be explained away", code == 3 and "matches nothing now" in out, out)
 code, out = run([F, was, report("n3.json", {"one": "passed", "two": "failed", "three": "passed"}, ["b.test.ts"])])
 check("failures: a file that did not load fails", code == 3 and "b.test.ts" in out, out)
+code, out = run([F, was, report("n5.json", {"one": "passed", "three": "passed"})])
+check("failures: a known failure that did not run is not fixed", code == 3 and "FIXED, failed in the baseline and passed now: 0" in out
+      and "a.test.ts :: two" in out, out)
+code, out = run([F, was, report("n6.json", {"one": "passed", "two": "passed", "three": "passed"})])
+check("failures: one that passes now is fixed", code == 0 and "FIXED, failed in the baseline and passed now: 1" in out, out)
 code, out = run([F, was, report("n4.json", {})])
 check("failures: a run of no tests is not a result", code == 2, out)
 
@@ -102,6 +107,41 @@ with open(os.path.join(SVC, ".env"), "w") as f:
 code, out = run(SHOW, SVC)
 check("db: only the name changes in a local .env address",
       "[postgres://u:p@127.0.0.1:55642/award_test_map_x_003?sslmode=disable]" in out, out)
+os.makedirs(os.path.join(SVC, "db/migrations"))
+open(os.path.join(SVC, "db/migrations/101_a.sql"), "w").close()
+open(os.path.join(SVC, ".autofeature/run-state/local-db.migrations"), "w").write("101_a.sql\n")
+code, out = run(SHOW, SVC)
+check("db: no warning while the copy has every migration", code == 0 and "WARNING" not in out, out)
+open(os.path.join(SVC, "db/migrations/102_b.sql"), "w").close()
+code, out = run(SHOW, SVC)
+check("db: a migration added after the copy was built is named", code == 0 and "WARNING" in out and "102_b.sql" in out
+      and "101_a.sql" not in out.split("WARNING")[1], out)
+
+# ---------- af-award-au-diff ----------
+AU = os.path.join(TMP, "au")
+os.makedirs(os.path.join(AU, "test/au-regression/fixtures/price"))
+fx = os.path.join(AU, "test/au-regression/fixtures/price/MA000001.json")
+case = {"body": {"engine": {"readingsVersion": "aaa"}, "results": [{"total": "100.00", "notes": ["The old note."]}]}}
+json.dump({"c1": case, "c2": case}, open(fx, "w"))
+subprocess.run(["git", "init", "-q", AU])
+subprocess.run(["git", "-C", AU, "add", "-A"])
+subprocess.run(["git", "-C", AU, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "x"])
+AD = os.path.join(BIN, "af-award-au-diff")
+words = json.loads(json.dumps(case))
+words["body"]["engine"]["readingsVersion"] = "bbb"
+words["body"]["results"][0]["notes"] = ["A new note, naming cl 28.5."]
+json.dump({"c1": words, "c2": case}, open(fx, "w"))
+code, out = run([AD], AU)
+check("au-diff: wording and a stamp alone pass, and say no dollar moved", code == 0 and "No dollar figure moved" in out
+      and "1 wording" in out and "1 stamp" in out, out)
+money = json.loads(json.dumps(words))
+money["body"]["results"][0]["total"] = "99.50"
+json.dump({"c1": money, "c2": case}, open(fx, "w"))
+code, out = run([AD], AU)
+check("au-diff: a total that moved fails and is shown", code == 3 and "body.results[].total" in out and "99.50" in out, out)
+json.dump({"c1": words}, open(fx, "w"))
+code, out = run([AD], AU)
+check("au-diff: a case that went fails", code == 3 and "1 gone" in out, out)
 
 # ---------- af-award-compare ----------
 C = load("af-award-compare")
@@ -166,6 +206,12 @@ code, out = run(cmp_, SVC, **env)
 check("compare: a prefix settles, a line with no reason does not, a stale line is named",
       code == 3 and "NOT SETTLED, no reason given: CODE:src/list.ts" in out and "matches nothing now, in the settled file: OLD:thing" in out
       and "[x] `KEY:rule_clause_label:toil`" in open(os.path.join(SVC, ".autofeature/awards/MA000003/compare.md")).read(), out)
+open(settled, "w").write("KEY:*\tcl 99.4 has no such rule\nWORDS:*\tcl 20.7 says something else\n")
+code, out = run(cmp_, SVC, **env)
+listing = open(os.path.join(SVC, ".autofeature/awards/MA000003/compare.md")).read()
+check("compare: a reason citing a clause the award does not have does not settle",
+      "NOT SETTLED, the reason cites 99.4" in out and "[ ] `KEY:rule_clause_label:toil`" in listing, out)
+check("compare: a settled line shows what its reason cites", "cites cl 20.7 An employer and employee may agree" in listing, listing)
 open(settled, "w").write("".join("%s:*\tSettled for the test with a reason\n" % k for k in ("KEY", "WORDS", "STATUS", "ALMOST", "CHOICE", "CODE")))
 code, out = run(cmp_, SVC, **env)
 check("compare: everything settled exits 0", code == 0 and "ALL SETTLED" in out, out)

@@ -8,7 +8,12 @@ service's .autofeature/awards/<CODE>/clause-audit/:
   clauses.json       one record per clause of the award: {clause, heading, text, coverage, rules}
   suites.tsv         every describe/it in test/, as file, line, kind, title
   g<N>.json          one file per auditor group: {award, sections, clauses: [... + tests]}
-  workflow-args.json the Workflow's args object: {award, service, suites, groups: [{sections, clauses, file}]}
+  workflow-args.json the Workflow's args object: {award, service, suites, groups: [{sections, clauses, file}],
+                     appDoes}
+
+appDoes is every line of .autofeature/awards/app-does.txt in the service (blank lines and # comments
+left out): what the calling app does itself, one duty a line, so an auditor does not report a duty met
+there as a gap. The file is shared by every award. With none, the summary says so.
 
 Prints a short summary: the two ledger reconciliation numbers, the group and agent count, and the
 checks the command relies on. Exit codes: 0 all checks passed, 3 a check failed or the award has no
@@ -247,9 +252,16 @@ SELECT jsonb_agg(c ORDER BY c.clause) FROM (
         with open(path, "w") as f:
             json.dump({"award": award, "sections": g["sections"], "clauses": g["clauses"]}, f)
         wf_groups.append({"sections": g["sections"], "clauses": [c["clause"] for c in g["clauses"]], "file": path})
+    app_file = os.path.join(svc, ".autofeature", "awards", "app-does.txt")
+    try:
+        app_does = [ln.strip() for ln in open(app_file).read().splitlines()
+                    if ln.strip() and not ln.strip().startswith("#")]
+    except OSError:
+        app_does = None
     args_path = os.path.join(outdir, "workflow-args.json")
     with open(args_path, "w") as f:
-        json.dump({"award": award, "service": svc, "suites": suites_path, "groups": wf_groups}, f)
+        json.dump({"award": award, "service": svc, "suites": suites_path, "groups": wf_groups,
+                   "appDoes": app_does or []}, f)
 
     # ---- the checks the command relies on ----
     listed = [c["clause"] for c in audited]
@@ -283,7 +295,11 @@ SELECT jsonb_agg(c ORDER BY c.clause) FROM (
     for text, passed in checks:
         print("check: %s: %s" % (text, "PASS" if passed else "FAIL"))
         ok = ok and passed
+    print("what the calling app does, told to every auditor: %s" % (
+        "NONE: %s does not exist, so a duty the app meets may come back as a gap" % app_file
+        if app_does is None else "%d line(s) from %s" % (len(app_does), app_file)))
     print("args file: %s" % args_path)
+    print("next: af-award-run-file award-clause-audit %s --copy %s" % (args_path, outdir))
     if not ok:
         print("STOP: a check failed. Do not run the workflow on this partition.")
         sys.exit(3)

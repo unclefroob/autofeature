@@ -1,0 +1,192 @@
+#!/usr/bin/env python3
+"""af-award-run-file: a ready-to-run copy of an award workflow, with its inputs inside it.
+
+    af-award-run-file <workflow> <args.json> [--copy DIR] [--set KEY=VALUE]... [--add KEY=FILE]...
+                      [--choices]
+
+<workflow> is a script in the plugin's workflow-scripts/ (award-verify, award-scenarios,
+award-clause-audit, award-map-clauses). <args.json> holds a JSON object: the script's args.
+
+Writes a new folder, never one used before, under the service's .autofeature/awards/<CODE>/runs/:
+  <workflow>-<n>/args.json   the args as given to this run
+  <workflow>-<n>/run.js      the workflow script with `let A = args || {}` replaced by the args
+  <workflow>-<n>/...         with --copy, every file in DIR, so a later run cannot overwrite them
+and prints the line to start it: Workflow({ scriptPath: "<folder>/run.js" }).
+
+Why: the args of these workflows are hundreds of kilobytes. Retyped or pasted into a Workflow call by
+hand they were cut short, mistyped, or taken from the previous run's files, and the inputs of a run
+that found something were overwritten by the next one before anybody could look at them again.
+
+  --copy DIR     copy the files in DIR (not its folders) into the run folder, and point every string
+                 in args that names a file in DIR at the copy (the clause audit's group files)
+  --set K=V      set args[K] to V (a whole number becomes a number): award=MA000009, mode=batched
+  --add K=FILE   set args[K] from a JSON file; a file holding an object with K gives that value
+  --choices      set args.choices to the award's customer choices, read from the service's
+                 src/rules/readings, as af-award-verify-rows does (needs args.award)
+
+args.service is filled in from `af-award-db path` when it is missing and the service can be found.
+
+Exit codes: 0 written, 2 bad arguments, 3 the args or the script are not what this expects.
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+ROOT = os.path.dirname(HERE)
+NAME = "af-award-run-file"
+MARK = "let A = args || {}"
+
+
+def die(msg, code=3):
+    sys.stderr.write("%s: %s\n" % (NAME, msg))
+    sys.exit(code)
+
+
+def service():
+    try:
+        r = subprocess.run([os.path.join(HERE, "af-award-db"), "path"], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else None
+
+
+def choices(svc, award):
+    from importlib.machinery import SourceFileLoader
+    import importlib.util
+    loader = SourceFileLoader("af_award_verify_rows", os.path.join(HERE, "af-award-verify-rows"))
+    mod = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(mod)
+    return mod.customer_choices(svc, award)
+
+
+def repoint(value, src, dst):
+    if isinstance(value, str) and value.startswith(src + os.sep):
+        return os.path.join(dst, value[len(src) + 1:])
+    if isinstance(value, list):
+        return [repoint(v, src, dst) for v in value]
+    if isinstance(value, dict):
+        return {k: repoint(v, src, dst) for k, v in value.items()}
+    return value
+
+
+def runs_folder(args_path, award):
+    """<service>/.autofeature/awards/<CODE>/runs, found from where the args file is."""
+    d = os.path.dirname(os.path.abspath(args_path))
+    while d != os.path.dirname(d):
+        if os.path.basename(d) == ".autofeature":
+            return os.path.join(d, "awards", award or "unknown", "runs")
+        d = os.path.dirname(d)
+    return os.path.join(os.path.dirname(os.path.abspath(args_path)), "runs")
+
+
+def main():
+    argv = sys.argv[1:]
+    if not argv or argv[0] in ("-h", "--help"):
+        print(__doc__)
+        sys.exit(0 if argv else 2)
+    pos, sets, adds, copy, want_choices = [], [], [], None, False
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "--choices":
+            want_choices = True
+            i += 1
+        elif a in ("--copy", "--set", "--add"):
+            if i + 1 >= len(argv):
+                die("%s needs a value" % a, 2)
+            v = argv[i + 1]
+            if a == "--copy":
+                copy = os.path.abspath(v)
+            elif "=" not in v:
+                die("%s takes KEY=VALUE" % a, 2)
+            else:
+                (sets if a == "--set" else adds).append(v.split("=", 1))
+            i += 2
+        elif a.startswith("--"):
+            die("unknown option %s" % a, 2)
+        else:
+            pos.append(a)
+            i += 1
+    if len(pos) != 2:
+        die("usage: af-award-run-file <workflow> <args.json> [options]; --help says more", 2)
+    workflow, args_path = pos
+    workflow = re.sub(r"\.js$", "", os.path.basename(workflow))
+    script = os.path.join(ROOT, "workflow-scripts", workflow + ".js")
+    try:
+        src = open(script).read()
+    except OSError:
+        die("no workflow script %s" % script, 2)
+    if src.count(MARK) != 1:
+        die("%s does not hold `%s` exactly once, so its args cannot be put inside it" % (script, MARK))
+    try:
+        args = json.load(open(args_path))
+    except (OSError, ValueError) as e:
+        die("cannot read %s as JSON (%s)" % (args_path, e))
+    if not isinstance(args, dict):
+        die("%s holds %s, not a JSON object" % (args_path, type(args).__name__))
+
+    for k, v in sets:
+        args[k] = int(v) if re.fullmatch(r"\d+", v) else v
+    for k, f in adds:
+        try:
+            v = json.load(open(f))
+        except (OSError, ValueError) as e:
+            die("cannot read %s as JSON (%s)" % (f, e))
+        args[k] = v[k] if isinstance(v, dict) and k in v else v
+    svc = None
+    if "service" not in args or want_choices:
+        svc = args.get("service") or service()
+        if svc and "service" not in args:
+            args["service"] = svc
+    if want_choices:
+        if not args.get("award") or not svc:
+            die("--choices needs args.award and the service folder (af-award-db path)")
+        got = choices(svc, args["award"])
+        if got is None:
+            die("could not read the customer choices from %s/src/rules/readings" % svc)
+        args["choices"] = got
+
+    base = runs_folder(args_path, args.get("award"))
+    os.makedirs(base, exist_ok=True)
+    taken = [int(m.group(1)) for n in os.listdir(base) for m in [re.fullmatch(re.escape(workflow) + r"-(\d+)", n)] if m]
+    n = max(taken or [0]) + 1
+    while True:
+        run = os.path.join(base, "%s-%d" % (workflow, n))
+        try:
+            os.makedirs(run)
+            break
+        except FileExistsError:
+            n += 1
+
+    copied = 0
+    if copy:
+        if not os.path.isdir(copy):
+            die("--copy %s is not a folder" % copy, 2)
+        for name in sorted(os.listdir(copy)):
+            p = os.path.join(copy, name)
+            if os.path.isfile(p):
+                shutil.copy2(p, os.path.join(run, name))
+                copied += 1
+        args = repoint(args, copy.rstrip(os.sep), run)
+
+    with open(os.path.join(run, "args.json"), "w") as f:
+        json.dump(args, f)
+    inline = json.dumps(args, ensure_ascii=True)
+    with open(os.path.join(run, "run.js"), "w") as f:
+        f.write(src.replace(MARK, "let A = /* inputs of %s, written by %s */ %s" % (os.path.basename(run), NAME, inline)))
+
+    counts = ", ".join("%s %d" % (k, len(v)) for k, v in args.items() if isinstance(v, list))
+    print("run folder: %s" % run)
+    print("inputs: %s%s" % (counts or "no lists", "; %d file(s) copied from %s" % (copied, copy) if copy else ""))
+    if "choices" in args:
+        print("customer choices inside: %d" % len(args["choices"] or []))
+    print("RUN FILE %s" % os.path.join(run, "run.js"))
+    print('Workflow({ scriptPath: "%s" })' % os.path.join(run, "run.js"))
+
+
+if __name__ == "__main__":
+    main()

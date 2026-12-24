@@ -187,6 +187,15 @@ Read a step's file when that step starts, not before, and follow it to its end b
 next. After the conversation has been summarised, re-read the file for the step you are on before
 doing anything else.
 
+**After a summary, re-read three things, in this order:** this file; the state file
+(`.autofeature/awards/<CODE>-map.md`), to find the last step marked done; and the step file of the
+step after it, from the table below. The plugin writes a checkpoint before each summary and names
+the step file last read, but it can only name a file it saw being read: on Hospitality every
+checkpoint said `(none)`, and the summary carried the work on from memory. So the state file is what
+says where the run is. Mark each step done in it, with the date, as it finishes, and write a
+`## Now` line at its top saying what is in hand (which sub-step, which agents are out, which run
+folder holds the inputs), so a summary loses nothing the file does not hold.
+
 **`--steps`.** If the arguments are exactly `--steps`, print the table below and stop. Read nothing
 else and run nothing.
 

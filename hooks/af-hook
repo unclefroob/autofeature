@@ -44,6 +44,11 @@ TEST_RUN = re.compile(
 NOT_A_RUN = {"grep", "rg", "cat", "ls", "echo", "git", "sed", "head", "tail"}
 NOT_CODE = (".md", ".mdx", ".txt", ".rst", ".adoc")
 STEP_FILE = re.compile(r"/skills/[^/]+/steps/[^/]+\.md$")
+# A step file read through the shell (cat, sed -n, head) counts as read too. The award runs of
+# 24 December 2026 read theirs that way and every checkpoint said "(none)".
+STEP_IN_CMD = re.compile(r"[^\s'\"]*/skills/[^/\s'\"]+/steps/[^/\s'\"]+\.md")
+NO_STEP = ("(none recorded. Re-read the command's main file, then its state file, and open the step file "
+           "of the step that is not marked done there)")
 SERVE_LINE = re.compile(r"^af-serve: (?:STARTED|RECORDED) \S+ id=(\S+)", re.M)
 WORKTREE_LINE = re.compile(r"^af-worktree: (?:READY|REUSED) path=(\S+)", re.M)
 FABLE = re.compile(r"fable|mythos", re.I)
@@ -366,6 +371,10 @@ def on_post(p, sid):
             if is_test_run(cmd):
                 state["last_test"] = {"seq": seq, "ok": True, "cmd": norm_cmd(cmd)[:300]}
             out = str(resp.get("stdout") or "")
+            if not p.get("agent_id"):
+                shown = STEP_IN_CMD.findall(cmd)
+                if shown and re.search(r"(^|[;&|(]\s*)(cat|sed|head|tail|less|bat)\s", cmd):
+                    state["last_step"] = shown[-1]
             if p.get("agent_id"):
                 stamp_ids.extend(SERVE_LINE.findall(out))
             for path in WORKTREE_LINE.findall(out):
@@ -527,7 +536,7 @@ def on_precompact(p, sid):
         "# Checkpoint written by the plugin before the conversation was summarised",
         "",
         "- Command: `%s`" % run.get("command"),
-        "- Step file last read: `%s`" % (state.get("last_step") or "(none)"),
+        "- Step file last read: `%s`" % (state.get("last_step") or NO_STEP),
         "- Working copy: `%s`" % d,
         "- Branch: `%s`" % branch,
         "- Last test run: %s" % test,
@@ -548,7 +557,7 @@ def on_precompact(p, sid):
         f.write("\n".join(lines) + "\n")
     os.replace(tmp, path)
     return ("An autofeature run is in progress. Keep in the summary: the step file `%s`, the "
-            "checkpoint `%s`, the working copy `%s`." % (state.get("last_step") or "(none)", path, d))
+            "checkpoint `%s`, the working copy `%s`." % (state.get("last_step") or NO_STEP, path, d))
 
 
 def newest_checkpoint(d):
@@ -581,7 +590,7 @@ def on_session_start(p, sid):
     return ("An autofeature run is in progress in this session. Before anything else re-read `%s` "
             "and the checkpoint `%s`. The working copy is `%s`. Counts for fix attempts and review "
             "rounds are in the checkpoint's Limits block, not in your memory."
-            % (state.get("last_step") or "(no step file read yet)",
+            % (state.get("last_step") or NO_STEP,
                newest_checkpoint(d) or "(none written)", d))
 
 

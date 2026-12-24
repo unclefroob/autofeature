@@ -125,6 +125,13 @@ load_env_local() {
       DATABASE_URL="$(printf '%s' "$DATABASE_URL" | sed -E "s#^([a-z]+://[^/]*)/[^?]*#\\1/$name#")"
     fi
     export DATABASE_URL; DB_SOURCE="$name, chosen by af-award-build"
+    # A copy built before a migration was added does not have it, and a check run on it reads the
+    # old schema. That cost a run an hour on 24 December 2026, so say it on every call.
+    if [ -f "$chosen.migrations" ] && [ -d db/migrations ]; then
+      local newer
+      newer="$(ls db/migrations 2>/dev/null | grep '\.sql$' | sort | comm -23 - <(sort "$chosen.migrations") | tr '\n' ' ')"
+      [ -n "$newer" ] && printf 'WARNING: %s was built before these migrations and does not have them: %s. Run af-award-build again.\n' "$name" "$newer" >&2
+    fi
   fi
 }
 

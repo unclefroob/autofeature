@@ -26,6 +26,11 @@ Each item to settle is settled by building it, or by a line in
 An id may end in * to settle everything that starts with it for one reason (KEY:rule_figure:apprentice*).
 A line with no reason does not count, and a line that no longer matches anything is listed.
 
+A reason is usually a clause of this award ("cl 15.5(a) asks for names and times, not breaks"). Every
+clause a reason cites is looked up: one this award does not have makes the line not count, and in
+compare.md each settled line shows the heading of what it cites, so the reason can be read against
+the clause. On Hospitality two reasons cited the wrong clause and read as settled.
+
 Writes the whole list to .autofeature/awards/<CODE>/compare.md and prints what is still open.
 Exit codes: 0 everything settled, 3 something is open, 2 bad arguments or nothing to compare,
 1 service not found or a query failed, 78 af-award-db refused the database.
@@ -251,6 +256,24 @@ def main():
                 bad.append(i)
             else:
                 settled[i.strip()] = why.strip()
+    # What each reason cites, looked up in this award's own clauses.
+    heads = {}
+    for r in rows(mode, "SELECT award_code a, clause c, coalesce(heading, '') h, left(text, 70) t FROM fwc_clause "
+                        "WHERE award_code = '%s'" % code):
+        if r.get("a", code) == code:
+            heads[r["c"]] = (r.get("h") or r.get("t") or "").strip()
+    cites = {}
+    for i, why_ in list(settled.items()):
+        refs = re.findall(r"\b(?:cl|clause|clauses)\.?\s+((?:\d+[A-Z]?|[A-J])(?:\.\d+)*)", why_) + \
+            re.findall(r"\(((?:\d+[A-Z]?|[A-J])(?:\.\d+)+)\)", why_)
+        refs = sorted(set(refs))
+        missing = [x for x in refs if heads and x not in heads]
+        if missing:
+            print("NOT SETTLED, the reason cites %s, which %s does not have: %s" % (", ".join(missing), code, i))
+            del settled[i]
+            bad.append(i)
+        elif refs and heads:
+            cites[i] = "; ".join("cl %s %s" % (x, heads[x][:60]) for x in refs)
     ids = {i for i, _ in found_items}
     used = set()
 
@@ -262,6 +285,9 @@ def main():
         return None
 
     why = {i: reason(i) for i in ids}
+
+    def settled_key(i):
+        return next((k for k in settled if k == i or (k.endswith("*") and i.startswith(k[:-1]))), None)
     open_items = [i for i, _ in found_items if not why[i] and i not in reading]
 
     outdir = os.path.join(svc, ".autofeature", "awards", code)
@@ -277,6 +303,8 @@ def main():
                 if i not in reading:
                     f.write("- %s `%s` %s%s\n" % ("[x]" if why[i] else "[ ]", i, t,
                                                   ". Settled: " + why[i] if why[i] else ""))
+                    if why[i] and settled_key(i) in cites:
+                        f.write("    - cites %s\n" % cites[settled_key(i)])
             rest = [t for i, t in mine if i in reading]
             if rest:
                 f.write("\nFor reading (one other award has it):\n\n" + "".join("- %s\n" % t for t in rest))

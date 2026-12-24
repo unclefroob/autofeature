@@ -39,5 +39,12 @@ overtime that crosses a rate change, a shift across midnight, a broken shift
 where the award has them, a termination and a period of leave. Then run
 `/autofeature:award-scenarios <CODE>`.
 
+Before running it, read one priced record in `scenarios.json` and check that its lines add up to its
+`total`: segments, minimum payments, the meal break payment, waiting time, all-purpose allowances and
+higher duties. A reader shown segments that do not make the total argues with a sum it cannot see;
+the workflow lists such records first, but the fix is in `npm run scenarios`. The adjudicator is
+given this award's customer choices (`--choices` on the run file); without them it called two
+recorded choices defects.
+
 A defect it finds is fixed and that situation run again. "Ambiguous" is a customer
 choice nobody wrote down (Step 4) or a clause the situation should have quoted.

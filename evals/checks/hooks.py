@@ -412,6 +412,17 @@ def test_precompact():
           and text.startswith("# Checkpoint written by the plugin before the conversation was summarised"), text[:200])
     check("the checkpoint copies the Limits block", "fix attempts: 2 of 3" in text and "## Other" not in text)
     check("PreCompact prints the keep-in-summary line", "07-implement.md" in out and wt in out, out)
+    sid2 = new_session()
+    start_run(sid2)
+    hook(ev(sid2, "PostToolUse", tool_name="Bash", tool_input={"command": "git log -- /p/skills/award-map/steps/06-author.md"},
+            tool_response={"stdout": ""}))
+    check("a step file named in a command that does not read it is not counted",
+          not state_of(sid2).get("last_step"), state_of(sid2).get("last_step"))
+    hook(ev(sid2, "PostToolUse", tool_name="Bash",
+            tool_input={"command": "cd /x || exit 1; cat -n /p/skills/award-map/steps/06-author.md | head"},
+            tool_response={"stdout": "..."}))
+    check("a step file read through the shell counts as read", state_of(sid2).get("last_step") == "/p/skills/award-map/steps/06-author.md",
+          state_of(sid2).get("last_step"))
 
     sid2 = new_session()
     cwd = os.path.join(TMP, "plain")
