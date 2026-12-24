@@ -259,6 +259,12 @@ just the clauses a wage review or an award variation touched:
 /autofeature:award-verify MA000003 clauses: 15,15A
 ```
 
+On a whole award the row check and the scenario check run batched: a few blind readers each read a
+file of clause texts or situations, and one skeptic, with the code open, rules on every disagreement:
+a real fault (and who it underpays), a recorded customer choice, an internal field, or a reader error.
+On Hospitality's 149 checked rows that was 9 agents instead of about 150, with the same findings. Every workflow is
+started from a run file (`af-award-run-file`) holding its inputs, kept per run.
+
 A `high`-confidence finding blocks. This raises confidence — it doesn't retire the risk, since
 independent agents can still share a blind spot on an unusual clause, which is why the pipeline's third
 hard checkpoint is a human reading the review pack before anything ships, not the closure run on its own.

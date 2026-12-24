@@ -1,6 +1,6 @@
 {
   "name": "autofeature",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "description": "Build a feature end-to-end from a single prompt — interrogate, plan, implement, test, review, ship — with requests triaged first so a question doesn't trigger a full pipeline.\nIncludes review lenses, live acceptance testing across web/iOS/Android, backend-standards enforcement, and a per-repo coding-pattern canon.\nPlus a cross-repo Ritchies platform builder and Australian modern-award interpretation, model-tiered for cost.",
   "author": {
     "name": "unclefroob",

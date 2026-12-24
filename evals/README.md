@@ -85,10 +85,11 @@ when it should not), so a script that always says yes fails.
 
 | Check | Covers |
 |-------|--------|
-| `checks/award.py` | `bin/af-award-failures`: a new failing name found when the count is the same; `bin/af-award-compare`: each kind of difference found, settled only with a reason; `bin/af-award-db`: the copy `af-award-build` chose is used, a remote address still refused |
-| `checks/hooks.py` | `hooks/af-hook`: the spawn guard, the repeated-failure stop, the "tests pass" check, the weakened-test check, the checkpoint before a summary, stopping leftovers |
+| `checks/award.py` | `bin/af-award-failures`: a new failing name found when the count is the same, fixed only when it passed; `bin/af-award-compare`: each kind of difference found, settled only with a reason that cites a clause the award has; `bin/af-award-db`: the copy `af-award-build` chose is used, a remote address still refused, a migration the copy lacks named; `bin/af-award-au-diff`: wording passes, money and a lost case fail |
+| `checks/award-workflows.py` | the award workflow scripts run through `bin/af-award-run-file` with stand-in agents: `award-verify.js` sorts the same in both modes (internal fields apart, unresolved never cleared), `award-scenarios.js` hands the adjudicator the choices and lists a record short of its total, the triage gets the nearest award, the clause audit gets what the app does; `bin/af-award-verify-batch` split and diff. Needs node |
+| `checks/hooks.py` | `hooks/af-hook`: the spawn guard, the repeated-failure stop, the "tests pass" check, the weakened-test check, the checkpoint before a summary (and a step file read through the shell), stopping leftovers |
 | `checks/serve.py` | `bin/af-serve`: start, reuse, deadline, stop by group, the watcher after a hard kill, a reused process id left alone |
-| `checks/worktree.py` | `bin/af-worktree`: the working copy beside the repo, the user's checkout untouched, links kept out of git, the uncommitted-work stop |
+| `checks/worktree.py` | `bin/af-worktree`: the working copy beside the repo, the user's checkout untouched, links kept out of git, the uncommitted-work stop, `--from` at exactly the commit given |
 | `checks/test-diff.py` | `bin/af-test-diff`: deleted, skipped and cut-down tests found; renames, moved lines and new tests not |
 | `checks/workflow-models.py` | every `agent(` call in `workflow-scripts/` names a model or an agent type, since saved workflows do not pass the spawn hook |
 
