@@ -5,7 +5,8 @@
 
 Runs awards/verify-rows.sql through af-award-db (local, or production with --prod) and writes, under
 the service's .autofeature/awards/<CODE>/:
-  verify-args.json      {award, rows, choices}: the Workflow's args object, ready to pass as it stands.
+  verify-args.json      {award, service, rows, choices}: the Workflow's args object. Make the run file
+                        from it with af-award-run-file award-verify <it>, which keeps a copy per run.
                         choices are the open questions each customer answers for themselves, which only
                         the reviewer of a disagreement is shown
   verify-excluded.json  every counted row not in rows, with the reason
@@ -166,7 +167,7 @@ def main():
     args_path = os.path.join(outdir, "verify-args.json")
     excl_path = os.path.join(outdir, "verify-excluded.json")
     with open(args_path, "w") as f:
-        json.dump({"award": award, "rows": rows, "choices": choices or []}, f)
+        json.dump({"award": award, "service": svc, "rows": rows, "choices": choices or []}, f)
     with open(excl_path, "w") as f:
         json.dump(excluded, f, indent=1)
 
@@ -184,8 +185,9 @@ def main():
     print("COUNTED=%d PULLED=%d EXCLUDED=%d (unreadable %d, superseded %d)"
           % (counted, len(rows), len(excluded), len(unreadable), len(superseded)))
     print("rows per table: " + (", ".join("%s %d" % kv for kv in sorted(by_table.items())) or "none"))
-    print("distinct (table, clause text) groups: %d, so about %d readers plus a skeptic per disagreement"
-          % (len(groups), 2 * len(groups)))
+    print("distinct (table, clause text) groups: %d, so %s"
+          % (len(groups), "batched by default (above 40): 8 readers and one skeptic" if len(groups) > 40
+             else "about %d readers plus a skeptic per disagreement" % (2 * len(groups))))
     for e in excluded:
         print("  excluded\t%s\t%s\t%s" % (e["tbl"], e["clause"], e["reason"]))
 
@@ -233,6 +235,7 @@ def main():
             print("GATE FAILED: " + f)
         sys.exit(3)
     print("GATE PASSED")
+    print("next: af-award-run-file award-verify %s" % args_path)
 
 
 if __name__ == "__main__":

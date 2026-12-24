@@ -9,7 +9,9 @@ export const meta = {
 }
 
 // Method: awards/verify-workflow.md. Started by skills/award-verify/SKILL.md with
-// args = { award, rows, choices?, maxRows? }, where rows is the array af-award-verify-rows wrote.
+// args = { award, rows, choices?, service?, mode?, batches?, batchAbove?, skepticMax?, maxRows? },
+// where rows is the array af-award-verify-rows wrote. af-award-run-file writes a copy of this script
+// with the args inside it (`run.js`), which is how it is normally started.
 //
 // Some runs deliver `args` as the raw JSON text even when the caller passed an object. Parsing here
 // is what kept a correct run from silently checking zero rows.
@@ -22,6 +24,18 @@ const ALL_ROWS = A.rows || []
 // The open questions of this award the customer answers in the app (the service's readings), as
 // { clause, question, suggested, options }. Only the skeptic sees them: the readers stay blind.
 const CHOICES = A.choices || []
+// The service folder, so a skeptic can open the code before saying what it does.
+const SVC = A.service || null
+
+// Two ways to run, the same findings. 'each': two readers per distinct clause text and a skeptic per
+// dispute. 'batched': the clause texts split across `batches` files, two blind readers per file, then
+// ONE skeptic rules on every disagreement with the code open. On MA000009 (149 rows, 73 clause
+// texts) 'each' meant about 150 agents; 8 readers and one skeptic found the same faults.
+// 'auto' batches above `batchAbove` clause texts.
+const MODE = A.mode || 'auto'
+const BATCH_ABOVE = A.batchAbove || 40
+const BATCHES = Math.max(1, A.batches || 4)
+const SKEPTIC_MAX = A.skepticMax || 80   // disputes one skeptic is given; more get a second skeptic
 
 // A safety limit, not a sample: a normal award has a few hundred predicate rows, so every row is
 // checked. Anything the limit cuts is logged and returned, and the report lists it first.
@@ -30,6 +44,7 @@ const ROWS = ALL_ROWS.slice(0, MAX_ROWS)
 const cutByLimit = ALL_ROWS.slice(MAX_ROWS).map((r, i) => `${r.tbl}:${r.clause}#${MAX_ROWS + i}`)
 if (cutByLimit.length) log(`CUT BY THE LIMIT: ${cutByLimit.length} of ${ALL_ROWS.length} rows were not checked (maxRows ${MAX_ROWS}).`)
 
+// ---- begin vocabulary (bin/af-award-verify-batch reads from here to "end vocabulary") ----
 // ---------- per-table field vocabulary ----------
 // The truth is db/schema.sql in rosterio-compliance-service (its CHECK lists and column types);
 // this has to move when that does. A reader is only useful if it picks from the SAME vocabulary the
@@ -60,6 +75,8 @@ const ROSTER_KINDS = [
   'rdo_continuous_hours','short_day_agreement','special_clothing_reimbursement',
   // 23 December 2026: Fast Food cl 10.5 and 10.7.
   'pattern_change_record',
+  // 24 December 2026: Hospitality cl 16.3, 18.3 and 15.3.
+  'elective_meal_break','no_shiftwork','remote_catering_cycle_hours',
 ]
 
 // What each later kind's `value` holds. The first 24 kinds are named after what they measure; these
@@ -89,6 +106,9 @@ const ROSTER_KIND_NOTES = {
   roster_change_avoidance: "a shift moved to avoid a payment is paid as if the roster had not changed; value is a 0 placeholder",
   pattern_change_record: "a change to a part-timer's agreed pattern must be recorded in writing in time; value is a 0 placeholder",
   rdo_continuous_hours: "the continuous period a rostered day off must be, from the end of the last shift before it to the start of the next; value = hours",
+  elective_meal_break: "a meal break the employee may elect by a written request; value = the shift hours past which it may be asked for, value_secondary = the shift hours up to which",
+  no_shiftwork: "a class of employee must not be required to work shiftwork; value is 0",
+  remote_catering_cycle_hours: "the most ordinary hours in one week of a remote catering cycle, or its average; value = hours",
 }
 
 // rule_break_placement.kind, from the CHECK in db/schema.sql. MA000119 cl 16 added the last six.
@@ -286,6 +306,7 @@ const SCHEMAS = {
     },
   },
 }
+// ---- end vocabulary ----
 
 // ---------- Grouping: rows that share one clause_text share one legal sentence ----------
 // A table-shaped clause (cl 15.1's span, cl 15.4's overtime thresholds) describes SEVERAL rows in
@@ -355,6 +376,7 @@ async function deriveGroup(group) {
 }
 
 // ---------- Stage 2 (per ROW, looked up by group): match, then diff, three-way ----------
+// ---- begin diff (bin/af-award-verify-batch reads from here to "end diff") ----
 // Postgres serialises `time` as "07:00:00"; a model writes "07:00", "7:00 am", "7am". Plain string
 // equality would flag every time field on every row for a formatting difference. Parse anything
 // recognisable to minutes since midnight; fall back to string equality for what does not parse.
@@ -435,6 +457,21 @@ function diffField(field, shipped, a, b) {
   return { field, shipped, readerA: a, readerB: b }
 }
 
+// Fields that are the engine's own wiring, not the award's words: how many days of roster a rule
+// needs to see, which of two rows wins where both match, which input a payment hangs off. A reader
+// cannot get them from a clause, so they disagree on most rows. On MA000009, 61 of the disputes were
+// these, and they hid the one that changed pay. They are listed apart and not sent to a skeptic.
+// What they decide is still checked elsewhere: which rate wins by the golden tests and the scenarios
+// (Step 7), the trigger by the screens that send it (Step 7.7). Hours, days, limits, percentages,
+// times and kinds are legal fields and always go to the skeptic.
+const INTERNAL_FIELDS = {
+  rule_roster: ['window_days'],
+  rule_condition: ['priority'],
+  rule_allowance: ['trigger'],
+}
+const isInternal = (tbl, field) => (INTERNAL_FIELDS[tbl] || []).includes(field)
+// ---- end diff ----
+
 function diffRow(row, groupResultsByKey) {
   const groupResult = groupResultsByKey.get(groupKey(row))
   if (!groupResult || groupResult.skipped) return { row, skipped: true, reason: groupResult ? groupResult.reason : 'no group result' }
@@ -447,10 +484,12 @@ function diffRow(row, groupResultsByKey) {
         note: 'a reader returned nothing resembling this row at all' }] }
   }
 
-  const diffs = FIELD_MAP[row.tbl]
+  const all = FIELD_MAP[row.tbl]
     .map(([readerKey, dbKey]) => diffField(dbKey, row.predicate[dbKey], matchedA[readerKey], matchedB[readerKey]))
     .filter(Boolean)
-  return { row, a: matchedA, b: matchedB, diffs, flagged: diffs.length > 0 }
+  const diffs = all.filter((d) => !isInternal(row.tbl, d.field))
+  const internal = all.filter((d) => isInternal(row.tbl, d.field))
+  return { row, a: matchedA, b: matchedB, diffs, internal, flagged: diffs.length > 0, internalOnly: !diffs.length && internal.length > 0 }
 }
 
 // ---------- Stage 3: adversarial skeptic, ONLY on flagged rows ----------
@@ -484,7 +523,7 @@ async function refute(bundle) {
     `only the clause text, derived at least one field differently from what was shipped. Your job is to ` +
     `argue the SHIPPED row is wrong — find the real defect if there is one. Only report no defect if you ` +
     `genuinely cannot construct the case; a benign difference in how the same fact is represented is not ` +
-    `a defect, but a wrong day, a wrong boundary, or a swapped priority is.\n\n` +
+    `a defect, but a wrong day, a wrong boundary, a wrong number of hours or a wrong percentage is.\n\n` +
     `CLAUSE "${row.clause}" TEXT:\n"""\n${row.clauseText}\n"""\n\n` +
     shipped +
     `FIELDS WHERE THE INDEPENDENT READERS DISAGREED WITH IT:\n${JSON.stringify(diffs, null, 2)}\n\n` +
@@ -510,11 +549,145 @@ async function refute(bundle) {
   })
 }
 
+// ---------- Batched mode: a file of clause texts per pair of readers, one skeptic for them all ----------
+// The readers are as blind as in 'each' mode: each is given clause texts and the field guide, never
+// the shipped rows. Their answers come back keyed by the clause text's number, so the match and diff
+// below are the ones 'each' mode uses.
+function batchReaderPrompt(part) {
+  const tables = [...new Set(part.map((g) => g.tbl))]
+  const guide = tables.map((t) => `${t}: answer keys ${Object.keys(SCHEMAS[t].schema.properties).join(', ')}. ` +
+    `Fields: ${SCHEMAS[t].fields}`).join('\n\n')
+  return `You are reading ${part.length} clause texts of the ${AWARD} modern award. For each one, derive ` +
+    `the structured fields from the words alone. You have not seen how anyone else modelled them.\n\n` +
+    `FIELD GUIDE, per table:\n${guide}\n\n` +
+    `For every numbered text below, return { g: <its number>, items: [...] }. items is an array: one ` +
+    `instance where the text describes one rule; where it describes more than one (a table, a list of ` +
+    `employment types or days, several things of one kind), every instance the text supports, no more ` +
+    `and no fewer. A rule stated once for every day or every employment type is one instance per day or ` +
+    `type. Each instance uses exactly the answer keys listed for its table, with a short reasoning.\n\n` +
+    `If the text alone cannot settle a field, say so in reasoning and give your best reading. Days of ` +
+    `week: 0=Sunday..6=Saturday. Times as 24-hour "HH:MM". Do not infer anything the text does not say. ` +
+    `Answer every number; one left out is a clause nobody checked.\n\n` +
+    part.map((g) => `[${g.g}] table ${g.tbl}, cited as "${g.clause}"` +
+      `${g.rows.length > 1 ? ', describes more than one rule' : ''}\n"""\n${g.clauseText}\n"""`).join('\n\n')
+}
+
+const BATCH_SCHEMA = {
+  type: 'object', required: ['answers'],
+  properties: {
+    answers: {
+      type: 'array',
+      items: {
+        type: 'object', required: ['g', 'items'],
+        properties: { g: { type: 'integer' }, items: { type: 'array', items: { type: 'object' } } },
+      },
+    },
+  },
+}
+
+async function readBatches(groups) {
+  const numbered = groups.map((g, i) => ({ ...g, g: i + 1 }))
+  const parts = [...Array(BATCHES)].map((_, b) => numbered.filter((g) => (g.g - 1) % BATCHES === b)).filter((p) => p.length)
+  const answers = await parallel(parts.flatMap((part, b) => ['A', 'B'].map((l) => () =>
+    agent(batchReaderPrompt(part), { label: `read:batch${b + 1}:${l}`, phase: 'Re-derive', schema: BATCH_SCHEMA, model: 'sonnet' })
+      .then((r) => ({ b: b + 1, l, answers: r ? r.answers || [] : null })))))
+  const by = { A: new Map(), B: new Map() }
+  answers.forEach((r) => { if (r && r.answers) r.answers.forEach((x) => by[r.l].set(x.g, x.items)) })
+  const failed = answers.filter((r) => !r || !r.answers).map((r) => r ? `batch ${r.b} reader ${r.l}` : 'a reader')
+  if (failed.length) log(`READER FAILED: ${failed.join(', ')}. Their clause texts are skipped, not clean.`)
+  const results = numbered.map((g) => {
+    const a = by.A.get(g.g), b = by.B.get(g.g)
+    if (!a || !b) return { group: g, skipped: true, reason: 'a batch reader gave no answer for this clause text' }
+    return { group: g, arrA: a, arrB: b }
+  })
+  return { results, answers: answers.filter(Boolean) }
+}
+
+const RULINGS = ['real_fault', 'customer_choice', 'internal_field', 'reader_error']
+
+// One skeptic, independent of the readers, rules on every disagreement and opens the code to do it.
+async function refuteAll(bundles) {
+  const chunks = []
+  for (let i = 0; i < bundles.length; i += SKEPTIC_MAX) chunks.push(bundles.slice(i, i + SKEPTIC_MAX).map((b, j) => ({ b, d: i + j + 1 })))
+  if (chunks.length > 1) log(`${bundles.length} disputes, so ${chunks.length} skeptics of at most ${SKEPTIC_MAX} each.`)
+  const out = await parallel(chunks.map((chunk, ci) => () => {
+    const list = chunk.map(({ b, d }) => {
+      const row = b.rows[0]
+      const choices = choicesFor(row)
+      return `[${d}] ${row.tbl} cl ${row.clause}, ${b.rows.length} row(s)\nCLAUSE TEXT:\n"""\n${row.clauseText}\n"""\n` +
+        `SHIPPED: ${b.rows.slice(0, 5).map((r) => JSON.stringify(r.predicate)).join('\n')}` +
+        `${b.rows.length > 5 ? `\n(and ${b.rows.length - 5} more that differ only in fields nobody disputed)` : ''}\n` +
+        `DISAGREED: ${JSON.stringify(b.diffs)}` +
+        (choices.length ? `\nCUSTOMER CHOICES ON THIS CLAUSE (the shipped rows hold the starting answer): ${JSON.stringify(choices)}` : '')
+    }).join('\n\n')
+    const prompt = `You are the skeptic for a verification of the ${AWARD} award. Two blind readers, given only ` +
+      `the clause text, derived the fields of each rule below. Where they disagreed with the shipped rule, ` +
+      `the disagreement is listed. Rule on EVERY numbered item, one of:\n` +
+      `- real_fault: the shipped rule says something the clause does not. Give a severity (high = it changes ` +
+      `pay or a finding on a real shift; medium = it would on an unusual one; low = wording or a field ` +
+      `nothing reads), who it underpays (a sentence naming the employees, or null if it underpays nobody), ` +
+      `and the corrected fields.\n` +
+      `- customer_choice: the disagreement is exactly an open question listed on the item, and the shipped ` +
+      `rule holds its starting answer. If the clause's words rule that answer out, it is a real_fault.\n` +
+      `- internal_field: the field is the engine's wiring and the clause cannot settle it.\n` +
+      `- reader_error: the readers misread the clause and the shipped rule follows it.\n\n` +
+      `Argue that the shipped rule is wrong first; rule otherwise only when you cannot make the case. Quote ` +
+      `the clause words that settle it. ` +
+      (SVC ? `The service is at ${SVC}: open the code before saying what the engine does with a field, and ` +
+        `quote the file and line. A claim about behaviour with no file and line is not evidence. ` : '') +
+      `\n\n${list}`
+    return agent(prompt, {
+      label: `skeptic:${ci + 1}`, phase: 'Refute', model: 'opus',
+      schema: {
+        type: 'object', required: ['rulings'],
+        properties: {
+          rulings: {
+            type: 'array',
+            items: {
+              type: 'object', required: ['d', 'ruling', 'explanation'],
+              properties: {
+                d: { type: 'integer' },
+                ruling: { type: 'string', enum: RULINGS },
+                severity: { type: 'string', enum: ['low', 'medium', 'high'] },
+                underpays: { type: ['string', 'null'] },
+                explanation: { type: 'string' },
+                correctedFields: { type: 'object' },
+              },
+            },
+          },
+        },
+      },
+    })
+  }))
+  const byD = new Map()
+  out.forEach((r) => { if (r) (r.rulings || []).forEach((x) => { if (RULINGS.includes(x.ruling) && !byD.has(x.d)) byD.set(x.d, x) }) })
+  // A dispute the skeptic did not rule on is null, so its rows count as unresolved, never as cleared.
+  return bundles.map((_, i) => {
+    const x = byD.get(i + 1)
+    if (!x) return null
+    return x.ruling === 'real_fault'
+      ? { isDefect: true, confidence: x.severity || 'medium', ruling: x.ruling, underpays: x.underpays || null, explanation: x.explanation, correctedFields: x.correctedFields }
+      : { isDefect: false, confidence: 'low', ruling: x.ruling, explanation: `${x.ruling.replace('_', ' ')}: ${x.explanation}` }
+  })
+}
+
 // One derivation per GROUP (a shared clause_text is read once, not once per row that cites it:
 // reading it 7 times would waste 6 calls or, worse, give 7 different arrays and make the matching
 // arbitrary). One diff per original ROW, one refute per distinct dispute.
 const groups = buildGroups(ROWS)
-const groupResults = await pipeline(groups, deriveGroup)
+const BATCHED = MODE === 'batched' || (MODE === 'auto' && groups.length > BATCH_ABOVE)
+log(`${groups.length} distinct clause texts: ${BATCHED
+  ? `batched, ${Math.min(BATCHES, groups.length)} file(s) of clause texts, two readers each, then one skeptic`
+  : 'two readers each, then a skeptic per dispute'}.`)
+let readerAnswers = null
+let groupResults
+if (BATCHED) {
+  const read = await readBatches(groups)
+  groupResults = read.results
+  readerAnswers = read.answers
+} else {
+  groupResults = await pipeline(groups, deriveGroup)
+}
 const groupResultsByKey = new Map(groupResults.map((r, i) => [groupKey(groups[i].rows[0]), r]))
 
 const diffedAll = ROWS.map((row) => { try { return diffRow(row, groupResultsByKey) } catch (e) { return null } })
@@ -528,9 +701,11 @@ diffedAll.forEach((d, i) => {
   bundleByKey.get(k).idx.push(i)
 })
 const flaggedCount = bundles.reduce((n, b) => n + b.idx.length, 0)
-if (flaggedCount) log(`${flaggedCount} row(s) disagreed with a reader, in ${bundles.length} distinct dispute(s). One skeptic per dispute.`)
+const internalOnlyCount = diffedAll.filter((d) => d && d.internalOnly).length
+if (flaggedCount) log(`${flaggedCount} row(s) disagreed with a reader on a legal field, in ${bundles.length} distinct dispute(s). ${BATCHED ? 'One skeptic for them all.' : 'One skeptic per dispute.'}`)
+if (internalOnlyCount) log(`${internalOnlyCount} row(s) differ only in internal fields (${Object.entries(INTERNAL_FIELDS).map(([t, f]) => `${t}.${f.join('/')}`).join(', ')}); listed apart, no skeptic.`)
 // A skeptic that failed comes back null, and every row in its bundle is then unresolved below.
-const verdicts = await pipeline(bundles, refute)
+const verdicts = BATCHED ? (bundles.length ? await refuteAll(bundles) : []) : await pipeline(bundles, refute)
 const verdictByIdx = new Map()
 bundles.forEach((b, bi) => b.idx.forEach((i) => verdictByIdx.set(i, verdicts[bi] || null)))
 const results = diffedAll.map((d, i) => d ? { ...d, verdict: (d.skipped || !d.flagged) ? null : (verdictByIdx.get(i) || null) } : null)
@@ -541,19 +716,21 @@ const skipped = results.filter((r) => r && r.skipped)
 if (skipped.length) log(`${skipped.length} row(s) were not verified: ${[...new Set(skipped.map(s => s.reason))].join('; ')}`)
 if (lostRows.length) log(`${lostRows.length} row(s) failed inside the pipeline and got no result: ${lostRows.join(', ')}`)
 
-const clean = results.filter((r) => r && !r.skipped && !r.flagged)
+const clean = results.filter((r) => r && !r.skipped && !r.flagged && !r.internalOnly)
+const internalOnly = results.filter((r) => r && !r.skipped && r.internalOnly)
 // Flagged but the skeptic failed: NOT the same as cleared. A row that disagreed and then got no
 // verdict is unresolved, and must not disappear from the tally the way a null would.
 const unresolved = results.filter((r) => r && r.flagged && !r.verdict)
 const cleared = results.filter((r) => r && r.flagged && r.verdict && !r.verdict.isDefect)
 const defects = results.filter((r) => r && r.flagged && r.verdict && r.verdict.isDefect)
 
-log(`${clean.length} rows agreed across both independent readers and the shipped row. ` +
+log(`${clean.length} rows agreed across both independent readers and the shipped row. ${internalOnly.length} differ in internal fields only. ` +
   `${cleared.length} disagreed but the skeptic found no real defect. ${defects.length} confirmed. ` +
   `${unresolved.length} disagreed and got no verdict — the skeptic agent failed and these need a re-run.`)
 
 const out = {
   award: AWARD,
+  mode: BATCHED ? 'batched' : 'each',
   rowsGiven: ALL_ROWS.length,
   checked: results.filter((r) => r && !r.skipped).length,
   cutByLimit,
@@ -561,13 +738,21 @@ const out = {
   skippedNoSchema: skipped.length,
   skipped: skipped.map((r) => ({ tbl: r.row.tbl, clause: r.row.clause, reason: r.reason })),
   clean: clean.length,
+  internalOnly: internalOnly.map((r) => ({ tbl: r.row.tbl, clause: r.row.clause, diffs: r.internal })),
+  // The numbers `npm run verified` records: rows a reader disputed on a legal field, and how many of
+  // those the skeptic found to be real faults.
+  found: flaggedCount,
+  real: defects.length,
   cleared: cleared.map((r) => ({ tbl: r.row.tbl, clause: r.row.clause, note: r.verdict.explanation })),
   unresolved: unresolved.map((r) => ({ tbl: r.row.tbl, clause: r.row.clause, diffs: r.diffs })),
   defects: defects.map((r) => ({
     tbl: r.row.tbl, clause: r.row.clause, clauseText: r.row.clauseText,
     diffs: r.diffs, confidence: r.verdict.confidence, explanation: r.verdict.explanation,
-    correctedFields: r.verdict.correctedFields,
+    underpays: r.verdict.underpays || null, correctedFields: r.verdict.correctedFields,
   })),
+  // Batched mode only: every reader's raw answers, so the diff can be run again over them after a
+  // row is fixed (bin/af-award-verify-batch diff) without paying for new readers.
+  readerAnswers,
 }
 
 // ---------- the finished report, built here so the turn after the workflow only saves and prints ----------
@@ -596,14 +781,20 @@ L.push(`### Confirmed defects, high confidence (${high.length}). These block.`, 
 list(collapse(high, defectKey), (d) => `${d.tbl} cl ${d.clause}${rowsNote(d)}: ${d.diffs.map((x) => `${x.field} shipped ${JSON.stringify(x.shipped)}`).join('; ')}. ${d.explanation}` +
   (d.correctedFields ? ` Corrected: ${JSON.stringify(d.correctedFields)}` : ''))
 L.push('', `### Confirmed defects, medium or low (${lower.length})`, '')
-list(collapse(lower, defectKey), (d) => `[${d.confidence}] ${d.tbl} cl ${d.clause}${rowsNote(d)}: ${d.explanation}`)
+list(collapse(lower, defectKey), (d) => `[${d.confidence}] ${d.tbl} cl ${d.clause}${rowsNote(d)}: ${d.explanation}` +
+  (d.underpays ? ` Underpays: ${d.underpays}` : ''))
 L.push('', `### Cleared disagreements (${out.cleared.length})`, '')
 list(collapse(out.cleared, (c) => JSON.stringify([c.tbl, c.clause, c.note])), (c) => `${c.tbl} cl ${c.clause}${rowsNote(c)}: ${c.note}`)
+L.push('', `### Internal fields only (${out.internalOnly.length} rows). Not sent to a skeptic: the clause cannot settle these.`, '')
+list(collapse(out.internalOnly, (x) => JSON.stringify([x.tbl, x.clause, x.diffs])), (x) => `${x.tbl} cl ${x.clause}${rowsNote(x)}: ` +
+  x.diffs.map((d) => `${d.field} shipped ${JSON.stringify(d.shipped)}, readers ${JSON.stringify(d.readerA)} / ${JSON.stringify(d.readerB)}`).join('; '))
 L.push('', '### Coverage of this run', '',
-  `${out.checked} of ${ALL_ROWS.length} rows handed in were checked: ${clean.length} agreed outright, ` +
+  `${out.checked} of ${ALL_ROWS.length} rows handed in were checked (${out.mode} mode): ${clean.length} agreed outright, ` +
+  `${internalOnly.length} differ in internal fields only, ` +
   `${cleared.length} cleared, ${defects.length} confirmed defects, ${unresolved.length} unresolved, ` +
   `${skipped.length} skipped, ${lostRows.length} lost, ${cutByLimit.length} cut by the limit. ` +
-  `Compare the rows handed in against COUNTED from af-award-verify-rows, and name every excluded row beside this.`)
+  `Compare the rows handed in against COUNTED from af-award-verify-rows, and name every excluded row beside this. ` +
+  `For the record: --found ${out.found} --real ${out.real}.`)
 out.report = L.join('\n')
 
 return out

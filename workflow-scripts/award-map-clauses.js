@@ -8,7 +8,10 @@ export const meta = {
 
 // Started by skills/award-map/SKILL.md Step 4 with args =
 //   { award, service, ruleTables, textFile, shapeFile,
-//     families: [{ name, clauses: [ids] }], maxFamilies? }
+//     nearest?: { award, files: [paths], note? },
+//     families: [{ name, clauses: [ids], nearest?: { award, files, note } }], maxFamilies? }
+// `nearest` is the already-mapped award whose clauses are most like this one's, with the files a
+// triage agent reads first. A family's own `nearest` beats the run's.
 // ruleTables, textFile and shapeFile are paths the agents read; a workflow script has no file access.
 let A = args || {}
 if (typeof A === 'string') {
@@ -64,6 +67,20 @@ const TRIAGE_SCHEMA = {
   },
 }
 
+// Pointing each agent at the nearest mapped award is what keeps its words and kinds in use. Without
+// it, agents on MA000009 proposed new kinds and new readings for clauses Restaurant already had in the
+// same words, and each had to be found and folded back.
+const nearestBlock = (f) => {
+  const n = f.nearest || A.nearest
+  if (!n || !n.award) return ''
+  return `THE NEAREST MAPPED AWARD is ${n.award}. Before giving needs_capability, open_reading or a new kind, ` +
+    `find this clause's counterpart there and read what was built:\n${(n.files || []).map((x) => `- ${x}`).join('\n')}\n` +
+    (n.note ? `${n.note}\n` : '') +
+    `A clause in the same words has the same answer: the same table, kind, trigger, reading and evidence kind. ` +
+    `Say in detail which file and row it follows, and what is different. Propose a new kind or reading only ` +
+    `where the words differ in a way that changes pay, a finding or a record.\n\n`
+}
+
 const prompt = (f) => `You are triaging the ${AWARD} modern award for mapping into rosterio-compliance-service ` +
   `(at ${SVC}). Your clause family: ${f.name}, ${f.clauses.length} clause and sub-clause id(s):\n` +
   `${f.clauses.join(', ')}\n\n` +
@@ -72,6 +89,7 @@ const prompt = (f) => `You are triaging the ${AWARD} modern award for mapping in
   `- ${A.textFile}: the award text as fetched. Read the text of every id above from it.\n` +
   `- ${A.shapeFile}: the Step 3 shape of the Commission's extract (named conditions, classifications, ` +
   `allowances, unpriced rows), recorded in the state file.\n\n` +
+  nearestBlock(f) +
   `Give EVERY id above exactly one value, and no id that is not in the list:\n` +
   `- expressible: say which table and which fields express it.\n` +
   `- needs_capability: say what field or kind is missing and what building it costs. A capability owes a ` +
@@ -87,7 +105,8 @@ const prompt = (f) => `You are triaging the ${AWARD} modern award for mapping in
   `"We don't hold that data" is a design task, not a refusal: name the channel that would carry the fact ` +
   `(the employee-facts list, a RequiredInput a finding raises, or a named new record).\n\n` +
   `If this award's shape shows a defect in shared code or in an award already shipped, list it in ` +
-  `sharedCodeDefects; it ships separately and first.\n\n` +
+  `sharedCodeDefects; it ships separately and first. Name the file and function, the award it is live on, ` +
+  `and the input that would show it. It is a suspicion until somebody runs that input.\n\n` +
   `Return via StructuredOutput.`
 
 phase('Triage')
@@ -118,7 +137,10 @@ const unverdicted = expected.filter((c) => !seen.has(c))
 const unexpected = [...seen.keys()].filter((c) => !expectedSet.has(c))
 const triage = expected.filter((c) => seen.has(c)).map((c) => seen.get(c))
 const counts = VALUES.reduce((acc, v) => ({ ...acc, [v]: triage.filter((c) => c.value === v).length }), {})
-const sharedCodeDefects = results.filter(Boolean).flatMap((r) => r.sharedCodeDefects || [])
+// Several families see the same shared fault. Exact repeats are dropped here; near repeats are for the
+// orchestrator, who also runs each one before calling it a defect (Step 4).
+const reportedDefects = results.filter(Boolean).flatMap((r) => r.sharedCodeDefects || [])
+const sharedCodeDefects = [...new Set(reportedDefects.map((d) => String(d).trim()))]
 
 log(`${triage.length}/${expected.length} clauses triaged across ${results.filter(Boolean).length}/${FAMILIES.length} families. ${JSON.stringify(counts)}`)
 if (lostFamilies.length) log(`FAMILY AGENT FAILED: ${lostFamilies.join(' | ')}. Their clauses are untriaged, not clean.`)
@@ -146,7 +168,8 @@ L.push(`### needs_capability (${counts.needs_capability})`, '')
 list(by('needs_capability'), (c) => `cl ${c.clause}: ${c.detail} ("${c.quote}")`)
 L.push('', `### refuse (${counts.refuse})`, '')
 list(by('refuse'), (c) => `cl ${c.clause}: ${c.detail} ("${c.quote}")`)
-L.push('', `### Defects in shared code this award revealed (${sharedCodeDefects.length}). Ship first and separately.`, '')
+L.push('', `### Suspected defects in shared code (${sharedCodeDefects.length} of ${reportedDefects.length} reports after exact repeats). ` +
+  `As reported, not yet run: merge the ones that are one fault, run each on a shipped award, and keep only those that reproduce.`, '')
 list(sharedCodeDefects, (d) => d)
 L.push('', `### open_reading (${counts.open_reading})`, '')
 list(by('open_reading'), (c) => `cl ${c.clause}: ${c.detail}. Setting: ${c.destination || 'NONE GIVEN'}`)
