@@ -136,7 +136,9 @@ Concepts that were missing once and now exist, so check them before asking for a
 capability: split shifts (`max_split_spread`, and the `allowance.split_shift` term),
 annualised wages (`rule_annualised_wage`), rostered days off (`rdo_minimum`,
 `rdo_notice`, `rdo_continuous_hours`, `cycle_ordinary_hours`), time off instead of
-overtime (`rule_toil` and the app's ledger).
+overtime (`rule_toil` and the app's ledger), and from Hospitality a meal break the employee asks for
+(`elective_meal_break`), a class of employee who may not be put on shiftwork (`no_shiftwork`) and
+remote catering cycles (`remote_catering_cycle_hours`).
 
 Common concepts with **no kind today**, which a new award may need. Each is a
 capability decision, not a configuration one:

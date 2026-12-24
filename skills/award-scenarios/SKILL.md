@@ -108,20 +108,42 @@ array. A scenario whose `engine.outcome` does not match its `expect` (a `price` 
 `refused` that priced) is already a finding worth noting before the workflow runs, because it is a
 disagreement the shapes alone reveal.
 
+**Every priced record shows every line of its total**: `segments`, `minimumPayments`,
+`mealBreakPayment`, `waitingToBePaid`, `allPurposeAllowances`, `higherDuties`, beside `total` and
+`totalWithAllowances`. Check one by hand. A record that prints segments alone sends the readers to
+argue with a total they cannot see, which on MA000009's first run made every scenario with a minimum
+payment a dispute. If the service's `scripts/scenarios.ts` leaves a line out, add it there first; the
+workflow also lists any record whose segments do not make its total and that lacks those fields.
+
 If invoked with `only:`, filter the array to those ids before Step 3, and say in the report that the rest
 were not run this time.
 
 ## Step 3: Run the Workflow
 
-Pass the `scenarios` array from the file inside `args`. `args` is a JSON object, not a string, and the
-script cannot read the file itself.
+Make the run file. It puts the scenarios, the award's customer choices and the service's path inside a
+copy of the workflow script, in a new folder per run, so no input is retyped and no run's inputs are
+overwritten by the next:
+
+```bash
+af-award-db local -c 'af-award-run-file award-scenarios .autofeature/awards/<CODE>/scenarios.json --set award=<CODE> --choices'
+```
+
+(For `only:`, write the subset to a file of its own first and pass that.) It prints the line to start it:
 
 ```
-Workflow({ scriptPath: "${CLAUDE_PLUGIN_ROOT}/workflow-scripts/award-scenarios.js", args: { award: "<CODE>", scenarios: <the scenarios array from scenarios.json, or the only: subset> } })
+Workflow({ scriptPath: "<run folder>/run.js" })
 ```
 
-Two blind readers plus one adjudicator per scenario: three agents each. A ten-scenario award is small;
-a much larger set is real spend, so say so first.
+**The adjudicator is given the customer choices** (`--choices`), as `award-verify`'s skeptic is. A
+scenario priced on the starting answer of an open question reads as a defect to anybody shown only the
+clause: on MA000009 the adjudicator called two recorded choices engine defects. With them it rules
+`customer_choice`, which the report lists on its own.
+
+Above 10 scenarios the workflow runs **batched**: the scenarios split across three files, two blind
+readers per file, then one adjudicator (on opus) for them all, with the code open. Below it, two readers
+and an adjudicator per scenario. MA000009's 22 scenarios were 66 agents one way and 7 the other, with
+the same findings. `--set mode=each` or `--set mode=batched` overrides; `--set batches=<n>` changes the
+number of files. Say the agent count before starting either.
 
 The workflow runs in the background and returns a finished `report` string. When it finishes, save that
 report (Step 4) and print it; do not rebuild it.
@@ -131,17 +153,21 @@ report (Step 4) and print it; do not rebuild it.
 The workflow's `report` already holds this order, with anything cut by the limit or lost listed first.
 It is built in code so this turn only has to save and print it.
 
+0. **Records missing lines of their total**, if any: fix `npm run scenarios` and run again before
+   reading the rest.
 1. **Engine defects** — the engine contradicts the award on a real situation. For each: the scenario, the
    segment or finding in dispute, what the award requires instead, the clause, and the DIRECTION —
    `underpays` blocks hardest, because it reaches a payslip unnoticed. These are the output. Fix the rule
    or the engine and re-run scoped to that scenario with `only:`.
-2. **Ambiguous** — the award genuinely leaves it open, or the clause text the readers were given was not
+2. **Customer choices** — the difference is a question the customer answers, priced on its starting
+   answer. Not a defect; check the starting answer is one the clause allows.
+3. **Ambiguous** — the award genuinely leaves it open, or the clause text the readers were given was not
    enough to decide. The first is a note for the review pack; the second means the scenario should carry
    more clauses. Neither is a pass and neither is a defect.
-3. **Seed-wrong** — the scenario is mis-specified: fix `test/scenarios/<CODE>.ts`, not the engine.
-4. **Confirmed** — both blind readers independently derived the engine's answer and neither expected a
+4. **Seed-wrong** — the scenario is mis-specified: fix `test/scenarios/<CODE>.ts`, not the engine.
+5. **Confirmed** — both blind readers independently derived the engine's answer and neither expected a
    penalty it omitted. Evidence, not proof.
-5. **Coverage of this run** — how many scenarios, of how much of the award's surface. Say plainly that N
+6. **Coverage of this run** — how many scenarios, of how much of the award's surface. Say plainly that N
    scenarios verified is not the award verified: it is the handful of situations somebody thought to write,
    and the interactions nobody wrote a scenario for are exactly the ones this cannot see.
 

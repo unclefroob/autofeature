@@ -38,3 +38,32 @@ Also check "What is NOT yet award-agnostic" in `service-conventions.md` against
 what this award needs, in particular whether its classification levels are plain
 integers. The list of level numbers is what the staff form offers, so an award
 with grades or pay points shows an empty choice.
+
+**Then check that a level number names one classification.** `classification_level` is a position
+in one of the Commission's tables, not the award's level:
+
+```sql
+-- A number that names more than one classification of one rate type.
+SELECT employee_rate_type_code, classification_level, count(DISTINCT classification) AS names,
+       string_agg(DISTINCT classification || ' (' || clauses || ')', '; ') AS which
+  FROM fwc_classification WHERE award_code = '<CODE>'
+ GROUP BY 1, 2 HAVING count(DISTINCT classification) > 1 ORDER BY 1, 2;
+-- And a name that is in more than one table.
+SELECT employee_rate_type_code, classification, count(DISTINCT clauses) AS tables
+  FROM fwc_classification WHERE award_code = '<CODE>'
+ GROUP BY 1, 2 HAVING count(DISTINCT clauses) > 1 ORDER BY 1, 2;
+```
+
+On the first three awards both came back empty. On Hospitality (MA000009) three adult tables (the
+general stream, casino gaming and hotel managers) shared the numbers 1 to 8, casino "Level 3" and
+"Level 3A" were both 4, and the general table's level 4 was the casino table's level 6. A rate looked
+up by number picked whichever row came first.
+
+**Where either query returns a row, the classification's name, with its table, is the value
+everywhere, and the number is not.** Say so in the state file. Then, from the start: a rule row
+that applies to some classifications cannot say which by `classification_levels` alone, so write
+down how this award's rows tell the tables apart (on MA000009, the clause group's `variant` and the
+name); every request in the tests, witnesses, scenarios and the app sends the name
+(`classificationName`) beside the level; and a lookup that matches more than one row refuses rather
+than takes the first. A number that is unique on every award mapped before this one is not a
+reason to trust it on this one: run the query.

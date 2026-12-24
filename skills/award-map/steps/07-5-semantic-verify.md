@@ -22,4 +22,9 @@ clause** (`src/rules/readings/`). A row that holds the starting answer to an ope
 question reads as a defect to anybody shown only the clause. One was "fixed" that
 way on a high-confidence finding and had to be put back.
 `medium`/`low` findings and the cleared disagreements carry forward into the
-review pack rather than blocking on their own.
+review pack rather than blocking on their own: the faults left open are listed there by clause, with
+who each underpays, and the run is recorded with its found and real counts after the skeptic
+(`award-verify` Step 5).
+
+A whole award is run batched (above 40 clause texts: 8 readers and one skeptic, not one agent per
+row); the step file says how, and how a fixed row is checked again over the saved answers.

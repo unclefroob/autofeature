@@ -36,7 +36,9 @@ read from what this step writes:
 
 Three rules for writing it honestly:
 
-- **`--found` and `--real` are both required**, because the gap between them is
+- **`--found` and `--real` are both required**, and both are counted after the skeptic: `--found` is
+  the rows a reader disputed on a legal field, `--real` the rows the skeptic ruled real faults. The
+  report's last line prints both. Internal-field rows are in neither. The gap between them is
   the useful number. One run reported 17 and 5 survived a second pass, of which
   2 were real — the other twelve were short transcriptions rather than wrong
   rules, and a record showing only "2" would hide that the run's first output
@@ -44,6 +46,10 @@ Three rules for writing it honestly:
 - **`--tables` and `--clauses` record the SCOPE.** A run over `rule_roster`
   alone is a real result and must never read as a whole-award verification. The
   verdict quotes the scope back, so "verified" always says verified of what.
+- **The faults left open go in the review file, by clause**: every medium or low real fault not fixed
+  in this run, under a `### Faults left open` heading in `.autofeature/awards/<CODE>-review.md`, one
+  line each with the clause, what is wrong, who it underpays (or "nobody") and why it is left. A low
+  fault named only in a run's output is lost when the next run's output replaces it.
 - **Record it after the defects are fixed, not before.** The record fingerprints
   the predicate rows as they stand when it is written; writing it first and then
   fixing two rows leaves a record that describes rules nobody checked.
