@@ -1,6 +1,6 @@
 ---
 status: CUSTOM
-description: Model and effort policy for the autofeature agent fleet. Sonnet is the workhorse and Opus is the top of the automatic ladder. Fable runs only when the request asks for it, and then only for the judgement steps. Every agent header, every spawn, every Explore or Plan call, every workflow agent() call and every command header names a model, so nothing falls through to the session's model. Read by autofeature.md and the review/market/seo/test/copy commands when fanning out.
+description: Model and effort policy for the autofeature agent fleet. Sonnet is the workhorse and Opus is the top of the automatic ladder. Fable runs only when the user asks for it, and then only for the judgement steps. Every agent header, every spawn, every Explore or Plan call, every workflow agent() call and every command header names a model, so nothing falls through to the session's model. Read by autofeature.md and the review/market/seo/test/copy commands when fanning out.
 ---
 
 # Model Tiers — cost/quality policy for the fleet
@@ -162,8 +162,7 @@ retry. Spawn a new agent only when:
 
 - the model has to change (design ran on Opus under a rule and implementation is Sonnet, or the
   second retry steps up to Opus);
-- your environment says the session is on a Fable model and the request did not say
-  `model: fable`. A continued agent answers through a finished notice, which starts a new turn on
+- your environment says the session is on a Fable model and the user did not ask for Fable. A continued agent answers through a finished notice, which starts a new turn on
   the session's model, so continuing would move the orchestration onto Fable. Spawn a new agent
   in the foreground and point it at the design in the Feature Brief. It scans the repo again on
   Sonnet, which costs far less than the main loop on Fable;

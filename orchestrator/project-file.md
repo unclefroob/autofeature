@@ -5,7 +5,9 @@ purpose: The two files that carry facts from one run to the next. One belongs to
 
 # What a run knows before it starts
 
-`af-context` prints both files as every command loads, so nobody has to say these things again.
+`af-context` prints both as a command loads, so nobody has to say these things again. A command whose main
+file has no "Where things stand" block hands over to one that does. When neither is on the page, run
+`af-context build <repo>`.
 
 | | Project file | Owner file |
 |---|---|---|
@@ -71,8 +73,8 @@ The run does. A fact counts when the user had to supply it, or it took more than
 
 - **At ship (Step 10a),** add what this run learned: the scheme and device that worked, an address, a
   port, a trap. It goes into the pull request like any other change, so it is reviewed.
-- **After a release (Step 10.7),** the first time a repo is released, write the `## Release` lines
-  from what was actually done.
+- **After a release (Step 10.7),** correct a `## Release` line that turned out wrong, in a small pull
+  request of its own.
 - Add or correct lines. Never remove a line the user wrote. Replace a lesson that turned out wrong.
 - A correction from the user that is about how they like to work, on any product, is not a project
   fact. Offer to add it to the owner file, in their words, and add it only on a yes.
@@ -108,7 +110,7 @@ Plain sentences. A few keys are read by the plugin itself, one per line, near th
 | `mode` | `automated`, `checkpoint` | The mode when the request names none. |
 | `after-audit` | `fix`, `ask` | `decisions.md` section 3. |
 | `agents-model` | `economy`, `balanced`, `quality`, `fable` | The model profile when the request names none (`model-tiers.md`). |
-| `designs` | `first`, `no` | Whether new screens are shown as designs, and approved, before they are built (Step 5). |
+| `designs` | `first`, `no` | In AUTOMATED mode, whether new screens are shown as designs, and approved, before they are built (Step 5). |
 | `repos` | folders, comma separated | Where else to look for a sibling repo. |
 
 **Sessions.** Work that needs another machine goes to the session named for that kind of work. When it

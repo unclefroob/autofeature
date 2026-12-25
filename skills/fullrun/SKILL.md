@@ -39,7 +39,6 @@ allowed-tools:
   - mcp__railway__list_projects
   - mcp__railway__list_services
   - mcp__railway__get_logs
-  - mcp__railway__deploy
   - mcp__railway__list_variables
   - mcp__netlify__netlify-project-services-reader
   - mcp__netlify__netlify-deploy-services-reader

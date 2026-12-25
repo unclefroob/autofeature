@@ -264,7 +264,8 @@ def test_spawn_guard():
 
 
 def test_fable_words():
-    for words in ("use fable for all subagents making code changes", "Use Fable", "fable for the agents please",
+    for words in ("no questions, model: fable", "No rush, use fable", "don't ask me again, use fable",
+                  "use fable for all subagents making code changes", "Use Fable", "fable for the agents please",
                   "run every agent on fable"):
         sid = new_session()
         hook(ev(sid, "UserPromptSubmit", prompt=words))
@@ -280,6 +281,9 @@ def test_fable_words():
     start_run(sid, "/autofeature:do model: fable build it")
     hook(ev(sid, "UserPromptSubmit", prompt="stop, do not use fable any more"))
     check("taking it back stops Fable", denied(spawn(sid, model="fable")))
+    hook(ev(sid, "UserPromptSubmit", prompt="use fable"))
+    hook(ev(sid, "UserPromptSubmit", prompt="use opus for the agents"))
+    check("naming another model later stops Fable", denied(spawn(sid, model="fable")))
     sid = new_session()
     start_run(sid)
     for value, want in (("fable", False), ("quality", True)):
@@ -297,8 +301,18 @@ def test_shell_edits():
     bash_ok(sid, "npm test")
     bash_ok(sid, "cat > notes.md <<'EOF'\nx\nEOF")
     bash_ok(sid, "grep -n foo src/a.ts > out.txt; python3 -c \"print(open('src/a.ts').read())\"")
-    check("reading code or writing notes in the shell is not an edit", not blocked(stop(sid, "All tests pass.")))
-    for cmd in ("cat > src/a.ts <<'EOF'\nx\nEOF", "sed -i '' 's/a/b/' src/a.swift",
+    for cmd in ("git show origin/main:src/a.ts > \"$TMPDIR/old.ts\"", "npm run report > report.html",
+                "python3 -c \"import sys;s=open('src/a.ts').read();sys.stdout.write(s)\"",
+                "python3 - <<'EOF'\ns=open('src/a.ts').read()\nopen('out.json','w').write(s)\nEOF",
+                "gh pr create --body \"moved x > src/app.ts\"", "cat > n.md <<'EOF'\n<code>src/app.ts</code>\nx > src/b.ts\nEOF",
+                "sed -n 1,5p src/a.ts", "git apply --check x.patch", "cp src/a.ts /tmp/a.ts", "echo it's"):
+        bash_ok(sid, cmd)
+        check("not a code edit: %r" % cmd[:50], not blocked(stop(sid, "All tests pass.")))
+    for cmd in ("sed -i 's|a|b|' src/a.ts", "perl -pi -e 's/a/b/' src/a.kt", "cp other.ts src/a.ts", "git apply x.patch",
+                "python3 - <<'EOF'\nfor p in ('src/a.ts','src/b.ts'):\n    s=open(p).read()\n    open(p,'w').write(s)\nEOF",
+                "python3 - <<'EOF'\np='/w/src/a.ts'; s=open(p).read()\ns=s.replace('a','b'); open(p,'w').write(s)\nEOF",
+                "node -e \"fs.writeFileSync('src/a.ts', x)\"",
+                "cat > src/a.ts <<'EOF'\nx\nEOF", "sed -i '' 's/a/b/' src/a.swift",
                 "python3 - <<'EOF'\np='x'\nopen('src/a.kt','w').write(p)\nEOF"):
         sid = new_session()
         start_run(sid)
@@ -321,6 +335,9 @@ def test_ship_claims():
             ("Not merged to main.", None), ("Shall I say it is live?", None),
             ("When it is merged to main the site deploys.", None), ("You merged that to main last week.", None),
             ("It will be released to the store on Monday.", None), ("I merged the two lists.", None),
+            ("Photos are uploaded to S3 through the new route.", None), ("The lock is released on unmount.", None),
+            ("The form is submitted on blur.", None), ("Search results are live.", None), ("It is live data.", None),
+            ("Uploaded build 41 to TestFlight.", "live"), ("The site is live.", "live"),
             ("The old version was deployed to dev.", None), ("Opened the pull request.", None)):
         check("ship claim %r -> %s" % (text[:44], want), mod.claims_shipped(text) == want, str(mod.claims_shipped(text)))
     sid = new_session()
@@ -331,8 +348,9 @@ def test_ship_claims():
     start_run(sid)
     bash_ok(sid, "gh pr merge 12 --squash")
     check("merged after gh pr merge: accepted", not blocked(stop(sid, "Merged to main.")))
-    bash_ok(sid, "cd /w && git push origin main")
-    check("live after only a push: sent back", blocked(stop(sid, "Deployed to dev and it is live.")))
+    bash_ok(sid, "cd /w && git push origin main && curl -s http://127.0.0.1:3000/health")
+    hook(ev(sid, "PostToolUse", tool_name="mcp__x__navigate", tool_input={"url": "http://localhost:3000/"}, tool_response={}))
+    check("live after only a push and this machine's own address: sent back", blocked(stop(sid, "Deployed to dev and it is live.")))
     sid = new_session()
     start_run(sid)
     bash_ok(sid, "cat > n.md <<'EOF'\ncurl it later\nEOF")
@@ -345,6 +363,17 @@ def test_ship_claims():
     start_run(sid)
     hook(ev(sid, "PostToolUse", tool_name="mcp__railway__list-deployments", tool_input={}, tool_response=[]))
     check("live after a hosting connector: accepted", not blocked(stop(sid, "Deployed to production.")))
+    sid = new_session()
+    start_run(sid)
+    bash_ok(sid, "git fetch origin && gh pr create --base main --title x")
+    check("a fetch and opening the pull request do not show a merge", blocked(stop(sid, "Merged to main.")))
+    sid = new_session()
+    start_run(sid)
+    hook(ev(sid, "PostToolUse", tool_name="mcp__x__navigate", tool_input={"url": "https://dev.example.com/"}, tool_response={}))
+    check("live after opening the real address: accepted", not blocked(stop(sid, "The site is live.")))
+    sid = new_session()
+    start_run(sid, "/autofeature:review")
+    check("a command that only reports is not checked", not blocked(stop(sid, "The app is live.")))
     sid = new_session()
     check("outside a run: not checked", not blocked(stop(sid, "Merged to main.")))
 

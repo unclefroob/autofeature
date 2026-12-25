@@ -13,7 +13,7 @@
     "PostToolUse": [
       {"matcher": "Bash|Edit|Write|NotebookEdit|Read|Skill|Agent|EnterWorktree",
        "hooks": [{"type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/af-hook\"", "timeout": 15}]},
-      {"matcher": "SendMessage|mcp__.*([Rr]ailway|[Nn]etlify|[Vv]ercel|[Bb]rowser|[Cc]hrome|[Pp]laywright|[Ss]imulator).*",
+      {"matcher": "mcp__.*([Rr]ailway|[Nn]etlify|[Vv]ercel|[Nn]avigate).*",
        "hooks": [{"type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/af-hook\"", "timeout": 15}]}
     ],
     "PostToolUseFailure": [

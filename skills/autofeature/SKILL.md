@@ -43,10 +43,10 @@ someone away from the screen knows the run is waiting. Then ask with `AskUserQue
 1. **Merge conflict** that can't be auto-resolved
 2. **Tests failing in new code** after one fix attempt (the later caps and the stop rules are in `orchestrator/run-limits.md`; they hold in AUTOMATED mode)
 3. **Critical security issue** in review (missing auth, injection vector, etc.)
-4. **Ambiguous feature scope** — request could mean two different things
+4. **Ambiguous feature scope** — the request could mean two different features (`decisions.md` section 1), not a narrow and a wide version of one
 5. **3 hypotheses tested during debugging** — time to escalate (counted in the checkpoint `## Limits` block, not from memory)
 6. **User Challenge** — implementation requires contradicting the stated request
-7. **Sibling repo dirty** during cross-repo run — ask whether to proceed without it
+7. **Uncommitted work in the way** — a file the feature has to change has uncommitted edits, here or in a sibling repo (Step 6). Other uncommitted files are left alone and listed
 8. **Architect agent disagreement** unresolvable by api-contract-broker
 9. **Product gap challenge (pre-build)** — the Step 4.5 product review finds the feature *as requested* ships a broken core flow or a half-capability; confirm scope before building
 10. **Any limit in `orchestrator/run-limits.md` reached** — a cap, a deadline, the same failure twice, or a blocked test

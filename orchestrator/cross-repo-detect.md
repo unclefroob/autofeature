@@ -67,11 +67,11 @@ In AUTOMATED mode, default behavior:
 - If feature description names a sibling explicitly ("update mobile too", "and the desktop") → include it
 - If feature is in `*-api` and the words "endpoint", "API", "backend" suggest backend-only → DON'T auto-pull frontends in (user can re-run autofeature in mobile separately)
 - If feature is in `*-api` and the words involve UI ("user can see", "screen for", "page for") → pull the frontends in
-- When unclear, pull in the frontends marked CLEAN; skip DIRTY ones with a note
+- When unclear, pull in the frontends. Uncommitted work in one is handled as Step 6 says
 
 ## Safety rules
 
-- **Never modify a dirty sibling.** Surface it and skip. The user has unfinished work there.
+- **Never touch a sibling's checkout.** The build happens in a working copy of its own (Step 6), so unfinished work there stays as it is. It is listed in the report. Stop only when the feature has to change one of those same files.
 - **Never check out a sibling's branch silently.** Always create a fresh `feature/[slug]` from the sibling's base branch (`af-detect --field base <sibling path>`).
 - **One ship at a time.** When shipping coordinated PRs, ship the API first, confirm its pull request checks pass if it has any (Step 10b of the autofeature pipeline, `skills/autofeature/steps/10-ship.md`, says how to wait, with a deadline; many repos have none), then mobile/desktop. Order matters because frontend depends on the API being deployed.
 

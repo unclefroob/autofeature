@@ -12,6 +12,14 @@ Status: SHIPPED
 EOF
 ```
 
+Write `Status: SHIPPED` only when the release is finished. After "Merge only" or "Not yet", write these two lines in
+its place, so that "release it" tomorrow finds the run and goes straight to that step:
+
+```
+next_step: 10.7
+Status: WAITING FOR RELEASE
+```
+
 **Stop what the run started.** `af-serve list --mine` shows every server, emulator or simulator this
 session started and has not stopped. Stop them with `af-serve stop --mine`. Anything started with
 `--keep` (or `CLAUDE_KEEP_ALIVE=1`) is left running and named in the final output. The plugin also

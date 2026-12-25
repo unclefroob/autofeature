@@ -201,6 +201,11 @@ def section_award(d):
         print("compliance service: not found from here or in ~/dev")
         return
     print("compliance service: " + repo_line(path))
+    facts = [l.rstrip() for l in read_text(os.path.join(path, ".autofeature", "project.md")).splitlines() if l.strip()]
+    if facts:
+        print("project file (.autofeature/project.md):")
+        for l in facts[:MAX_OWNER]:
+            print("  " + l[:300])
     states = sorted(glob.glob(os.path.join(path, ".autofeature", "awards", "*-map.md")))
     if states:
         print("mapping state files:")

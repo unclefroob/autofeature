@@ -81,7 +81,7 @@ own name. Add `route-only` to see the decision without running anything.
 
 ## Say it once
 
-Two small files carry facts from one run to the next. Every command reads them as it loads.
+Two small files carry facts from one run to the next. The commands read them as they load.
 
 - **`~/.autofeature/owner.md`** is yours and stays on your machine: how far to go without asking, what to do
   after an audit, which model, which Claude session builds iOS, words you never want to see on a screen.
@@ -224,7 +224,7 @@ inside a green run.
 One command for the shape of a backend API, rather than only for features that go into one.
 
 ```
-/autofeature:backend-api-skills                    # audit, then offer the fix
+/autofeature:backend-api-skills                    # audit, then fix or ask (see "Say it once")
 /autofeature:backend-api-skills audit              # report only, writes nothing
 /autofeature:backend-api-skills create             # greenfield skeleton
 /autofeature:backend-api-skills create invoices    # one correctly-shaped domain slice

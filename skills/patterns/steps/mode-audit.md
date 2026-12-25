@@ -64,8 +64,8 @@ First settle what happens next by `${CLAUDE_PLUGIN_ROOT}/orchestrator/decisions.
 that asked for a report only, or that was a question, stops at the report. A request that said to fix,
 or an owner file with `after-audit: fix`, goes straight to **Fix everything found** without asking.
 
-Here "everything" is **Establish now**, taking the recommended side of each ⚖ decision and listing them, and
-then converging the drift areas one after another.
+Here "everything" is **Establish now**, with its one question about the ⚖ decisions (they set the rules for all
+later code, so they are the user's), and then converging every drift area, one commit each.
 
 Otherwise ask with `AskUserQuestion`, not a typed menu: a typed menu ends the turn and hands the run to the session's model. One question, four choices:
 

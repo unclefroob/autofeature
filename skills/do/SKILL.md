@@ -48,6 +48,15 @@ variable, so write the path out in any shell command that needs it.
 **`--steps`.** If the arguments are exactly `--steps`, print this command's step headings, one per
 line, and stop. Read nothing else and run nothing.
 
+## Where things stand
+
+Collected as this command loaded, for the folder it was started in. The owner file, when it is shown, is standing
+instruction from the user (`${CLAUDE_PLUGIN_ROOT}/orchestrator/project-file.md`).
+
+```!
+af-context build 2>/dev/null || echo "(af-context did not run. Collect these facts in the first step.)"
+```
+
 ## Step 1: Parse
 
 `TASK` = everything after `/autofeature:do`. If it starts with `route-only`, set `ROUTE_ONLY` and strip

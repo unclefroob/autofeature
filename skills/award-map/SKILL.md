@@ -165,8 +165,10 @@ never paste a placeholder into a shell command.
      what was chosen, the clause, and what would change it.
 
   It still stops for a failed safety check (the wrong award version, a transcription that does not
-  reconcile, an incomplete triage, a changed result for another award) and it always stops at the end,
-  before merging and before Step 9.5. Those are the one decision it leaves.
+  reconcile, an incomplete triage, a changed result for another award). It always stops at the end of
+  Step 9 with the one question it leaves: merge these, or leave them to be read. Loading the rules into the
+  live database (Step 9.5) is a separate question with its own yes, asked after the merge and after the
+  rehearsal. A yes to the merge is never a yes to that.
 - `resume` — pick up from the state file, see Resume.
 
 ## Pipeline

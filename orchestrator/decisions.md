@@ -17,6 +17,10 @@ answer every time. This file says which questions are left, and what happens to 
 - **Deleting** anything the run did not make.
 - **Writing to production data, real customer data or somebody else's system,** and sending a message
   to a person.
+- **Designs, when the user wants to see them first** (`designs: first` in the owner file, or the request says
+  so): new screens are shown and approved before they are built (Step 5a3).
+- **Two different features:** the request could mean either of two things that would be built differently, and
+  nothing in the conversation or the code says which. A narrow and a wide version of one feature is not that.
 - **A User Challenge:** doing it well means contradicting the request.
 - **A stop** from `run-limits.md` or the Emergency Stops.
 

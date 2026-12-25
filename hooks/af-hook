@@ -65,7 +65,8 @@ FABLE_ASKED = re.compile(
     r"model:\s*fable\b|\buse fable\b|\brun\b[^.?\n]{0,40}\bon fable\b"
     r"|\bfable for (?:all|the|every|each|everything|sub-?agents?|agents?)\b", re.I)
 FABLE_REFUSED = re.compile(
-    r"\b(?:not|never|without|stop|avoid|no|why|instead of)\b[^.\n]{0,20}\bfable\b|n't\b[^.\n]{0,20}\bfable\b", re.I)
+    r"\b(?:not|never|without|stop|avoid|no|why|instead of)\b[^.,;:\n]{0,20}\bfable\b|n't\b[^.,;:\n]{0,20}\bfable\b", re.I)
+OTHER_MODEL = re.compile(r"\buse (?:opus|sonnet)\b", re.I)
 RUN_PROMPT = re.compile(r"^\s*/(autofeature(?::[\w-]+)?)(?=\s|$)(.*)", re.S)
 
 # Commands that end in a report. With one of the words below they change code, so they are builds.
@@ -95,23 +96,41 @@ HEDGE = re.compile(
 )
 # "0 failed" inside a pass report is the pass itself, not a hedge.
 ZERO_FAILED = re.compile(r"\b(?:0|zero) (?:tests? )?(?:failed|failures?|failing)\b", re.I)
-# "Merged to main", "deployed to dev", "it is live": said flatly, as something that has happened.
+# "Merged to main", "deployed to dev", "it is live": said flatly, as something that has happened. The
+# place has to be named, because "uploaded to S3" and "released on unmount" describe code.
+PLACE = (r"(?:dev|development|test|staging|production|prod|live|testflight|(?:the )?(?:app|play) store|google play"
+         r"|the store|railway|netlify|vercel|azure|cloud run|firebase hosting)\b")
 SHIP_CLAIMS = (
     ("merged", re.compile(r"\bmerged\b[^.\n]{0,40}?\b(?:to|into)\s+[`*]*(?:origin/)?"
                           r"(?:main|master|staging|production)\b", re.I)),
-    ("live", re.compile(r"\b(?:deployed|released|uploaded|submitted)\b(?:[^.\n]|\.(?=\d)){0,40}?\b(?:to|on)\b"
-                        r"|\b(?:is|are) (?:now )?live\b", re.I)),
+    ("live", re.compile(r"\b(?:deployed|released|uploaded|submitted)\b(?:[^.\n]|\.(?=\d)){0,40}?\b(?:to|on)\s+[`*]*" + PLACE +
+                        r"|\b(?:it|this|that|which|everything|site|website|app|api|feature|fix|change|version|build|release)"
+                        r" (?:is|are) (?:now )?live\b(?! \w)", re.I)),
 )
 SHIP_HEDGE = re.compile(
     r"\bnothing\b|\bnone\b|\bready\b|\bto be\b|\bbe\b|\bwhen\b|\bafter\b|\bbefore\b|\byet\b|\bwas\b|\bwere\b"
     r"|\byou\b|\byour\b|\bearlier\b|\balready\b|\bafterwards\b|\bonly\b|\bgets?\b", re.I)
-# What counts as having done it, or having looked. A push alone does not show that anything is live.
+# What counts as having done it, or having looked. A push does not show that anything is live, and
+# neither does this machine answering its own address.
+LOOKED = re.compile(r"\b(?:curl|wget)\b|\baf-wait\s+url\b")
+LOCAL = re.compile(r"https?://(?:localhost|127\.|0\.0\.0\.0|10\.0\.2\.2|\[::1\])\S*", re.I)
+ADDRESS = re.compile(r"https?://", re.I)
 EVIDENCE = {
-    "merged": re.compile(r"\bgh\s+(?:pr|api)\b|\bgit\b.*\b(?:push|merge|merge-base|log|fetch|pull|branch|ls-remote)\b"),
-    "live": re.compile(r"\bgh\s+(?:run|workflow|release|api)\b|\bgh\s+pr\s+checks\b|\b(?:curl|wget|ssh|kubectl|docker|"
-                       r"az|gcloud|firebase|netlify|vercel|railway|eas|fastlane|altool|flyctl|aws|adb)\b"
-                       r"|exportArchive|\baf-wait\s+url\b|\bnpm\s+publish\b"),
+    "merged": re.compile(r"\bgh\s+pr\s+(?:merge|view|list)\b|\bgit\b.*\bmerge-base\b"
+                         r"|\bgit\b.*\bpush\b.*\b(?:main|master|staging|production)\b"),
+    "live": re.compile(r"\bgh\s+(?:run|workflow|release)\b|\b(?:ssh|kubectl|az|gcloud|firebase|netlify|vercel|railway|eas|"
+                       r"fastlane|altool|flyctl)\s|exportArchive|\bnpm\s+publish\b"),
 }
+
+
+def evidence(cmd):
+    """Which shipping claims this command could back up."""
+    found = [k for k, done in EVIDENCE.items() if done.search(cmd)]
+    if LOOKED.search(cmd) and ADDRESS.search(LOCAL.sub(" ", cmd)):
+        found.append("live")
+    return found
+
+
 SENTENCE_END = re.compile(r"(?<=[.!?])\s+|\n+")
 
 STATE_DEFAULT = {
@@ -261,18 +280,76 @@ def is_code(path):
     return not p.lower().endswith(NOT_CODE)
 
 
-SHELL_WRITE = re.compile(
-    r"(?:(?<![=-])>>?\s*|\btee\s+(?:-a\s+)?|\bsed\s+-i\b[^|;&\n]*?\s|\bopen\(\s*|\bPath\(\s*)['\"]?"
-    r"([^\s'\";|&<>()]+\.(?:[cm]?[jt]sx?|swift|kts?|java|py|go|rs|rb|vue|svelte|s?css|html|sql|graphql|prisma))\b", re.I)
+CODE_EXT = r"\.(?:[cm]?[jt]sx?|swift|kts?|java|py|go|rs|rb|vue|svelte|s?css|sql|graphql|prisma)"
+CODE_PATH = re.compile(r"^[^\s'\"`;|&<>(){}$~]+" + CODE_EXT + "$", re.I)
+QUOTED_CODE = re.compile(r"""(\w+\s*=\s*|\w+\(\s*)?['"]([^\s'"`$~]+%s)['"]""" % CODE_EXT, re.I)
+SCRIPT_WRITES = re.compile(r"""open\(\s*([^,()]+?)\s*,\s*(?:mode\s*=\s*)?['"][wax]"""
+                           r"""|(?:Path\(\s*)?([\w.'"/-]+?)\)?\.write_text\(|writeFile(?:Sync)?\(\s*([^,()]+?)\s*,""")
+HEREDOC_OF = re.compile(r"""^([^\n]*)<<-?\s*\\?['"]*(\w+)['"]*([^\n]*)\n(.*?)^\s*\2\s*$""", re.S | re.M)
+INTERPRETER = re.compile(r"\b(?:python3?|node|ruby|perl)\b")
+
+
+def script_edit(body):
+    """The code file an inline script writes. A script that reads a.ts and writes out.json has not
+    edited a.ts, so the write has to lead back to the path."""
+    for m in SCRIPT_WRITES.finditer(body):
+        target = next(g for g in m.groups() if g).strip()
+        direct = target.strip("'\"")
+        if direct != target or "/" in direct:
+            if CODE_PATH.match(direct):
+                return direct
+            continue
+        named = re.search(r"\b%s\s*=\s*['\"]([^'\"]+)['\"]" % re.escape(direct), body)
+        if named:
+            if CODE_PATH.match(named.group(1)):
+                return named.group(1)
+            continue
+        # The name is a loop variable or a function's argument: the paths are quoted elsewhere.
+        other = QUOTED_CODE.search(body)
+        if other:
+            return other.group(2)
+    return None
 
 
 def shell_edit(cmd):
     """The code file a shell command writes, or None. Agents in a working copy are told to edit this
-    way, so an edit made like that has to count as one."""
-    if re.search(r"\bopen\(|\bPath\(", cmd) and not re.search(r"write|['\"][wa]\+?['\"]", cmd):
-        cmd = re.sub(r"\b(?:open|Path)\(", " ", cmd)
-    for path in SHELL_WRITE.findall(cmd):
-        if is_code(path) and not path.startswith(("/tmp/", "/private/tmp/", "/dev/")):
+    way, so an edit made like that has to count as one. When in doubt it is not an edit."""
+    import shlex
+    found = []
+
+    def body(m):
+        if INTERPRETER.search(m.group(1)):
+            found.append(script_edit(m.group(4)))
+        return m.group(1) + m.group(3) + "\n"
+    lex = shlex.shlex(HEREDOC_OF.sub(body, cmd or ""), posix=True, punctuation_chars=";&|()<>\n")
+    lex.whitespace, lex.commenters = " \t\r", ""
+    group, groups = [], []
+    try:
+        for token in lex:
+            if token and not token.strip(";&|()\n"):
+                groups.append(group)
+                group = []
+            else:
+                group.append(token)
+    except ValueError:      # an unbalanced quote: not something to judge
+        return next((f for f in found if f), None)
+    for words in groups + [group]:
+        found += [words[i + 1] for i, w in enumerate(words[:-1]) if w in (">", ">>", ">|")]
+        plain = [w for w in words if not re.match(r"^\w+=", w)]
+        tool, rest = (os.path.basename(plain[0]), plain[1:]) if plain else ("", [])
+        if tool == "tee":
+            found += rest
+        elif tool in ("cp", "mv") and rest:
+            found.append(rest[-1])
+        elif tool in ("sed", "perl") and any(re.match(r"^-\w*i", w) for w in rest):
+            found += rest
+        elif tool == "patch" or (tool == "git" and "apply" in rest and "--check" not in rest):
+            return "(a patch)"
+        elif INTERPRETER.match(tool):
+            found += [script_edit(rest[i + 1]) for i, w in enumerate(rest[:-1]) if w in ("-c", "-e")]
+    for path in found:
+        if path and CODE_PATH.match(path) and is_code(path) and not path.startswith(
+                ("/tmp/", "/private/tmp/", "/var/folders/", "/private/var/", "/dev/")):
             return path
     return None
 
@@ -377,11 +454,11 @@ def on_prompt(p, sid):
 
     def fn(state):
         state["breaker"] = {}
-        if not notice and FABLE.search(prompt):
-            if FABLE_REFUSED.search(prompt):
-                state["fable_asked"] = False
-            elif asks_fable(prompt):
+        if not notice:      # the latest thing the user said wins
+            if re.search(r"model:\s*fable\b", prompt, re.I) or asks_fable(prompt):
                 state["fable_asked"] = True
+            elif FABLE_REFUSED.search(prompt) or OTHER_MODEL.search(prompt):
+                state["fable_asked"] = False
         run = state.get("run")
         if run and run.get("report") and run.get("turn_over") and not notice:
             run["ended"] = True
@@ -484,9 +561,11 @@ def on_post(p, sid):
         seq = tick(state)
         seen = state.setdefault("seen", [])
         if tool not in ("Bash", "Edit", "Write", "NotebookEdit", "Read", "Skill", "Agent", "EnterWorktree"):
-            # A hosting connector, a browser, a simulator or a message to another session: a look
-            # at the real thing, or somebody else who did it.
-            seen += [k for k in EVIDENCE if k not in seen]
+            # A hosting connector is a look at the real thing. A browser is, when it opens an
+            # address that is not this machine.
+            hosting = re.search(r"railway|netlify|vercel", tool or "", re.I)
+            if (hosting or ADDRESS.search(LOCAL.sub(" ", json.dumps(ti)))) and "live" not in seen:
+                seen.append("live")
             return
         if tool == "Bash":
             cmd = ti.get("command") or ""
@@ -497,7 +576,7 @@ def on_post(p, sid):
             if is_test_run(cmd):
                 state["last_test"] = {"seq": seq, "ok": True, "cmd": norm_cmd(cmd)[:300]}
             bare = HEREDOC.sub(" ", cmd)
-            seen += [k for k, done in EVIDENCE.items() if k not in seen and done.search(bare)]
+            seen += [k for k in evidence(bare) if k not in seen]
             if SHIPPED.search(cmd) and state.get("run"):
                 state["run"]["ended"] = True
             out = str(resp.get("stdout") or "")
@@ -634,7 +713,7 @@ def on_stop(p, sid, event):
         return None
     message = p.get("last_assistant_message") or ""
     reason = tests_pass_check(message, state)
-    if not reason and event == "Stop":
+    if not reason and event == "Stop" and not (state.get("run") or {}).get("report"):
         reason = shipped_check(sid, state, message)
     if not reason and event == "Stop" and state.get("run"):
         reason = weakened_check(p, sid, state, message)

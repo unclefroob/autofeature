@@ -206,7 +206,8 @@ Emit before dispatching:
 **Next:** offered after the report (e.g. a `/autofeature` run to converge on the tokens)
 ```
 
-The **Model** line always starts with a model name (`sonnet` or `opus`, or `fable` when the user
+The **Writes** line starts with the word `none` when nothing will be changed, otherwise it names what is
+written. The **Model** line always starts with a model name (`sonnet` or `opus`, or `fable` when the user
 asked for it), then the reason. The **Route** line names the command, agent or methodology file the
 way the Step 3 table writes it (`adapted/feature-investigate.md`, not "investigate first"), so the
 reader can open it.
@@ -244,6 +245,7 @@ never stop for confirmation — the survey is cheaper than the question.
   only if `.autofeature/` already exists there; don't create the directory in someone's app repo for a
   question.
 
-**After a report**, offer the suggested next steps with `AskUserQuestion` (each option a
+**After a report**, `orchestrator/decisions.md` section 3 decides. A question that has been answered stops there,
+with at most one line saying how to have it fixed. Otherwise offer the suggested next steps with `AskUserQuestion` (each option a
 ready-to-run prompt, plus "Nothing for now"). Picking one re-enters this router with that prompt, so
 it's triaged like any other request.

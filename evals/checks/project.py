@@ -96,7 +96,10 @@ def test_detect():
     check("listed siblings are used, not the ones sharing a name", names == ["storefront", "billing-thing"], str(names))
     check("a listed sibling is found in the owner's repo folder", i["siblings"][1]["path"] == far)
     check("a listed sibling that is not here is said", "gone-away" in i["siblings_note"], i["siblings_note"])
-    check("pr-base is ignored when origin has no such branch", i["base"] == "main", i["base"])
+    check("pr-base is not used when origin has no such branch, and that is said",
+          i["base"] == "main" or i["base"] is None, i["base"])
+    git(d, "update-ref", "refs/remotes/origin/main", "HEAD")
+    check("a missing pr-base is named", "names develop" in info(d)["base_why"], info(d)["base_why"])
     git(d, "update-ref", "refs/remotes/origin/develop", "HEAD")
     check("pr-base is used when origin has it", info(d)["base"] == "develop")
     put(os.path.join(d, ".autofeature", "project.md"), "ios-scheme: a'; touch %s/pwned; '\nios-device: b\n" % TMP)

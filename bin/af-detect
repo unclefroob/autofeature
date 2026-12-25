@@ -255,11 +255,12 @@ def detect_base(d, online, project=None):
     named = (project or {}).get("pr-base")
     if named and on_origin(named):
         return named, "the repo's project file says so"
+    lost = "; the project file names %s, which origin does not have here (try --online)" % named if named else ""
     if on_origin("staging"):
         notes = read_text(os.path.join(d, "CLAUDE.md")) + "\n" + read_text(os.path.join(d, ".autofeature", "patterns.md"))
         for line in notes.splitlines():
             if re.search(r"staging", line, re.I) and re.search(r"pull request|\bPRs?\b", line, re.I):
-                return "staging", "the repo's notes send pull requests to staging"
+                return "staging", "the repo's notes send pull requests to staging" + lost
     if online:
         try:
             r = subprocess.run(("gh", "pr", "list", "--state", "merged", "--limit", "10", "--json", "baseRefName"),
@@ -270,12 +271,12 @@ def detect_base(d, online, project=None):
         if bases:
             common = max(set(bases), key=bases.count)
             if on_origin(common):
-                return common, "most of the last %d merged pull requests went there" % len(bases)
+                return common, "most of the last %d merged pull requests went there" % len(bases) + lost
     if default:
         why = "origin's default branch"
         if on_origin("staging"):
             why += "; origin/staging also exists, but nothing in the repo's notes says pull requests go there"
-        return default, why
+        return default, why + lost
     local = next((b for b in ("main", "master") if git(d, "rev-parse", "--verify", "--quiet", "refs/heads/" + b) is not None), None)
     if local:
         return local, "no origin branch found, this is the local one"

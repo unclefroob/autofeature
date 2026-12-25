@@ -65,9 +65,9 @@ One yes covers every step it named. Do not ask again between them.
    own. Until it reports, the upload is "asked for", not "done".
 5. **Cards.** Move the ticket where `cards:` says, using the Trello tools as
    `${CLAUDE_PLUGIN_ROOT}/orchestrator/trello-scope.md` Step 10 describes.
-6. **Write it down.** If the project file had no `## Release` lines, write them from what was done. The
-   branch is merged by now, so put the lines in the report and add them with the next change to this
-   repo.
+6. **Correct the record.** When a `## Release` line turned out wrong or was missing, the branch is already
+   merged. Put the corrected line on a small branch of its own, open the pull request, and name it under
+   "Left for you".
 
 **If a step fails, stop there.** Say what is done, what is not, and how to go back. Do not carry on
 to the next repo, and do not retry a deploy blind.

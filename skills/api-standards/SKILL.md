@@ -27,8 +27,8 @@ allowed-tools:
 
 This command has been **superseded by `/autofeature:backend-api-skills`**, which does what this did and also creates new backend code to the same standard, on any detected stack rather than only Node + Express + Mongoose.
 
-**`--steps`.** If the arguments are exactly `--steps`, print this command's step headings, one per
-line, and stop. Read nothing else and run nothing.
+**`--steps`.** If the arguments are exactly `--steps`, print the one heading this command has, "What to
+do", and stop. Read nothing else and run nothing.
 
 ## What to do
 

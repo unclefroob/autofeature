@@ -15,7 +15,8 @@ Everything here happens in the working copy from Step 6. The user's checkout is 
    "Write-back protocol" in `feature-patterns-audit.md`. **Additions only** — changing an
    existing Canonical entry is flagged `⚖` in the PR body instead, never edited
    Then the project file: add what this run learned about the repo, per "Who writes the project file"
-   in `${CLAUDE_PLUGIN_ROOT}/orchestrator/project-file.md`. Nothing private goes in it
+   in `${CLAUDE_PLUGIN_ROOT}/orchestrator/project-file.md`. Nothing private goes in it. When it has no
+   `## Release` lines, work them out now (Step 10.7a says where to look) and add the ones that are certain
 5. Bisectable commits (one logical change per commit)
 6. Push
 7. Create PR via `gh pr create`
@@ -39,6 +40,7 @@ gh pr checks "$PR" 2>&1 | head -20
 ```
 
 - **No checks reported** (the output says there are no checks): say "no pull request checks on [repo]" in the run notes and go straight to step 3. Do not wait.
+- **The project file says `checks: none`:** do not wait, and a failing check stops nothing. Name it in the notes and go to step 3. The tests run on this machine are the evidence.
 - **Checks exist:** wait for them with `af-wait` and the pull-request-check deadline in `orchestrator/run-limits.md` section 2 (15 minutes). That is longer than a shell call may run in the foreground, so run this call with `run_in_background: true` and act when its finished notice arrives. Do not poll it. Set the variable again inside the same Bash call, since a variable from an earlier call is gone.
 
 ```bash
