@@ -14,9 +14,10 @@ file in the working copy, case by case and field by field, and sorts every field
   stamp    a version or build hash the recording carries (readingsVersion, gitSha)
   other    anything else: a code, a flag, a key, a field that appeared or went that is not text
 
-New cases (an award added to the corpus) and cases gone are counted, not compared. Lists are compared
-by position, so one item put into a list moves every item after it. That is fine for priced answers,
-whose lists are short; a whole-account statement (fixtures/statement) reads better by eye.
+New cases (an award added to the corpus) and cases gone are counted, not compared. A list of named
+records (each item carrying a unique ruleKey, policyKey, key, ref or id, with its award where it has one)
+is compared item by item by that name, so a rule or policy put into a whole-account statement moves only
+itself: it is "appeared". Any other list is compared by position.
 
 Why: re-recording the answers of awards already in production is how a change to what they pay gets
 written into the baseline that is meant to catch it. A new award's shared work moves a lot of wording
@@ -41,7 +42,8 @@ TEXT = re.compile(r"(notes?|message|reason|why|label|text|words|said|explanation
 # A field with one of these names is money whether it moved, appeared or went.
 MONEY = re.compile(r"(amount|rate|total|pay|cost|wage|price|allowance|loading|dollars|cents)[A-Za-z]*$", re.I)
 # Numbers that name something rather than measure it.
-NAMES = re.compile(r"^(clause|clauses|id|key|code|level|levels|classificationLevels|rank|index|row|ruleKey|adjustmentId)$", re.I)
+# rows_opened and its kin count the rule rows a load wrote (rule_load), not anything paid.
+NAMES = re.compile(r"^(clause|clauses|id|key|code|level|levels|classificationLevels|rank|index|row|ruleKey|adjustmentId|rows_opened|rows_closed|rows_unchanged)$", re.I)
 NUMBER = re.compile(r"^-?\d+(\.\d+)?$")
 
 
@@ -64,13 +66,43 @@ def parse(text, where):
     return data
 
 
+# The fields that name an item of a list, in the order they are tried: a list whose items each carry one
+# (with the award, where they carry that too) is compared item by item by that name.
+# Never a name or other wording: an item whose name was reworded is the same item, and must not read as one
+# gone and another come (with every figure on it "moved").
+ITEM_KEYS = ("ruleKey", "policyKey", "key", "ref", "id", "code")
+
+
+def item_names(items):
+    """Each item's name, where every item of the list is a record carrying one of the fields, or the list is
+    of distinct strings (a list of award codes), named by themselves; else None."""
+    if items and all(isinstance(v, str) for v in items) and len(set(items)) == len(items):
+        return ["=" + v for v in items]
+    if not items or not all(isinstance(v, dict) for v in items):
+        return None
+    for field in ITEM_KEYS:
+        if not all(field in v and isinstance(v[field], (str, int)) for v in items):
+            continue
+        names = ["%s=%s%s" % (field, v[field], ("@" + str(v["award"])) if "award" in v else "") for v in items]
+        # A name a few items share (a rule listed once per choice) is told apart by its place among them.
+        seen = collections.Counter()
+        for i, n in enumerate(names):
+            seen[n] += 1
+            if seen[n] > 1:
+                names[i] = "%s#%d" % (n, seen[n])
+        return names
+    return None
+
+
 def flat(o, p=""):
     if isinstance(o, dict):
         for k, v in o.items():
             yield from flat(v, "%s.%s" % (p, k) if p else k)
     elif isinstance(o, list):
+        # By name where the items are named records, so one item put into the list does not move every one after it.
+        names = item_names(o)
         for i, v in enumerate(o):
-            yield from flat(v, "%s[%d]" % (p, i))
+            yield from flat(v, "%s[%s]" % (p, names[i] if names else i))
     else:
         yield p, o
 
@@ -83,7 +115,7 @@ def number(v):
 
 
 def kind(path, a, b, missing):
-    last = re.sub(r"\[\d+\]$", "", path.rsplit(".", 1)[-1])
+    last = re.sub(r"\[[^\]]*\]$", "", path.rsplit(".", 1)[-1])
     if STAMP.search(last):
         return "stamp"
     if TEXT.search(last):
@@ -146,7 +178,7 @@ def main():
                 if a.get(path) == b.get(path) and (path in a) == (path in b):
                     continue
                 c = kind(path, a.get(path), b.get(path), (path in a) != (path in b))
-                g = re.sub(r"\[\d+\]", "[]", path)
+                g = re.sub(r"\[[^\]]*\]", "[]", path)
                 fields[(c, g)] += 1
                 if len(examples[(c, g)]) < show:
                     examples[(c, g)].append((k, a.get(path, "(absent)"), b.get(path, "(absent)")))
