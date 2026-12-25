@@ -103,7 +103,12 @@ WITH base AS (
          jsonb_build_object('hours_from', hours_from, 'hours_from_exclusive', hours_from_exclusive,
                              'hours_to', hours_to, 'paid_rest_breaks', paid_rest_breaks,
                              'rest_minutes', rest_minutes, 'unpaid_meal_breaks', unpaid_meal_breaks,
-                             'meal_minutes_min', meal_minutes_min, 'meal_minutes_max', meal_minutes_max)
+                             'meal_minutes_min', meal_minutes_min, 'meal_minutes_max', meal_minutes_max,
+                             -- Who the band is for. Read through to_jsonb so a database from before these
+                             -- columns existed still answers (null). Without them two bands starting at the
+                             -- same hours for different employment types read as a contradiction.
+                             'applies_to', to_jsonb(rule_break_entitlement)->'applies_to',
+                             'pay_stream', to_jsonb(rule_break_entitlement)->'pay_stream')
     FROM rule_break_entitlement
    WHERE instrument_id = :'award'
 ),

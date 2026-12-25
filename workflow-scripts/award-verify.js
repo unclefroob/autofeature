@@ -293,6 +293,9 @@ const SCHEMAS = {
       'earns THIS band, so the next one must start above 5), paid_rest_breaks (how many), ' +
       'rest_minutes (each, not the total), unpaid_meal_breaks (how many), ' +
       'meal_minutes_min / meal_minutes_max (the range the clause permits, null where it states none). ' +
+      'applies_to (array of full_time|part_time|casual the band is for, null where the clause gives it to ' +
+      'everyone), pay_stream (the named group of employees the band is for where the award has separate ' +
+      'streams, such as exhibition employees, null where it is for every stream). ' +
       'Enumerate one instance per band the clause states, including any band that earns NOTHING — ' +
       'a short shift with no entitlement is a row, not an absence.',
     schema: {
@@ -306,6 +309,8 @@ const SCHEMAS = {
         unpaidMealBreaks: { type: 'integer' },
         mealMinutesMin: { type: ['integer', 'null'] },
         mealMinutesMax: { type: ['integer', 'null'] },
+        appliesTo: { type: ['array', 'null'], items: { type: 'string' } },
+        payStream: { type: ['string', 'null'] },
         reasoning: { type: 'string' },
       },
     },
@@ -437,7 +442,7 @@ const FIELD_MAP = {
   rule_break_entitlement: [['hoursFrom', 'hours_from'], ['hoursFromExclusive', 'hours_from_exclusive'],
     ['hoursTo', 'hours_to'], ['paidRestBreaks', 'paid_rest_breaks'], ['restMinutes', 'rest_minutes'],
     ['unpaidMealBreaks', 'unpaid_meal_breaks'], ['mealMinutesMin', 'meal_minutes_min'],
-    ['mealMinutesMax', 'meal_minutes_max']],
+    ['mealMinutesMax', 'meal_minutes_max'], ['appliesTo', 'applies_to'], ['payStream', 'pay_stream']],
 }
 
 // How many of a candidate's fields disagree with the shipped row. Matching on field agreement
