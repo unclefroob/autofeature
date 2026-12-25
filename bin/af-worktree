@@ -46,6 +46,9 @@ import subprocess
 import sys
 
 PAPERS = (".autofeature/designs", ".autofeature/checkpoints", ".autofeature/tests", ".autofeature/coordination.md")
+# Where a run has got to is scratch: useful to the run, noise in a commit. The brief and the test
+# manifest are not in this list, because some repos commit them.
+SCRATCH = ("/.autofeature/checkpoints/", "/.autofeature/coordination.md")
 LINKS_RECORD = "af-worktree-links"      # inside the working copy's own git folder, so git never sees it
 
 
@@ -276,6 +279,12 @@ def add_exclude(common, line):
         pass
 
 
+def keep_scratch_out(repo, common):
+    for line in SCRATCH:
+        if git(repo, "check-ignore", "-q", "--", line.strip("/") + ("/x" if line.endswith("/") else ""))[0] == 1:
+            add_exclude(common, line)
+
+
 def make_link(repo, common, wt, rel, files, dirs):
     """Returns None when the link is in place, else the reason it was not made."""
     src, dest = os.path.join(repo, rel), os.path.join(wt, rel)
@@ -384,6 +393,7 @@ def cmd_new(opts, pos):
     base = opts["base"] or detect_base(repo)
     git(repo, "worktree", "prune")                      # forget working copies whose folder was deleted
     known = worktrees(repo)
+    keep_scratch_out(repo, common)
 
     same_branch = [w for w in known if w["branch"] == branch]
     if same_branch:

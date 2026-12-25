@@ -1,10 +1,18 @@
 #!/bin/sh
-# Runs every script check in this folder and prints each one's last line. Exit 1 if any failed.
+# Runs every script check in this folder, side by side, and prints each one's last line.
+# Exit 1 if any failed.
 here=$(cd "$(dirname "$0")" && pwd)
+out=$(mktemp -d)
+trap 'rm -r "$out"' EXIT
+for f in "$here"/*.py; do
+  n=$(basename "$f")
+  (python3 "$f" > "$out/$n" 2>&1; echo $? > "$out/$n.code") &
+done
+wait
 failed=0
 for f in "$here"/*.py; do
-  out=$(python3 "$f" 2>&1); code=$?
-  printf '%-22s %s\n' "$(basename "$f")" "$(printf '%s\n' "$out" | tail -1)"
-  [ $code -eq 0 ] || { failed=1; printf '%s\n' "$out" | grep '^FAIL' | sed 's/^/    /'; }
+  n=$(basename "$f")
+  printf '%-22s %s\n' "$n" "$(tail -1 "$out/$n")"
+  [ "$(cat "$out/$n.code")" = 0 ] || { failed=1; grep '^FAIL' "$out/$n" | sed 's/^/    /'; }
 done
 exit $failed
