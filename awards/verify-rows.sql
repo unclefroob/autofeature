@@ -80,14 +80,21 @@ WITH base AS (
          -- Without it that row's per_week reads as the unit the allowance is PAID in, which two
          -- readers and a reviewer called a defect on 23 December 2026 after clearing it the day before.
          jsonb_build_object('trigger', trigger, 'unit', unit, 'all_purpose', all_purpose,
-                            'informational', informational)
+                            'informational', informational,
+                            'other_columns', jsonb_strip_nulls(to_jsonb(rule_allowance) - ARRAY['id','instrument_id','clauses','clause_text','operative_from','operative_to','note','notes','created_at','updated_at','load_id','description','label','rule_key','key','source_note','clause_group_id']
+                              - ARRAY['trigger','unit','all_purpose','informational']))
     FROM rule_allowance
    WHERE instrument_id = :'award'
 
   UNION ALL
   SELECT 'rule_roster', clauses, clause_text, operative_to,
          jsonb_build_object('kind', kind, 'value', value, 'value_secondary', value_secondary,
-                             'window_days', window_days, 'overtime_consequence', overtime_consequence)
+                             'window_days', window_days, 'overtime_consequence', overtime_consequence,
+                             -- Who the rule is for (employment type, a named group of employees, a pay
+                             -- stream) and anything else set on the row: a reviewer who cannot see that
+                             -- a row is for club managers only calls it a rule for everyone.
+                             'other_columns', jsonb_strip_nulls(to_jsonb(rule_roster) - ARRAY['id','instrument_id','clauses','clause_text','operative_from','operative_to','note','notes','created_at','updated_at','load_id','description','label','rule_key','key','source_note','clause_group_id']
+                               - ARRAY['kind','value','value_secondary','window_days','overtime_consequence']))
     FROM rule_roster
    WHERE instrument_id = :'award'
 
@@ -97,7 +104,9 @@ WITH base AS (
                              'worker_type', worker_type, 'accrual_method', accrual_method,
                              'weeks_per_year', weeks_per_year, 'days_per_occasion', days_per_occasion,
                              'hours_per_occasion', hours_per_occasion, 'excessive_weeks', excessive_weeks,
-                             'cumulative', cumulative)
+                             'cumulative', cumulative,
+                             'other_columns', jsonb_strip_nulls(to_jsonb(rule_leave) - ARRAY['id','instrument_id','clauses','clause_text','operative_from','operative_to','note','notes','created_at','updated_at','load_id','description','label','rule_key','key','source_note','clause_group_id']
+                               - ARRAY['source','paid','applies_to','worker_type','accrual_method','weeks_per_year','days_per_occasion','hours_per_occasion','excessive_weeks','cumulative']))
     FROM rule_leave
    WHERE instrument_id = :'award'
 
