@@ -79,6 +79,7 @@ const ROSTER_KINDS = [
   'elective_meal_break','no_shiftwork','remote_catering_cycle_hours',
   'max_shift_parts','sleepover_adjacent_work',
   'sunday_minimum',
+  'saturday_overtime_minimum',
 ]
 
 // What each later kind's `value` holds. The first 24 kinds are named after what they measure; these
@@ -114,6 +115,7 @@ const ROSTER_KIND_NOTES = {
   max_shift_parts: "a day's work broken into parts (a broken or split shift); value = the most parts a day may be broken into, value_secondary = the fewest hours the parts must add up to without meal breaks",
   sleepover_adjacent_work: "work immediately before and after a sleepover; value = the most hours of work either side of it, value_secondary = the continuous hours a sleepover must be",
   sunday_minimum: "a minimum payment for work on a Sunday; value = the fewest hours paid",
+  saturday_overtime_minimum: "a minimum payment for overtime worked on a Saturday; value = the fewest hours paid",
 }
 
 // rule_break_placement.kind, from the CHECK in db/schema.sql. MA000119 cl 16 added the last six.
@@ -274,13 +276,15 @@ const SCHEMAS = {
       'no_break_in_first_hour/last_hour and max_hours_before_meal are HOURS, no_combined_breaks is MINUTES ' +
       'of contiguity, rest_breaks_split has no meaningful value beyond a placeholder), ' +
       'pay_stream (the named group of employees the rule is for where the award has separate streams, ' +
-      'such as exhibition employees; null where it is for every stream)',
+      'such as exhibition employees; null where it is for every stream), ' +
+      'break_kind (rest or meal where the clause limits the rule to that kind of break; null where it covers every break)',
     schema: {
       type: 'object', required: ['kind', 'value', 'reasoning'],
       properties: {
         kind: { type: 'string', enum: BREAK_PLACEMENT_KINDS },
         value: { type: 'number' },
         payStream: { type: ['string', 'null'] },
+        breakKind: { type: ['string', 'null'] },
         reasoning: { type: 'string' },
       },
     },
@@ -441,7 +445,7 @@ const FIELD_MAP = {
     ['workerType', 'worker_type'], ['accrualMethod', 'accrual_method'], ['weeksPerYear', 'weeks_per_year'],
     ['daysPerOccasion', 'days_per_occasion'], ['hoursPerOccasion', 'hours_per_occasion'],
     ['excessiveWeeks', 'excessive_weeks'], ['cumulative', 'cumulative']],
-  rule_break_placement: [['kind', 'kind'], ['value', 'value'], ['payStream', 'pay_stream']],
+  rule_break_placement: [['kind', 'kind'], ['value', 'value'], ['payStream', 'pay_stream'], ['breakKind', 'break_kind']],
   rule_break_entitlement: [['hoursFrom', 'hours_from'], ['hoursFromExclusive', 'hours_from_exclusive'],
     ['hoursTo', 'hours_to'], ['paidRestBreaks', 'paid_rest_breaks'], ['restMinutes', 'rest_minutes'],
     ['unpaidMealBreaks', 'unpaid_meal_breaks'], ['mealMinutesMin', 'meal_minutes_min'],

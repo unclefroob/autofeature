@@ -37,7 +37,12 @@ WITH base AS (
            -- which shifts a rate applies to and carries no rate. Without this field a reader derives
            -- whole_shift = true for it and the shipped false reads as a defect: three of MA000004's
            -- four findings on 22 December 2026 were this.
-           'qualifying_window', qualifying_window
+           'qualifying_window', qualifying_window,
+           -- Every other column that is set on the row (who it is for, which published row it reads,
+           -- rounding, a named clause for the pay line). Newer awards add such columns faster than
+           -- this file names them; a reviewer who cannot see one calls a correct row a defect.
+           'other_columns', jsonb_strip_nulls(to_jsonb(rule_condition) - ARRAY['id','instrument_id','clauses','clause_text','operative_from','operative_to','note','notes','created_at','updated_at','load_id','description','label','rule_key','key','source_note','clause_group_id']
+             - ARRAY['hour_type','days_of_week','time_from','time_to','public_holiday','ot_hours_from','ot_hours_to','priority','worker_type','whole_shift','qualifying_window'])
          ) AS predicate
     FROM rule_condition
    WHERE instrument_id = :'award'
@@ -45,14 +50,18 @@ WITH base AS (
   UNION ALL
   SELECT 'rule_span', clauses, clause_text, operative_to,
          jsonb_build_object('day_of_week', day_of_week, 'worker_type', worker_type,
-                             'time_from', time_from, 'time_to', time_to)
+                             'time_from', time_from, 'time_to', time_to,
+                             'other_columns', jsonb_strip_nulls(to_jsonb(rule_span) - ARRAY['id','instrument_id','clauses','clause_text','operative_from','operative_to','note','notes','created_at','updated_at','load_id','description','label','rule_key','key','source_note','clause_group_id']
+                               - ARRAY['day_of_week','worker_type','time_from','time_to']))
     FROM rule_span
    WHERE instrument_id = :'award'
 
   UNION ALL
   SELECT 'rule_overtime_threshold', clauses, clause_text, operative_to,
          jsonb_build_object('employment_type', employment_type, 'daily_hours', daily_hours,
-                             'long_day_hours', long_day_hours, 'weekly_hours', weekly_hours)
+                             'long_day_hours', long_day_hours, 'weekly_hours', weekly_hours,
+                             'other_columns', jsonb_strip_nulls(to_jsonb(rule_overtime_threshold) - ARRAY['id','instrument_id','clauses','clause_text','operative_from','operative_to','note','notes','created_at','updated_at','load_id','description','label','rule_key','key','source_note','clause_group_id']
+                               - ARRAY['employment_type','daily_hours','long_day_hours','weekly_hours']))
     FROM rule_overtime_threshold
    WHERE instrument_id = :'award'
 
@@ -97,7 +106,10 @@ WITH base AS (
          -- pay_stream: who the placement rule is for where an award has separate streams. Read
          -- through to_jsonb so a database from before the column still answers (null).
          jsonb_build_object('kind', kind, 'value', value,
-                            'pay_stream', to_jsonb(rule_break_placement)->'pay_stream')
+                            'pay_stream', to_jsonb(rule_break_placement)->'pay_stream',
+                            -- break_kind: the kind of break the rule tests where the clause names one
+                            -- (rest or meal); null where it tests every break.
+                            'break_kind', to_jsonb(rule_break_placement)->'break_kind')
     FROM rule_break_placement
    WHERE instrument_id = :'award'
 
