@@ -81,6 +81,7 @@ const ROSTER_KINDS = [
   'sunday_minimum',
   'saturday_overtime_minimum',
   'consecutive_days_off_occasions',
+  'sunday_off_per_cycle','roster_notice_in_advance',
 ]
 
 // What each later kind's `value` holds. The first 24 kinds are named after what they measure; these
@@ -118,6 +119,8 @@ const ROSTER_KIND_NOTES = {
   sunday_minimum: "a minimum payment for work on a Sunday; value = the fewest hours paid",
   saturday_overtime_minimum: "a minimum payment for overtime worked on a Saturday; value = the fewest hours paid",
   consecutive_days_off_occasions: "a run of consecutive days off that must happen a number of times in a period; value = the days in each run, value_secondary = how many occasions, window_days = the period in days",
+  sunday_off_per_cycle: "Sundays that must be free of ordinary hours in a period; value = how many Sundays off, window_days = the period in days",
+  roster_notice_in_advance: "how far ahead a written roster must be given; value = the days in advance",
 }
 
 // rule_break_placement.kind, from the CHECK in db/schema.sql. MA000119 cl 16 added the last six.
@@ -125,7 +128,7 @@ const BREAK_PLACEMENT_KINDS = [
   'no_break_in_first_hour','no_break_in_last_hour','no_combined_breaks','max_hours_before_meal',
   'rest_breaks_split','unpaid_meal_break_not_before','meal_break_within_first_hours',
   'paid_meal_break_not_before','paid_meal_break_within','rest_break_after_meal_run',
-  'rest_break_after_overtime',
+  'rest_break_after_overtime','rest_break_in_longer_period',
 ]
 
 // rule_allowance.unit, from rule_allowance_unit_check_v2. per_day came with MA000119 cl 21.4(a).
@@ -273,7 +276,8 @@ const SCHEMAS = {
       'paid_meal_break_not_before = a paid meal break may not start before N hours, ' +
       'paid_meal_break_within = a paid meal break is taken within the first N hours, ' +
       'rest_break_after_meal_run = a stretch of more than N hours after the meal break earns a rest break, ' +
-      'rest_break_after_overtime = more than N hours of overtime past the rostered finish earns a rest break), ' +
+      'rest_break_after_overtime = more than N hours of overtime past the rostered finish earns a rest break, ' +
+      'rest_break_in_longer_period = a single rest break must fall in the longer of the two work periods either side of the meal break; no meaningful value), ' +
       'value (hours or minutes — read which the clause states; ' +
       'no_break_in_first_hour/last_hour and max_hours_before_meal are HOURS, no_combined_breaks is MINUTES ' +
       'of contiguity, rest_breaks_split has no meaningful value beyond a placeholder), ' +
