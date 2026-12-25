@@ -80,6 +80,7 @@ const ROSTER_KINDS = [
   'max_shift_parts','sleepover_adjacent_work',
   'sunday_minimum',
   'saturday_overtime_minimum',
+  'consecutive_days_off_occasions',
 ]
 
 // What each later kind's `value` holds. The first 24 kinds are named after what they measure; these
@@ -116,6 +117,7 @@ const ROSTER_KIND_NOTES = {
   sleepover_adjacent_work: "work immediately before and after a sleepover; value = the most hours of work either side of it, value_secondary = the continuous hours a sleepover must be",
   sunday_minimum: "a minimum payment for work on a Sunday; value = the fewest hours paid",
   saturday_overtime_minimum: "a minimum payment for overtime worked on a Saturday; value = the fewest hours paid",
+  consecutive_days_off_occasions: "a run of consecutive days off that must happen a number of times in a period; value = the days in each run, value_secondary = how many occasions, window_days = the period in days",
 }
 
 // rule_break_placement.kind, from the CHECK in db/schema.sql. MA000119 cl 16 added the last six.
