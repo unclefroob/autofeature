@@ -77,6 +77,7 @@ const ROSTER_KINDS = [
   'pattern_change_record',
   // 24 December 2026: Hospitality cl 16.3, 18.3 and 15.3.
   'elective_meal_break','no_shiftwork','remote_catering_cycle_hours',
+  'max_shift_parts','sleepover_adjacent_work',
 ]
 
 // What each later kind's `value` holds. The first 24 kinds are named after what they measure; these
@@ -109,6 +110,8 @@ const ROSTER_KIND_NOTES = {
   elective_meal_break: "a meal break the employee may elect by a written request; value = the shift hours past which it may be asked for, value_secondary = the shift hours up to which",
   no_shiftwork: "a class of employee must not be required to work shiftwork; value is 0",
   remote_catering_cycle_hours: "the most ordinary hours in one week of a remote catering cycle, or its average; value = hours",
+  max_shift_parts: "a day's work broken into parts (a broken or split shift); value = the most parts a day may be broken into, value_secondary = the fewest hours the parts must add up to without meal breaks",
+  sleepover_adjacent_work: "work immediately before and after a sleepover; value = the most hours of work either side of it, value_secondary = the continuous hours a sleepover must be",
 }
 
 // rule_break_placement.kind, from the CHECK in db/schema.sql. MA000119 cl 16 added the last six.
