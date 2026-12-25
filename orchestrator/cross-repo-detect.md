@@ -28,8 +28,8 @@ The plugin's detection script does this. Do not work it out by hand.
 af-detect --field siblings
 ```
 
-It strips the role suffix from the repo's folder name (one at a time, so `foo-mobile-ios` also
-finds `foo-api`), lists the folders beside it that share the stem and are git repos, leaves out
+When the project file has a `siblings:` line, those are the siblings and nothing is guessed. Otherwise it strips the role suffix from the repo's folder name (one at a time, so `foo-mobile-ios` also
+finds `foo-api`), lists the folders beside it (and in the user's repo folders, from the Repos folder setting or the owner file) that share the stem and are git repos, leaves out
 the current repo, and prints one line each: name, stack, path, current branch, and whether it has
 uncommitted changes. When nothing shares the stem it says so, and there are no siblings to
 coordinate.

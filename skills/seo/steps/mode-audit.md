@@ -70,15 +70,19 @@ After the audit report is shown, print this lead-in first:
 Found [N] SEO issues ([C] critical, [H] high, [M] medium).
 ```
 
-Then ask with `AskUserQuestion`, not a typed menu: a typed menu ends the turn and hands the run to the session's model. One question, four choices:
+First settle what happens next by `${CLAUDE_PLUGIN_ROOT}/orchestrator/decisions.md` section 3. A request
+that asked for a report only, or that was a question, stops at the report. A request that said to fix,
+or an owner file with `after-audit: fix`, goes straight to **Fix everything found** without asking.
 
-- **Fix critical + high now** (recommended if C > 0): fix every critical and high issue.
+Otherwise ask with `AskUserQuestion`, not a typed menu: a typed menu ends the turn and hands the run to the session's model. One question, four choices:
+
+- **Fix everything found** (recommended): every issue the code can fix.
 - **Fix one issue**: pick from the numbered list.
 - **Create a Trello card**: file this work as a card.
 - **Audit only**: no changes.
 
-**If "Fix critical + high now" selected:**
-Set `FIX_REQUEST = "Fix all critical and high SEO issues found in audit at [SEO_AUDIT_PATH]"` and proceed to Fix Mode (Step 4).
+**If everything is to be fixed:**
+Set `FIX_REQUEST = "Fix every SEO issue found in the audit at [SEO_AUDIT_PATH]"` and proceed to Fix Mode (Step 4).
 
 **If "Fix one issue" selected:**
 Show numbered list of critical + high findings. User selects one or more. Set `FIX_REQUEST = [selected issues]` and proceed to Step 4.

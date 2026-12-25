@@ -16,6 +16,8 @@ Any `confidence: high` finding is a hard stop here, in checkpoint mode and in
 automated mode alike: fix the row and re-run scoped to that clause, or record
 the override and the reasoning for it in the state file — an override is a
 judgement call and belongs beside the others from Step 4, not made silently.
+In `mode:unattended` do exactly that without waiting: fix the row or record the
+override with its clause, re-run scoped, and list it in the review pack.
 
 **Before changing a row on a finding, look for a customer choice on the same
 clause** (`src/rules/readings/`). A row that holds the starting answer to an open

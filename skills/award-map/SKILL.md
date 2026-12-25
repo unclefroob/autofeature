@@ -27,7 +27,7 @@ allowed-tools:
   - PushNotification
 ---
 
-**Models.** Every agent this command spawns names its model and passes `run_in_background: false`, per `${CLAUDE_PLUGIN_ROOT}/orchestrator/model-tiers.md`. Fable is used only when the request says `model: fable`. If your environment says you are running on a Fable model, say once: "This session is on Fable, so the orchestration follows Fable after this turn. Agents stay on Sonnet and Opus." Then carry on.
+**Models.** Every agent this command spawns names its model and passes `run_in_background: false`, per `${CLAUDE_PLUGIN_ROOT}/orchestrator/model-tiers.md`. Fable is used only when the user asks for it (`model: fable`, plain words such as "use fable", or `agents-model: fable` in their owner file). If your environment says you are running on a Fable model, say once: "This session is on Fable, so the orchestration follows Fable after this turn. Agents stay on Sonnet and Opus." Then carry on.
 
 # AutoFeature — Award Mapping
 
@@ -140,7 +140,7 @@ never paste a placeholder into a shell command.
 
 | Setting | Value | Fallback when unset |
 |---------|-------|---------------------|
-| Default mode | `${user_config.default_mode}` | `checkpoint` |
+| Default mode | `${user_config.default_mode}` | the owner file's `mode:`, else `checkpoint` |
 
 ## Args
 
@@ -152,6 +152,21 @@ never paste a placeholder into a shell command.
   promotion to the live database (Step 9.5). They are where judgement is
   exercised, where the mapping's claim to be trustworthy is earned, or where
   the action stops being reversible, and none of the four may be skipped.
+- `mode:unattended` — for somebody who wants one decision, at the end. Only when the user asks for it in
+  these words or their own ("no questions, I only want to decide whether to ship"). The checks at Steps 2,
+  4, 7.5 and 8 all still run in full, and nothing is waved through, but the run does not wait at them.
+  Where a step file says stop and present, do this instead:
+  1. Do the step's own checks and fix what they find.
+  2. Decide what is left by the standing rules: the award's own words over any summary, a reading that
+     could go either way becomes a customer choice with the safer default, a shared-code defect is
+     fixed when the fix keeps every mapped award's results the same, and every `needs_capability` item
+     is built.
+  3. Write each decision under `## Decided without asking` at the top of the review pack: what was open,
+     what was chosen, the clause, and what would change it.
+
+  It still stops for a failed safety check (the wrong award version, a transcription that does not
+  reconcile, an incomplete triage, a changed result for another award) and it always stops at the end,
+  before merging and before Step 9.5. Those are the one decision it leaves.
 - `resume` — pick up from the state file, see Resume.
 
 ## Pipeline

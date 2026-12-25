@@ -87,7 +87,8 @@ when it should not), so a script that always says yes fails.
 |-------|--------|
 | `checks/award.py` | `bin/af-award-failures`: a new failing name found when the count is the same, fixed only when it passed; `bin/af-award-compare`: each kind of difference found, settled only with a reason that cites a clause the award has; `bin/af-award-db`: the copy `af-award-build` chose is used, a remote address still refused, a migration the copy lacks named; `bin/af-award-au-diff`: wording passes, money and a lost case fail |
 | `checks/award-workflows.py` | the award workflow scripts run through `bin/af-award-run-file` with stand-in agents: `award-verify.js` sorts the same in both modes (internal fields apart, unresolved never cleared), `award-scenarios.js` hands the adjudicator the choices and lists a record short of its total, the triage gets the nearest award, the clause audit gets what the app does; `bin/af-award-verify-batch` split and diff. Needs node |
-| `checks/hooks.py` | `hooks/af-hook`: the spawn guard, the repeated-failure stop, the "tests pass" check, the weakened-test check, the checkpoint before a summary (and a step file read through the shell), stopping leftovers |
+| `checks/hooks.py` | `hooks/af-hook`: the spawn guard, the repeated-failure stop, the "tests pass" check, the weakened-test check, the checkpoint before a summary (and a step file read through the shell), stopping leftovers, Fable asked for in plain words, a "merged" or "live" claim with nothing behind it, when a run counts as over |
+| `checks/project.py` | the project file and owner file as `bin/af-detect` and `bin/af-context` read them (siblings, scheme and device, lessons, a folder of repos kept to two lines); `bin/af-signins` with stand-in tools: a hung one given up on, output never shown, an unknown name never run |
 | `checks/serve.py` | `bin/af-serve`: start, reuse, deadline, stop by group, the watcher after a hard kill, a reused process id left alone |
 | `checks/worktree.py` | `bin/af-worktree`: the working copy beside the repo, the user's checkout untouched, links kept out of git, the uncommitted-work stop, `--from` at exactly the commit given |
 | `checks/test-diff.py` | `bin/af-test-diff`: deleted, skipped and cut-down tests found; renames, moved lines and new tests not |
@@ -97,5 +98,5 @@ when it should not), so a script that always says yes fails.
 evals/checks/run-all
 ```
 
-prints each check's last line and exits 1 if any failed. They use a temporary state folder
+runs them side by side (about a minute), prints each check's last line and exits 1 if any failed. They use a temporary state folder
 (`AF_STATE_DIR`) and temporary repos, so they never touch real work.

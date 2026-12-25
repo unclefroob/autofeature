@@ -15,6 +15,7 @@ allowed-tools:
   - WebSearch
   - Agent
   - SendMessage
+  - ListAgents
   - Workflow
   - Skill
   - TaskCreate
@@ -23,9 +24,13 @@ allowed-tools:
   - TaskStop
   - PushNotification
   - mcp__trello__get_card
+  - mcp__trello__getCard
   - mcp__trello__get_acceptance_criteria
   - mcp__trello__get_checklist_items
   - mcp__trello__add_comment
+  - mcp__trello__addComment
+  - mcp__trello__getLists
+  - mcp__trello__moveCard
 ---
 
 # AutoFeature — End-to-End Feature Orchestrator
@@ -54,7 +59,11 @@ someone away from the screen knows the run is waiting. Then ask with `AskUserQue
 
 **Search Before Building:** Before designing any solution involving unfamiliar patterns, runtime capabilities, or infrastructure — check if the framework already has a built-in. The cost of checking is near-zero.
 
-**User Sovereignty:** Recommendations are presented, not applied. When implementation requires a decision that changes what was asked for — present it, explain why, and ask. Never act unilaterally.
+**User Sovereignty:** When implementation requires a decision that changes what was asked for, present it, explain why, and ask. Never act unilaterally on that.
+
+**Decide the rest:** `${CLAUDE_PLUGIN_ROOT}/orchestrator/decisions.md` says which questions are always the user's (merging, deploying, spending, deleting, production data) and which the run answers itself and lists as assumptions. Read it before Step 1.
+
+**Seen working, not just passing:** Tests and reading the code show that the code does what its author thought. Only the running app shows that the feature works. Nothing is called done, ready or working until it was driven (Step 8f), and anything that was not is said first in the report.
 
 **Missing Information Is a Design Task:** "We don't hold that data" is the beginning of the work, not the end of it. When a rule, check or feature cannot be built because a fact is not captured, design the capture — which existing channel carries it, under what key and type, who answers it and when. Recording the absence and moving on is the failure mode; it produces a backlog of things nobody can schedule, and it hides how close the work actually is.
 
@@ -73,8 +82,10 @@ orchestrator writes a **Model Plan** into the Feature Brief (Step 3b): base tier
 only where an escalation rule fires (cross-repo, high-risk surface, destructive data change, unclear
 design) or an agent fails twice. Spawns read `model:` and `effort:` from that plan.
 
-**Fable is used only when the request says `model: fable`**, and then only for the judgement steps
-(Plan, raised design rows, the critical review pass). Being launched from a Fable session is not
+**Fable is used only when the user asks for it**: `model: fable`, plain words such as "use fable", or
+`agents-model: fable` in their owner file. `model: fable` puts it on the judgement steps (Plan, raised
+design rows, the critical review pass). When the user names the work ("fable for everything that
+changes code"), it goes on that work. Being launched from a Fable session is not
 asking. If your environment says you are running on a Fable model, say once: "This session is on Fable, so the orchestration follows Fable after this turn. Agents stay on Sonnet and
 Opus." Then carry on.
 
@@ -101,7 +112,7 @@ variable, so write the path out in any shell command that needs it.
 Layout:
 - `${CLAUDE_PLUGIN_ROOT}/adapted/` — methodology files (interrogation, plan, investigate, review, ship, design check, devex check)
 - `${CLAUDE_PLUGIN_ROOT}/agents/` — the registered specialist agents (spawned as `autofeature:<name>`, never read into this conversation)
-- `${CLAUDE_PLUGIN_ROOT}/orchestrator/` — scope-gate, cross-repo-detect, skill-wiring
+- `${CLAUDE_PLUGIN_ROOT}/orchestrator/` — scope-gate, cross-repo-detect, skill-wiring, decisions, project-file
 - `${CLAUDE_PLUGIN_ROOT}/source/` — gstack reference (do not edit)
 
 If `${CLAUDE_PLUGIN_ROOT}/adapted/` cannot be read, stop with: `AutoFeature methodology files not found. They ship with the plugin, so reinstall it.`
@@ -122,6 +133,12 @@ af-context build 2>/dev/null || echo "(af-context did not run. Collect these fac
 
 ---
 
+**The owner file and the project file,** when they are shown above, are standing instructions: follow
+them without being told again, in the order `${CLAUDE_PLUGIN_ROOT}/orchestrator/project-file.md` gives.
+Agents do not see them, so every brief carries the lines that bear on its job under `Owner's rules:`.
+
+---
+
 ## Settings
 
 Set per user with `/plugin configure autofeature`. A value that still shows as a `${user_config...}`
@@ -130,7 +147,7 @@ never paste a placeholder into a shell command.
 
 | Setting | Value | Fallback when unset |
 |---------|-------|---------------------|
-| Default mode | `${user_config.default_mode}` | ask, as Step 1 says |
+| Default mode | `${user_config.default_mode}` | the owner file's `mode:`, else ask, as Step 1 says |
 | Repos folder | `${user_config.repos_folder}` | the folder that holds the current repo, then `~/dev` |
 
 ---
@@ -139,7 +156,8 @@ never paste a placeholder into a shell command.
 
 ```
 resume? → [trello?] → triage (non-build → routed elsewhere) → interrogate → scope-gate → product-review (pre-build) → plan → branch → cross-repo-coord →
-  implement (parallel specialists) → verify (test-runner) → review (parallel + skills) → ship → test-manifest
+  implement (parallel specialists) → verify (tests, then drive the real app) → review (parallel + skills) →
+  ship (pull request) → test-manifest → release (one question: merge, deploy, upload, card)
 ```
 
 ---
@@ -166,10 +184,11 @@ else and run nothing.
 | 5 | Technical planning. **Checkpoint** (plan approval). | `steps/05-planning.md` |
 | 6 | Create the working copy and feature branch(es) beside the repo. The user's checkout is not touched. | `steps/06-branches.md` |
 | 7 | Implementation, and the `## Limits` checkpoint block that Steps 7 to 9 count in. **Checkpoint.** | `steps/07-implementation.md` |
-| 8 | Verification gate (the Iron Law). **Checkpoint.** | `steps/08-verification.md` |
+| 8 | Verification gate (the Iron Law): the tests, then the real app driven as each kind of user until a round is clean. **Checkpoint.** | `steps/08-verification.md` |
 | 9 | Pre-ship review | `steps/09-review.md` |
 | 10 | Ship. **Pushes and opens pull requests.** | `steps/10-ship.md` |
 | 10.5 | Emit test manifest | `steps/10-5-test-manifest.md` |
+| 10.7 | Release. **Asks once, in every mode, then merges, deploys and uploads what the yes covered.** | `steps/10-7-release.md` |
 | 11 | Cleanup checkpoint | `steps/11-cleanup.md` |
 
 The files this pipeline reads at runtime (methodology, agents, orchestrator helpers) are listed in
@@ -189,7 +208,11 @@ The newest checkpoints are already under "Where things stand" above. Run the com
 ls .autofeature/checkpoints/ 2>/dev/null | sort -r | head -5
 ```
 
-If checkpoints exist from a previous autofeature run on this branch, show them:
+A checkpoint marked `finished` (it says `Status: SHIPPED`, or its next step is `done`) is not one to
+resume. Leave those out. If none is left, go straight on without asking.
+
+If the request plainly starts something new, start fresh and say in one line which unfinished run is
+still there. If it says to carry on, resume the newest one. Only when it could be either, show them:
 > Found previous autofeature checkpoint(s) for this branch:
 > - [timestamp] [title] ([status])
 >
@@ -210,31 +233,35 @@ If resuming: read `.autofeature/checkpoints/[latest].md`, reconstruct context, a
 
 ## Final Output
 
+The user reads the top four lines and may stop there, so those carry what they would otherwise ask.
+Write it in their words: no step numbers, no bare pull request numbers (say what it is, with the link),
+no names of internal agents or files above the details line.
+
 ```
-=== AutoFeature Complete ===
-Feature:  [feature name]
-Scope:    [micro | single-layer | cross-stack | cross-repo]
-Branch:   feature/[slug]
-Working copy: [path] (kept until the pull request is merged; Step 11)
-PR(s):    [URL list]
+[READY | NOT READY]: [the feature, in one plain sentence. For NOT READY, what is in the way]
+Where it is:   built [yes] · merged [to main | no] · deployed [dev, seen live 14:02 | no] · store [uploaded, build 41 | no | n/a]
+Not tested:    [each thing nobody has seen working, and why. "Nothing" only when that is true]
+Left for you:  [numbered, only what needs them: a sign-in, an approval, a device, a decision. Or "Nothing"]
 
-Specialists used:
-  - express-mongo-architect: [yes/no]
-  - react-architect:         [yes/no]
-  - react-native-architect:  [yes/no]
-  - swift-architect:         [yes/no]
-  - kotlin-compose-architect: [yes/no]
-  - mongo-data-modeler:      [yes/no]
-  - api-contract-broker:     [yes/no]
-  - test-runner:             [yes — N runs]
+Assumed:       [each choice the run made that they might have made differently. Or "Nothing"]
+Seen working:  [as which user, on which platform, in which build. How many rounds until one was clean]
+Elsewhere:     [the same change on the product's other apps: has it / does not / not looked. Or "n/a"]
+Pull request:  [link per repo, with what it is]
 
-Files: N created, M modified
-Tests: K written, suite all passing
-Review: N auto-fixed, M approved, K skipped
-Security review: [N issues / "n/a"]
-Patterns: [conforms / N findings / N write-backs / "n/a"]
-Simplify: [N improvements / "n/a"]
-
-Feature Brief:  .autofeature/designs/[slug]-[date].md
-Test Manifest:  .autofeature/tests/[slug]-[date].md   (run /autofeature:test to drive it — skipped for micro)
+--- details ---
+Scope: [tier] · Branch: feature/[slug] · Working copy: [path] (kept until the pull request is merged)
+Specialists: [the ones used] · Files: N created, M modified
+Tests: K written; [the last run's own result line]
+Review: N fixed by the run, M approved, K skipped (each with its reason) · Security: [N issues / n/a]
+Patterns: [conforms / N findings / N write-backs / n/a] · Simplify: [N improvements / n/a]
+Project file: [lines added / none]
+Feature Brief: .autofeature/designs/[slug]-[date].md
+Test Manifest: .autofeature/tests/[slug]-[date].md (/autofeature:test drives it again. Skipped for micro)
 ```
+
+- **Every word in "Where it is" was looked at,** not inferred: merged from `gh pr view`, deployed from the
+  running app, uploaded from the store or the session that did it. Not looked is "not checked".
+- **READY means** the tests passed, the real app was driven and the last round was clean. With anything
+  that matters under "Not tested", it is NOT READY.
+- **Leftovers are done, not listed.** Before writing the report, go through what would go under "Not
+  tested" and "Left for you" and do every one the run can do itself.

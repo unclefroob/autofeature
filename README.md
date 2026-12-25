@@ -2,7 +2,7 @@
 
 Build a complete feature end-to-end from a single prompt.
 
-**Pipeline:** interrogate → scope → product-review → plan → branch → implement → test → review → ship → test-manifest
+**Pipeline:** interrogate → scope → product-review → plan → branch → implement → test → drive the real app → review → pull request → release, on one yes
 
 **Supports:** Node.js, React, React Native, Swift, Kotlin
 
@@ -79,6 +79,37 @@ own name. Add `route-only` to see the decision without running anything.
 
 ---
 
+## Say it once
+
+Two small files carry facts from one run to the next. Every command reads them as it loads.
+
+- **`~/.autofeature/owner.md`** is yours and stays on your machine: how far to go without asking, what to do
+  after an audit, which model, which Claude session builds iOS, words you never want to see on a screen.
+- **`<repo>/.autofeature/project.md`** belongs to the repo and is committed: scheme and simulator, addresses,
+  how it deploys, where the ticket goes, lessons. The run adds to it as it learns.
+
+A good start for the first one:
+
+```markdown
+# Owner
+
+- mode: automated
+- after-audit: fix
+- designs: first
+
+## Rules
+- Never delete files. Move them aside.
+```
+
+Every key is described in [orchestrator/project-file.md](orchestrator/project-file.md).
+
+**What is always asked.** Merging, deploying and uploading to a store are asked about once, in one question
+that says what a yes will do, and that yes covers all of it. Spending money, deleting things the run did
+not make and touching production data are asked about too. The rest is decided and listed for you
+([orchestrator/decisions.md](orchestrator/decisions.md)).
+
+---
+
 ## What It Does
 
 ### Phase 1: Feature Interrogation
@@ -102,14 +133,22 @@ Writes unit tests for all new code: happy paths, edge cases, error paths. Runs t
 ### Phase 6: Pre-Ship Review
 Reviews the diff for security issues, race conditions, type safety, and completeness gaps. Applies fixes automatically where possible.
 
+### Phase 5.5: Drive the real app
+Starts the app and walks every flow the feature touches as each kind of user, compares the screens with the
+approved design, fixes what it finds and goes round again until a round is clean (3 at most).
+
 ### Phase 7: Ship
-Merges main, runs final tests, creates bisectable commits, pushes, and opens a PR.
+Merges the base branch in, runs final tests, creates bisectable commits, pushes, and opens a PR.
 
 ### Phase 7.5: Test Manifest
 Documents *exactly what was built* as a structured, re-runnable acceptance spec at
 `.autofeature/tests/[slug]-[date].md` — surfaces built (routes/endpoints/screens), acceptance flows
 (golden + error paths), setup, and what's out of scope. This is the precise hand-off from building to
 testing, and the plan spine for `/autofeature:test`. Skipped for `micro` changes.
+
+### Phase 8: Release, on one yes
+Says whether it is ready, what was not tested, and what a yes will do for this product (merge, deploy,
+check it is live, upload, move the card). One yes covers all of it. A no leaves the pull request open.
 
 ---
 

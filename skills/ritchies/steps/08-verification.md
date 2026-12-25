@@ -290,7 +290,7 @@ cannot see.
 
 - **API:** run the jest suite (base test-runner) — it must be green; typecheck + build too (that's the CI gate).
 - **Web:** `npm run typecheck` + `npm run lint` (0 errors) + `npm test` (vitest) + `vite build` — all four, locally; SWA CI only builds.
-- **iOS: run `/autofeature:ritchies-ios-test`.** This machine has no Xcode and never will, so iOS verification is a hand-off to a Claude session on the Mac; that skill covers picking the right session (**by machine name, never by project name**), what to send, demanding the compile result before anything else, and the simulator pass. It ends in one of four verdicts and forbids warming one into another.
+- **iOS: run `/autofeature:ritchies-ios-test`.** Where this machine has no Xcode (`xcodebuild -version` fails), iOS verification is a hand-off to a Claude session on the Mac. On a Mac it runs here; that skill covers picking the right session (**by machine name, never by project name**), what to send, demanding the compile result before anything else, and the simulator pass. It ends in one of four verdicts and forbids warming one into another.
 
   The wait for the Mac session's reply has a 20-minute deadline (`orchestrator/run-limits.md` section 2); `/autofeature:ritchies-ios-test` (its Learnings section) says what to do when it passes.
 

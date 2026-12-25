@@ -1,5 +1,7 @@
 ## Step 8: Closure run and review pack — HARD CHECKPOINT
 
+(In `mode:unattended` the checks below run in full and the decisions go into the review pack. See Args in the main file.)
+
 ```bash
 af-award-build <CODE>
 af-award-db local -- npm run verify

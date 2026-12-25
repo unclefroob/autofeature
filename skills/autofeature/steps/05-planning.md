@@ -27,6 +27,37 @@ recommendation to the brief under the plan's `### Assumptions` (a few lines, not
 **Model Plan:** if the summary reports a User Challenge that was resolved by changing the approach,
 rule **E4** fires — set the architects' `design` rows to `opus` before 5b.
 
+### 5a2. Two checks before anything is built
+
+**Is it allowed?** When the feature leans on somebody else's service or shop (payments, a store, an
+email or message sender, a map, a login provider, an AI model), read that party's own current rules
+for this use: the kinds of business a payment provider refuses, the store's review rules, the terms of
+the API. One search and one page per party is enough. A feature the provider forbids is a **User
+Challenge** now. Found after the build, it is a feature nobody can use. Write what was read, with the
+link, into the brief.
+
+**What does it cost?** Say in the brief, in money, what the feature adds each month and what building
+or testing it will spend. "Nothing" is worth a line too. A free route that does the job is the
+recommended one. Paid calls during the run follow run-limits section 6.
+
+### 5a3. Designs first, for new screens
+
+When the plan adds a screen or reshapes one, and no approved design exists, make one before the
+architects plan it:
+
+- A single HTML page per flow in `.autofeature/designs/[slug]-screens/`, using the app's **real**
+  colours, type, spacing and components, with the empty, loading and error states, phone size first
+  when the product is used on a phone. Use the design skill this session has (`ui-ux-pro-max`,
+  `frontend-design` or the product's own). If the user keeps naming one, that is the one.
+- Before showing it, look at it as a stranger would and fix what is there: too much text, filler
+  badges, pills and cards, anything invented (numbers, reviews, features), copy that explains or
+  disclaims where it should help.
+- **Show it and wait** when the request asks for designs or wireframes, when the owner file says
+  `designs: first`, or in CHECKPOINT mode. Otherwise show it and carry on.
+- An approved design is the specification. The build matches it, and a difference is a finding (8f).
+
+Skip it for a change to an existing screen that moves nothing, and for `micro` tier.
+
 ### 5b. Parallel stack-specialist designs (skip for `micro` tier)
 
 After the planner returns, fan out the architects in parallel based on STACK and scope tier, all

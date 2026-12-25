@@ -249,9 +249,10 @@ EOF
 
 If `gh` is not available: output branch name and push URL, instruct to create PR manually.
 
-Do not wait for pull request checks. These repos run their checks locally and have no CI. If the
-user asks to wait on a check that does exist, count the loop and stop at 15 minutes
-(`$AUTOFEATURE_HOME/orchestrator/run-limits.md` section 2).
+Do not assume there are pull request checks, and do not assume there are none. Step 10b of the
+pipeline looks, and waits with a deadline when there are some. The project file's `checks:` line wins:
+where it says "none", a missing or failing check is not a blocker and the tests run here are the
+evidence.
 
 **Output the PR URL.**
 

@@ -14,6 +14,8 @@ Everything here happens in the working copy from Step 6. The user's checkout is 
    dependency of a kind), append the dated Decisions-log line + section entry per the
    "Write-back protocol" in `feature-patterns-audit.md`. **Additions only** — changing an
    existing Canonical entry is flagged `⚖` in the PR body instead, never edited
+   Then the project file: add what this run learned about the repo, per "Who writes the project file"
+   in `${CLAUDE_PLUGIN_ROOT}/orchestrator/project-file.md`. Nothing private goes in it
 5. Bisectable commits (one logical change per commit)
 6. Push
 7. Create PR via `gh pr create`
@@ -55,6 +57,9 @@ Update `.autofeature/coordination.md` per repo as each ships.
 
 ### 10c. PR body template
 
+The wording follows the owner file and the repo's voice file. A person reads this: plain sentences, what
+changed for the user first.
+
 ```markdown
 ## Summary
 [1-3 bullet points of what was built]
@@ -81,4 +86,5 @@ Update `.autofeature/coordination.md` per repo as each ships.
 1. [...]
 ```
 
-Output the PR URL(s).
+Output the PR URL(s). The run is not over: Step 10.5 writes the test manifest and Step 10.7 asks about
+the release.

@@ -22,3 +22,7 @@ The iOS pipeline is **`.github/workflows/ios-release.yml` in `ritchies-mobile`**
 **Verify this by reading the repo, not by listing a directory from memory.** `ls .github/workflows` in the wrong working directory returns "No such file", which looks exactly like "there is no pipeline" and is how this was previously recorded backwards. Use `git ls-tree -r origin/main --name-only | grep github` after a `git fetch`, or `gh workflow list`; a stale `origin/main` ref will also lie to you.
 
 **Before reusing a branch name, check it isn't a stale leftover.** The client repos often already have `feature/<slug>` pointing at a commit *older* than `main`. `af-worktree` uses an existing branch as it is and prints how many commits it is ahead. Before running it, in each repo run `git rev-list --count main..<branch>`; `0` means it carries nothing, so `git branch -f <branch> main` (allowed only while no working copy has that branch out). Never `git checkout` in the user's checkout to get onto it.
+
+**The release question (Step 10.7 of the pipeline) reads this table.** One yes covers the repos whose merge
+is routine. The iOS merge is always asked about on its own, because it starts a store build. A repo's own
+project file (`.autofeature/project.md`) wins over this table where the two differ.
