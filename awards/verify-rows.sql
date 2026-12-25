@@ -94,7 +94,10 @@ WITH base AS (
 
   UNION ALL
   SELECT 'rule_break_placement', clauses, clause_text, operative_to,
-         jsonb_build_object('kind', kind, 'value', value)
+         -- pay_stream: who the placement rule is for where an award has separate streams. Read
+         -- through to_jsonb so a database from before the column still answers (null).
+         jsonb_build_object('kind', kind, 'value', value,
+                            'pay_stream', to_jsonb(rule_break_placement)->'pay_stream')
     FROM rule_break_placement
    WHERE instrument_id = :'award'
 

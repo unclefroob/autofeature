@@ -272,12 +272,15 @@ const SCHEMAS = {
       'rest_break_after_overtime = more than N hours of overtime past the rostered finish earns a rest break), ' +
       'value (hours or minutes — read which the clause states; ' +
       'no_break_in_first_hour/last_hour and max_hours_before_meal are HOURS, no_combined_breaks is MINUTES ' +
-      'of contiguity, rest_breaks_split has no meaningful value beyond a placeholder)',
+      'of contiguity, rest_breaks_split has no meaningful value beyond a placeholder), ' +
+      'pay_stream (the named group of employees the rule is for where the award has separate streams, ' +
+      'such as exhibition employees; null where it is for every stream)',
     schema: {
       type: 'object', required: ['kind', 'value', 'reasoning'],
       properties: {
         kind: { type: 'string', enum: BREAK_PLACEMENT_KINDS },
         value: { type: 'number' },
+        payStream: { type: ['string', 'null'] },
         reasoning: { type: 'string' },
       },
     },
@@ -438,7 +441,7 @@ const FIELD_MAP = {
     ['workerType', 'worker_type'], ['accrualMethod', 'accrual_method'], ['weeksPerYear', 'weeks_per_year'],
     ['daysPerOccasion', 'days_per_occasion'], ['hoursPerOccasion', 'hours_per_occasion'],
     ['excessiveWeeks', 'excessive_weeks'], ['cumulative', 'cumulative']],
-  rule_break_placement: [['kind', 'kind'], ['value', 'value']],
+  rule_break_placement: [['kind', 'kind'], ['value', 'value'], ['payStream', 'pay_stream']],
   rule_break_entitlement: [['hoursFrom', 'hours_from'], ['hoursFromExclusive', 'hours_from_exclusive'],
     ['hoursTo', 'hours_to'], ['paidRestBreaks', 'paid_rest_breaks'], ['restMinutes', 'rest_minutes'],
     ['unpaidMealBreaks', 'unpaid_meal_breaks'], ['mealMinutesMin', 'meal_minutes_min'],
