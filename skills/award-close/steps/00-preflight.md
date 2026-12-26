@@ -14,15 +14,18 @@ of it with one verdict line. Give the Bash call `timeout: 600000` or `run_in_bac
 example:
 
 ```bash
-af-run --kind tests --log .autofeature/logs/close-test.log -- npm test
+af-award-db local -- af-run --kind tests --log .autofeature/logs/close-baseline.log -- npx vitest run \
+  --reporter=default --reporter=json --outputFile.json=.autofeature/logs/baseline-test.json
 ```
 
 This command works on the local database. If it is ever pointed at the deployed one, that is promotion
 and belongs to `award-map` Step 9.5 and `af-award-db prod`.
 
 1. `git status --porcelain` clean, or the user confirms the tree.
-2. Database up and loaded; `npm run verify` and `npm test` both green. Record the
-   test count.
+2. Database up and loaded; `npm run verify` green. **Record the suite by name**, as
+   `award-map` Step 0.4 sets out (a vitest JSON report). It does not pass in full on
+   every machine, so the gate from here on is `af-award-failures`: nothing fails
+   that did not fail here.
 3. **Snapshot every mapped award and confirm no diff:**
 
    ```bash
@@ -37,5 +40,11 @@ and belongs to `award-map` Step 9.5 and `af-award-db prod`.
 
 4. The award has an enumeration (`src/awards/<CODE>/enumeration.ts`). Without one
    this is the wrong command; the award has not been read and `award-map` is.
+
+5. **Set the base**: `af-award-build <CODE> --set-base`. The award already has rules, so
+   the base is built from the committed seed without them. From here on
+   `af-award-build <CODE>` is how changed files get into a local database. A bare
+   `npm run rules:load` is refused: it is a dated change and wants `--from` and
+   `--reason`.
 
 Branch: `award/<code-lowercase>-close`.

@@ -9,7 +9,9 @@ export const meta = {
 
 // Method: awards/clause-audit-workflow.md. Started by skills/award-clause-audit/SKILL.md with
 // args = the object af-award-clauses wrote to workflow-args.json:
-//   { award, service, suites, groups: [{ sections, clauses: [ids], file }], maxGroups? }
+//   { award, service, suites, groups: [{ sections, clauses: [ids], file }], appDoes?: [text], maxGroups? }
+// appDoes: what the calling app does itself (from .autofeature/awards/app-does.txt, read by
+// af-award-clauses), so a duty met there is judged as met and not reported as a gap.
 // The clause text is NOT in args: each auditor reads its group's file.
 //
 // Some runs deliver `args` as the raw JSON text even when the caller passed an object. Parsing here
@@ -22,6 +24,7 @@ const AWARD  = A.award
 const SVC    = A.service
 const SUITES = A.suites
 const ALL_GROUPS = A.groups || []
+const APP_DOES = A.appDoes || []
 
 // A safety limit, not a sample: a whole award is about ten groups at the default group size.
 // Anything the limit cuts is logged, returned, and listed first in the report.
@@ -141,6 +144,13 @@ const auditorPrompt = (g) => `You are auditing the ${AWARD} modern award against
   `direction was reasonable. But a MISSING CAPTURE FIELD is a gap, not a judgement: say which field or ` +
   `channel would carry the fact (the employee-facts list, a RequiredInput a finding raises, or a named ` +
   `new record).\n\n` +
+  `6. SOME DUTIES ARE MET BY THE CALLING APP, not by this service. ` +
+  (APP_DOES.length ? `What the app does, as its owners describe it:\n${APP_DOES.map((x) => `- ${x}`).join('\n')}\n` : `Nobody has listed what the app does for this run. `) +
+  `A clause met by the app is covered when the service's own coverage note says so and names what the app ` +
+  `does ("the calling app does this: ..."); judge it tested or covered_not_applicable on that note, and ` +
+  `say so in evidence. Where no note says it, the verdict is gap, and the evidence says the note is ` +
+  `missing: a duty met elsewhere that nothing here records is one the next reader cannot find. A note ` +
+  `that says the ENGINE does something must be borne out by a rule, a route or a test you opened.\n\n` +
   `Return via StructuredOutput: {clauses: [{clause, title, category, evidence, proposed_test}]}.`
 
 phase('Audit')

@@ -16,6 +16,9 @@ If frontend files changed, also launch:
 If API/CLI/SDK/docs changed, also launch:
 5. **DX pass** — reads `feature-devex-check.md`, reviews changed interface files
 
+If the product has other apps (the sibling repos, or several clients in this one) and the change is something users see or a rule they rely on, also launch:
+6. **Same change elsewhere** — an `autofeature:stack-surveyor` per sibling app, read-only: does this app have the same screen or rule, and does it now differ? Its answer goes under "Elsewhere" in the report. A sibling the user asked for is built in this run. One they did not ask for is reported, not built.
+
 Each agent reads `feature-review-checklist.md` + the changed files, returns structured findings (CRITICAL / INFO / TESTING) with `file:line` references. Each brief also says: follow `${CLAUDE_PLUGIN_ROOT}/orchestrator/run-limits.md` (the review agents read code, but the Testing pass may run tests).
 
 ### 9b. security-review skill
@@ -56,7 +59,7 @@ Collect all findings:
 
 Apply auto-fixes immediately. Batch ASK items into a single AskUserQuestion call (CHECKPOINT) or apply 6 decision principles (AUTOMATED).
 
-After fixes: re-run test-runner, then `af-test-diff [working copy]` (Step 8e).
+After fixes: re-run test-runner, then `af-test-diff [working copy]` (Step 8e). When the fixes changed anything a user can see or do, drive those flows once more (Step 8f). A second review round reads **the fixes**, not the whole diff again.
 
 **Review rounds are capped** (`${CLAUDE_PLUGIN_ROOT}/orchestrator/run-limits.md` section 3: review, fix,
 re-test is 2 rounds; the whole run has 6 fix rounds). Before starting each round, read `## Limits` from

@@ -1,12 +1,20 @@
 ## Step 5: Run the Workflow
 
-Read `.autofeature/awards/<CODE>/clause-audit/workflow-args.json` and pass its content as `args`. It is a
-JSON object (`{ award, service, suites, groups }`), not a string, and the script cannot read the file
-itself.
+Make the run file. It copies the clause-audit folder into a new run folder (the next `af-award-clauses`
+overwrites the group files, and an audit's inputs are what its verdicts are read against), points the
+args at the copies and writes the script with the args inside it:
 
+```bash
+af-award-run-file award-clause-audit <service>/.autofeature/awards/<CODE>/clause-audit/workflow-args.json \
+  --copy <service>/.autofeature/awards/<CODE>/clause-audit
 ```
-Workflow({ scriptPath: "${CLAUDE_PLUGIN_ROOT}/workflow-scripts/award-clause-audit.js", args: { award: "<CODE>", service: "<service path>", suites: "<suites path>", groups: <the groups array from workflow-args.json> } })
-```
+
+It prints the line to start it: `Workflow({ scriptPath: "<run folder>/run.js" })`.
+
+Step 2 printed how many lines of `.autofeature/awards/app-does.txt` go to every auditor: what the
+calling app does itself, so a duty met there is not reported as a gap. If it said NONE, write the file
+first (one duty a line, with the app file that does it; the app's owners are the source, not memory)
+and run Step 2 again.
 
 Unlike `award-verify`, the clause text is **not** passed inline. A whole award's verbatim text is
 hundreds of kilobytes and the auditors need to read files anyway to check citations, so they are handed

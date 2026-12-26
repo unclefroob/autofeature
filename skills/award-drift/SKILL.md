@@ -14,7 +14,7 @@ allowed-tools:
   - Workflow
 ---
 
-**Models.** Every agent this command spawns names its model and passes `run_in_background: false`, per `${CLAUDE_PLUGIN_ROOT}/orchestrator/model-tiers.md`. Fable is used only when the request says `model: fable`. If your environment says you are running on a Fable model, say once: "This session is on Fable, so the orchestration follows Fable after this turn. Agents stay on Sonnet and Opus." Then carry on.
+**Models.** Every agent this command spawns names its model and passes `run_in_background: false`, per `${CLAUDE_PLUGIN_ROOT}/orchestrator/model-tiers.md`. Fable is used only when the user asks for it (`model: fable`, plain words such as "use fable", or `agents-model: fable` in their owner file). If your environment says you are running on a Fable model, say once: "This session is on Fable, so the orchestration follows Fable after this turn. Agents stay on Sonnet and Opus." Then carry on.
 
 # AutoFeature — Award Drift Check
 
@@ -185,8 +185,7 @@ for Step 5, which only re-authors rows that already exist.
 
 **Never delete a superseded row** — see "Re-authoring after a variation" in `service-conventions.md` for
 why. In short: the engine already resolves rules against `operative_from`/`operative_to`, so a shift
-dated before this variation is supposed to still price against the old reading, and a blind
-delete-and-reinsert throws that away.
+dated before this variation is supposed to still price against the old reading.
 
 The fix lives in the **source SQL files**, not in a live UPDATE against the database, because
 `rules-load.sh` reconstructs the full award from files on every `db:reset` — the files have to contain
@@ -202,8 +201,8 @@ the full history for a fresh database to have it. For each affected row, in the 
 4. **A clause the variation removed** gets only step 1 — close it, insert nothing. Update its
    `rule_coverage` note to say so and when.
 
-Then `npm run rules:load` (which deletes and reconstructs from the files — now correctly holding both
-the old and new rows; run it under `timeout`, into a log, as `orchestrator/run-limits.md` sets out) and run `/autofeature:award-verify <CODE> clauses: <the affected list>`, scoped to
+Then `af-award-build <CODE> --set-base` and `af-award-build <CODE>`, which build a local database from
+the files as a fresh one would be, holding both the old and new rows, and run `/autofeature:award-verify <CODE> clauses: <the affected list>`, scoped to
 the **new** rows only (Step 2 of that command already filters `operative_to IS NULL`, so the closed
 historical rows are left alone rather than re-litigated).
 

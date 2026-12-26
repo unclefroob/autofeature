@@ -113,11 +113,11 @@ Rendered: <N> screens, <M> interaction states (screenshots in design-shots/<feat
 
 ## Phase 2 — Parity (after the build)
 
-After ship, verify the built app renders the design's flows. Reuse the `adapted/feature-test.md` / `/autofeature:test` machinery:
+Before review and ship, verify the built app renders the design's flows. Reuse the `adapted/feature-test.md` / `/autofeature:test` machinery:
 - Drive the built app — web via Chrome DevTools MCP at the preview/local URL; iOS in the simulator / Android in the emulator — logged in at the access level(s) the design targets.
 - Walk the same flow, `take_screenshot` of each screen/state captured in Phase 1.
 - Compare each built screen against `## Agreed build` in the Flow Map first, then its `design-shots/` reference: layout, presence of the elements the Flow Map listed, the correct per-level variant, and the states (empty/error/loading). Report **per-screen PASS / ADAPTED (differs from the screenshot as agreed in Step 1.6: name the decision) / DIVERGES (what differs, not agreed) / MISSING**. A REUSE element passes when the build opens the existing feature.
-- Advisory only: hand divergences back to the user or into a follow-up run; do not silently rewrite the design or the app to force a match. Brand/token exactness defers to the `ritchies-design` skill.
+- DIVERGES and MISSING are fixed in the same run and compared again (`skills/ritchies/steps/10-6-design-parity.md`). Never rewrite the design to force a match. Brand/token exactness defers to the `ritchies-design` skill.
 
 ## Notes
 - The mockups are already brand-styled, but architects still take tokens from the `ritchies-design` skill; every client is on `#0039A6` now (the old web/mobile blue split is resolved), and the style guide V15 is the final authority where a mockup and the skill disagree.

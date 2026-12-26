@@ -2,7 +2,7 @@
 
 Build a complete feature end-to-end from a single prompt.
 
-**Pipeline:** interrogate → scope → product-review → plan → branch → implement → test → review → ship → test-manifest
+**Pipeline:** interrogate → scope → product-review → plan → branch → implement → test → drive the real app → review → pull request → release, on one yes
 
 **Supports:** Node.js, React, React Native, Swift, Kotlin
 
@@ -77,13 +77,17 @@ agreed it writes a handoff pack, and the pack's README ends with the line to run
 /autofeature checkpoint: build settings from the Ardour handoff at ardour/clients/acme/features/settings/handoff/feature-brief.md
 ```
 
-The pipeline loads the pack instead of interviewing you (`orchestrator/ardour-pack.md`):
+Leave out `checkpoint:` to run in your usual mode. The pipeline loads the pack instead of
+interviewing you (`orchestrator/ardour-pack.md`):
 
 - The pack's brief, screen list, pictures, checks and decisions become the Feature Brief and Flow
   Map. The six interrogation questions are not asked, and nothing under "Decisions already made"
   is asked again by any step.
-- A **draft** pack stops the run, in both modes, and asks whether to build only the settled part.
-  A pack that finds the app already does it stops before any branch is made.
+- Of a **draft** pack only the settled part is built. An automated run lists the open questions and
+  carries on, a checkpoint run asks first. It never guesses the client's answer.
+- The pack's pictures count as the approved design, and its checks are walked in the real app.
+  The one question before merging or deploying is still asked, whatever the pack says.
+- A pack that finds the app already does it stops before any branch is made.
 - Each repository is compared with the commit Ardour read. Code that has moved is re-checked
   before it is planned on, and facts no developer has checked are checked against the code.
 - The pull request and the test manifest keep Ardour's AC numbers, and the run ends with a short
@@ -111,6 +115,37 @@ a path written the way Ardour writes it is found without asking.
 
 ---
 
+## Say it once
+
+Two small files carry facts from one run to the next. The commands read them as they load.
+
+- **`~/.autofeature/owner.md`** is yours and stays on your machine: how far to go without asking, what to do
+  after an audit, which model, which Claude session builds iOS, words you never want to see on a screen.
+- **`<repo>/.autofeature/project.md`** belongs to the repo and is committed: scheme and simulator, addresses,
+  how it deploys, where the ticket goes, lessons. The run adds to it as it learns.
+
+A good start for the first one:
+
+```markdown
+# Owner
+
+- mode: automated
+- after-audit: fix
+- designs: first
+
+## Rules
+- Never delete files. Move them aside.
+```
+
+Every key is described in [orchestrator/project-file.md](orchestrator/project-file.md).
+
+**What is always asked.** Merging, deploying and uploading to a store are asked about once, in one question
+that says what a yes will do, and that yes covers all of it. Spending money, deleting things the run did
+not make and touching production data are asked about too. The rest is decided and listed for you
+([orchestrator/decisions.md](orchestrator/decisions.md)).
+
+---
+
 ## What It Does
 
 ### Phase 1: Feature Interrogation
@@ -134,14 +169,22 @@ Writes unit tests for all new code: happy paths, edge cases, error paths. Runs t
 ### Phase 6: Pre-Ship Review
 Reviews the diff for security issues, race conditions, type safety, and completeness gaps. Applies fixes automatically where possible.
 
+### Phase 5.5: Drive the real app
+Starts the app and walks every flow the feature touches as each kind of user, compares the screens with the
+approved design, fixes what it finds and goes round again until a round is clean (3 at most).
+
 ### Phase 7: Ship
-Merges main, runs final tests, creates bisectable commits, pushes, and opens a PR.
+Merges the base branch in, runs final tests, creates bisectable commits, pushes, and opens a PR.
 
 ### Phase 7.5: Test Manifest
 Documents *exactly what was built* as a structured, re-runnable acceptance spec at
 `.autofeature/tests/[slug]-[date].md` — surfaces built (routes/endpoints/screens), acceptance flows
 (golden + error paths), setup, and what's out of scope. This is the precise hand-off from building to
 testing, and the plan spine for `/autofeature:test`. Skipped for `micro` changes.
+
+### Phase 8: Release, on one yes
+Says whether it is ready, what was not tested, and what a yes will do for this product (merge, deploy,
+check it is live, upload, move the card). One yes covers all of it. A no leaves the pull request open.
 
 ---
 
@@ -217,7 +260,7 @@ inside a green run.
 One command for the shape of a backend API, rather than only for features that go into one.
 
 ```
-/autofeature:backend-api-skills                    # audit, then offer the fix
+/autofeature:backend-api-skills                    # audit, then fix or ask (see "Say it once")
 /autofeature:backend-api-skills audit              # report only, writes nothing
 /autofeature:backend-api-skills create             # greenfield skeleton
 /autofeature:backend-api-skills create invoices    # one correctly-shaped domain slice
@@ -265,15 +308,20 @@ off instead of overtime pay. A word cannot bound a list; a count can.
 
 So this command transcribes the clause list and per-clause sub-clause counts from the Commission's
 consolidated PDF **first**, triages every clause against the closed rule vocabulary **second**, and
-stands up the eight closure axes **before** authoring anything. Their first run reports almost
-everything open, and that output is the work list — a denominator fixed before anyone reads the award
-for rules, which every later file burns down.
+runs the eight closure axes **before** authoring anything. Their first run reports almost
+everything open, and that output is half the work list — a denominator fixed before anyone reads the award
+for rules, which every later file burns down. The other half is `af-award-compare`: what the awards
+already mapped have that this one does not, clause by clause and word by word.
 
-Done is `npm run closure -- <CODE>` returning zero on all eight axes. Not an opinion, and not an
-agent's answer to "are there gaps?", which is the question that used to have a new answer every time
-it was asked.
+Done is a table of eight checks, not an opinion and not an agent's answer to "are there gaps?", which is
+the question that used to have a new answer every time it was asked: every clause read and every rate
+reachable (`closure`); every rule re-derived from its clause (`award-verify`); every clause traced to what
+implements it (`award-clause-audit`); whole situations priced and judged blind (`award-scenarios`);
+nothing the other awards have left unexplained (`af-award-compare`); every input the engine reads entered
+on a screen somebody has seen working; no test failing that did not fail before; and every other award
+answering exactly as it did.
 
-**But closure proves coverage, not correctness.** It proves a clause was read and a rule is reachable —
+**Closure alone proves coverage, not correctness.** It proves a clause was read and a rule is reachable —
 it cannot prove a rule's day, time, priority or threshold says what the clause it cites actually says. A
 transposed day passes every closure check cleanly. That gap is closed by a separate step,
 `/autofeature:award-verify`, run automatically as Step 7.5: two agents independently re-derive each
@@ -285,6 +333,12 @@ just the clauses a wage review or an award variation touched:
 /autofeature:award-verify MA000003
 /autofeature:award-verify MA000003 clauses: 15,15A
 ```
+
+On a whole award the row check and the scenario check run batched: a few blind readers each read a
+file of clause texts or situations, and one skeptic, with the code open, rules on every disagreement:
+a real fault (and who it underpays), a recorded customer choice, an internal field, or a reader error.
+On Hospitality's 149 checked rows that was 9 agents instead of about 150, with the same findings. Every workflow is
+started from a run file (`af-award-run-file`) holding its inputs, kept per run.
 
 A `high`-confidence finding blocks. This raises confidence — it doesn't retire the risk, since
 independent agents can still share a blind spot on an unusual clause, which is why the pipeline's third
@@ -309,9 +363,9 @@ silently break every historical or backpay calculation touching that clause.
 
 **Merging the PR is not going live.** There's one deployed database, not a staging and a production
 one, so the first time an award's rules load remotely, it's directly into what prices real shifts.
-Promotion is its own gated step: connect to the deployed database, re-run `verify`, `award-verify` and
-`closure` against it — a pass locally is not evidence of a pass remotely — and only after the user
-confirms those results is the award considered live.
+Promotion is its own gated step: rehearse the whole thing on a copy of production, load the same way
+there, and prove with `rules:same` that the rules in force are the ones that were tested. Only after the
+user confirms those results is the award considered live.
 
 Four checkpoints stop the run even in `mode:automated` — the transcription, the triage, the sign-off
 before shipping, and promotion itself — because they're the steps carrying judgement, deciding whether

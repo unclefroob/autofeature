@@ -36,6 +36,8 @@ This orchestrator reads these at runtime. Edit them to change behavior.
 | File | Purpose |
 |------|---------|
 | `scope-gate.md` | Classify feature size before fan-out |
+| `decisions.md` | What the run decides itself and what it always asks |
+| `project-file.md` | The project file and the owner file: keys, order, who writes them |
 | `cross-repo-detect.md` | Find sibling `*-api`/`*-mobile`/etc repos |
 | `skill-wiring.md` | When to invoke Plan/Explore/security-review/simplify/frontend-design |
 | `trello-scope.md` | Fetch Trello card via MCP, generate technical scope, post comment |

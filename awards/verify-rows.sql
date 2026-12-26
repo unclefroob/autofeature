@@ -32,7 +32,12 @@ WITH base AS (
            'hour_type', hour_type, 'days_of_week', days_of_week, 'time_from', time_from,
            'time_to', time_to, 'public_holiday', public_holiday, 'ot_hours_from', ot_hours_from,
            'ot_hours_to', ot_hours_to, 'priority', priority, 'worker_type', worker_type,
-           'whole_shift', whole_shift
+           'whole_shift', whole_shift,
+           -- A window row (cl 24.1's "shiftwork means a shift starting at or after 6.00 pm") decides
+           -- which shifts a rate applies to and carries no rate. Without this field a reader derives
+           -- whole_shift = true for it and the shipped false reads as a defect: three of MA000004's
+           -- four findings on 22 December 2026 were this.
+           'qualifying_window', qualifying_window
          ) AS predicate
     FROM rule_condition
    WHERE instrument_id = :'award'
@@ -61,7 +66,12 @@ WITH base AS (
 
   UNION ALL
   SELECT 'rule_allowance', clauses, clause_text, operative_to,
-         jsonb_build_object('trigger', trigger, 'unit', unit, 'all_purpose', all_purpose)
+         -- `informational`: a row that is never paid on its own line and only states a figure
+         -- another row reads, such as the weekly maximum on a daily allowance (MA000119 cl 21.4(a)).
+         -- Without it that row's per_week reads as the unit the allowance is PAID in, which two
+         -- readers and a reviewer called a defect on 23 December 2026 after clearing it the day before.
+         jsonb_build_object('trigger', trigger, 'unit', unit, 'all_purpose', all_purpose,
+                            'informational', informational)
     FROM rule_allowance
    WHERE instrument_id = :'award'
 

@@ -336,27 +336,15 @@ in this award" and gives the same answer to whoever asks.
 **That split is why the question kept having a new answer.** Ask an agent and it
 goes looking, and looking finds whatever it happens to look at.
 
-So an award-mapping run stands up `scripts/closure.ts`, which takes an award
-code, runs all eight, and prints one table:
+`scripts/closure.ts` is that one thing. It takes an award code, runs all eight,
+prints one table with what each examined, and then three verdicts: coverage,
+correctness (the wording check) and audit (the clause audit). Non-zero on any axis
+means it prints the list.
 
-```
-$ npm run closure -- MA000003
-
-  axis                                       open
-  1  clauses without a coverage row              0
-  2  sub-clauses missing against the count       0
-  3  published rows no condition reaches         0
-  4  published allowances not implemented        0
-  5  rows claiming modelled without award_text   0
-  6  rules whose text is not the award's words   0
-  7  modelled engines with no route              0
-  8  residuals with no disposition               0
-
-  MA000003: closed.
-```
-
-Non-zero anywhere means it prints the list. Zero everywhere is the definition of
-done, and it is the only definition of done a mapping run is permitted to use.
+Zero everywhere is the definition of **read**. It was once called the definition of
+done, and an award that met it was then found to underpay in three places and to lack
+most of its labels and records, none of which an axis can see. Done is the table of eight checks in
+`award-map` Step 8, of which this is the first.
 
 **A clause can carry more than one row once an award has been re-authored after
 a variation** — see "Re-authoring after a variation" in `service-conventions.md`.
@@ -375,7 +363,7 @@ never *does the predicate say what the clause says*. That is a different
 question, and it does not get a ninth axis, because it can't be answered with a
 boolean the way the eight above can.
 
-Two things answer it instead, and they are deliberately not the same mechanism:
+Four things answer it instead, and they are deliberately not the same mechanism:
 
 - **`awards/verify-workflow.md`** (run as Step 7.5 of `award-map.md`, or
   standalone via `/autofeature:award-verify`) — independent re-derivation of
@@ -388,7 +376,13 @@ Two things answer it instead, and they are deliberately not the same mechanism:
   wrongly over one real shift, a boundary, a priority resolving in a way nobody
   anticipated.
 
-Both raise confidence. Neither is a proof, and the closure table should never be
+- **The clause audit** (Step 7.6) — from every clause the Commission published to
+  what implements it. The only check that reads the `By design:` and
+  `not_applicable` notes against the award.
+- **`af-award-compare`** (Steps 5b and 8) — from the other mapped awards to this one.
+  The only check that can see a label, a record or a choice this award never had.
+
+All raise confidence. None is a proof, and the closure table should never be
 presented as one — see the sign-off gate at Step 8 of `award-map.md`.
 
 ### And the result has to be a record, not a report

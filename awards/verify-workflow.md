@@ -47,6 +47,46 @@ skeptic is shown every row it answers for, the verdict is recorded against each 
 report prints it once with the number of rows it covers. Rows that differ in a disputed value still
 get a skeptic each.
 
+## Batched mode, for a whole award
+
+Two readers per clause text and a skeptic per dispute is the right shape for a scoped re-check and
+the wrong one for a whole award: on MA000009, 73 distinct clause texts meant two readers each and a skeptic per dispute, about 150
+agents.
+Run batched, the clause texts split across four files, two blind readers read each file (8 readers),
+and ONE skeptic rules on every disagreement at once. It found the same faults.
+
+The readers stay as blind as before: a file holds clause texts and the field guide, numbered, and no
+shipped row. Their answers come back keyed by number, and the match and the field-by-field diff are
+the same code as in `each` mode. The skeptic is independent of the readers, is shown every dispute
+with the clause text, the shipped rows, both readers' values and the customer choices on the clause,
+and has the service's code open. It sorts each into:
+
+- **real fault**, with a severity (high: it changes pay or a finding on a real shift) and who it
+  underpays, or nobody;
+- **customer choice**: the disagreement is exactly an open question, and the row holds its starting
+  answer;
+- **internal field**: the engine's wiring, which the clause cannot settle;
+- **reader error**: the readers misread, and the row follows the clause.
+
+A dispute it does not rule on is `unresolved`, as before. `auto` batches above 40 clause texts; past
+80 disputes a second skeptic takes the rest. The batched run returns every reader's raw answers, and
+`bin/af-award-verify-batch diff` runs the diff again over saved answers, which is how a fixed row is
+re-checked without new readers (the clause text, which is all the readers saw, has not changed).
+`af-award-verify-batch split` writes the same blind files for readers run some other way.
+
+## Internal fields are reported apart
+
+Some fields are the engine's wiring rather than the award's words: `window_days` on a roster rule
+(how many days of roster it needs to see), `priority` on a condition (which of two matching rows
+wins), `trigger` on an allowance (which input a payment hangs off). No clause settles them, so readers
+disagree on most rows. On MA000009 61 disputes were these, and they hid the one that changed pay.
+
+So the diff separates them (`INTERNAL_FIELDS` in the script): a row that differs only there is listed
+under "Internal fields only" with its values, and goes to no skeptic. A row with a legal difference
+(hours, days, limits, percentages, times, kinds) goes to the skeptic with only its legal fields in
+dispute. What the internal fields decide is checked where it can be: which rate wins by the golden
+tests and the scenarios, the trigger by the screens that send it.
+
 ## A verdict that claims behaviour must cite the code
 
 The skeptic is briefed to argue the shipped row is wrong, and a skeptic arguing
@@ -94,12 +134,19 @@ there. **Workflow scripts have no database or file access**, so the rows are fet
 `.autofeature/awards/<CODE>/verify-args.json` in the service. The command reads that file and passes
 its content as `args`, a JSON object, not a string.
 
+`af-award-run-file award-verify <verify-args.json>` writes a copy of the script with the args inside
+it, in a new folder per run, and the command starts that copy.
+
 **Inputs** (`args`):
 
 - `award`: the award code.
 - `rows`: one entry per predicate-bearing row, `{ tbl, clause, clauseText, predicate: {...the table's
   own field names...} }`. `verify-rows.sql` mirrors `db/schema.sql` field for field, so the diff in
   Stage 2 compares like with like.
+- `choices`: the award's customer choices, shown to the skeptic only.
+- `service`: the service folder, which the skeptic opens.
+- `mode` (`auto`, `each` or `batched`), `batches` (default 4), `batchAbove` (default 40), `skepticMax`
+  (default 80).
 - `maxRows` (optional, default 3000): a safety limit, not a sample. Rows past it are not checked, and
   are logged and returned as `cutByLimit`.
 
@@ -107,11 +154,20 @@ its content as `args`, a JSON object, not a string.
 (`cutByLimit`, `lostRows`, `unresolved`, `skipped`), then high-confidence defects, the rest, cleared
 disagreements and the coverage line. Beside it the structured fields: `checked`, `clean`, `cleared`,
 `unresolved`, `defects` (each with `confidence`, `diffs`, `explanation`, `correctedFields`),
-`skipped`, `lostRows`, `cutByLimit`.
+`skipped`, `lostRows`, `cutByLimit`, `internalOnly`, `found` and `real` (the numbers the record takes),
+`mode`, and in batched mode `readerAnswers`.
 
-The per-table vocabulary (`SCHEMAS`, `ROSTER_KINDS`) is kept in the script and has to match
-`db/schema.sql` in the service. A reader whose vocabulary cannot express the shipped value will always
-disagree with it, so a stale list manufactures false findings.
+The per-table vocabulary (`SCHEMAS`, `ROSTER_KINDS`, `BREAK_PLACEMENT_KINDS`, `ALLOWANCE_UNITS`) is
+kept in the script and has to match `db/schema.sql` in the service. A reader whose vocabulary cannot
+express the shipped value will always disagree with it, so a stale list manufactures false findings.
+`af-award-verify-rows` checks the pulled rows against those lists and fails the gate on a value the
+script does not hold, so a list that has fallen behind stops the run instead of colouring it.
+
+`rule_condition` rows carry `qualifying_window`. A window row is a definition ("shiftwork means a
+shift starting at or after 6.00 pm"): it decides which shifts a set of rates applies to, by the shift's
+start, and states no rate. Without the field a reader gives such a row `whole_shift = true` and the
+shipped `false` reads as a defect, which is what three of MA000004's four findings were on
+22 December 2026.
 
 ## Reading the result
 

@@ -2,7 +2,7 @@
 name: task-router
 purpose: Triage a free-form request to the right intent, target repo, command/skill/specialist and model tier — before anything assumes it is a feature build
 status: CUSTOM
-description: Read by /autofeature (Step 0.75) and /autofeature:do. Recognises what the Ardour plugin hands to developers before anything else. Classifies the request's INTENT (build, fix, investigate, audit, test, review, award), resolves the TARGET (which repo and surface "the ios app" means), picks the ROUTE from a table of existing commands and specialists, and assigns a MODEL per orchestrator/model-tiers.md. Emits a Route Card, then dispatches. Investigate requests go to the read-only stack-surveyor agent rather than the build pipeline.
+description: Read by /autofeature (Step 0.75) and /autofeature:do. Recognises what the Ardour plugin hands to developers before anything else. Classifies the request's INTENT (plan, design, build, fix, investigate, audit, test, review, award), resolves the TARGET (which repo and surface "the ios app" means), picks the ROUTE from a table of existing commands and specialists, and assigns a MODEL per orchestrator/model-tiers.md. Emits a Route Card, then dispatches. Investigate requests go to the read-only stack-surveyor agent rather than the build pipeline.
 ---
 
 # Task Router
@@ -29,8 +29,8 @@ is a survey however it is worded.
 |---|---|---|
 | A handoff pack (`…/handoff`, `handoff/feature-brief.md`, "from the Ardour handoff at…") | `build` | As Step 3 picks for a build (`/autofeature:ritchies` for a Ritchies pack, else the `/autofeature` pipeline). Its Step 0.6 loads the pack. |
 | A pack's `acceptance.md`, with a request to test | `test` | As Step 3 picks for a test, with the checks as the plan |
-| `sizing-request.md` | `review` | `/autofeature:scope` |
-| `dev-check.md` | `investigate` | Specialist survey (3a), one per repository the message names, answering each statement |
+| `sizing-request.md` | `plan` | `/autofeature:scope` |
+| `dev-check.md` | `investigate` | Specialist survey (3a), one per repository the message names, answering each statement. It ends with the answers: no fix is made or offered |
 
 `${CLAUDE_PLUGIN_ROOT}/orchestrator/ardour-pack.md` section 1 has the full signals and how the file
 is found. Sections 3 to 5 say how each of the last three is answered: pass the matching section's
@@ -50,6 +50,8 @@ nouns — "look at the styles" and "restyle the app" share nouns and nothing els
 
 | Intent | The user expects back | Signals |
 |--------|-----------------------|---------|
+| `plan` | Thinking, written down. **No code, no branch** | think about, how could we, what would it take, plan, scope it, "don't build yet", ideas for, what else could |
+| `design` | Screens to look at, before any code | wireframe, mock up, design me, show me what it would look like, rethink this screen |
 | `build` | A PR with new behaviour | add, build, implement, create, support, let users…; a Trello card; an Ardour handoff pack (Step 0) |
 | `fix` | A PR that corrects behaviour | broken, bug, crash, doesn't work, wrong, regression, error text |
 | `investigate` | A **report** — how something is, today | have a look, see how, how does, what are, where is, explain, map out, understand, is there |
@@ -60,6 +62,11 @@ nouns — "look at the styles" and "restyle the app" share nouns and nothing els
 
 Rules:
 
+- **"Think about X" is `plan`,** however much X sounds like a feature. The answer is a recommendation with the
+  reasons, what it would take, and what is worth deciding. It ends there. "Build it", "do it" or "go" after
+  that is the `build`, and the conversation is its brief.
+- **The bare command** (`/autofeature:do` with nothing, "all", or "it") means everything just agreed or listed
+  in this conversation, not the first item of it.
 - **Report before edits.** A request that both asks what's there and hints at change ("look at the
   styles and tidy them up") is `investigate`/`audit` first, with the build offered as the follow-up.
   Surveying first is cheap; an unasked-for refactor is not.
@@ -97,6 +104,8 @@ path.
    - Several and nothing disambiguates → ask (Step 5), listing each candidate with its stack.
      Do not pick the most recently modified; that is how a survey runs on the wrong app.
 
+A repo in the owner file's `repos:` folders counts as nearby: scan those as well.
+
 Record `TARGET_REPO`, `STACK` (`swift` · `kotlin-compose` · `react-native` · `react` ·
 `express-mongo`) and, when the request names one, `SURFACE` (styles, navigation, networking, a
 named screen).
@@ -109,6 +118,10 @@ First matching row wins. Every route is something that already exists — this t
 
 | Intent | Condition | Route |
 |--------|-----------|-------|
+| `plan` | sizing a build ("how big is", "scope it") | `/autofeature:scope`, then the plan in this conversation |
+| `plan` | whether one feature is worth it | `/autofeature:feature-review` |
+| `plan` | anything else | Answer in this conversation from the code and, for anything outside it, current sources. Writes nothing |
+| `design` | any | Step 5a3 of the pipeline (`skills/autofeature/steps/05-planning.md`) on its own: make the designs, look them over, show them, stop. Writes only under `.autofeature/designs/` |
 | `build` | Target is a `ritchies-*` repo, or the feature spans the Ritchies API and its clients | `/autofeature:ritchies` |
 | `build` | Needs deploy verification against Railway/Netlify | `/autofeature:fullrun` |
 | `build` · `fix` | anything else | `/autofeature` pipeline (Step 1 of the pipeline, `skills/autofeature/steps/01-mode.md`) |
@@ -199,8 +212,8 @@ says "session model" or leaves the line blank.
 | A survey that fails its gate (no file citations, wrong repo, edited files) | failure escalation per model-tiers.md: retry on sonnet with the failure, then opus, then stop | |
 
 A request-level override (`model: economy|balanced|quality|fable|opus|sonnet`) wins over this table,
-exactly as in model-tiers.md. `fable` appears on a card only when the request itself said
-`model: fable`. The model of the session the command was launched from never changes the card.
+exactly as in model-tiers.md. `fable` appears on a card only when the user asked for it, in the request, in plain words this
+session, or in the owner file. The model of the session the command was launched from never changes the card.
 
 ---
 
@@ -222,20 +235,20 @@ When Step 0 matched, add an `**Input:**` line under **Intent**, naming the Ardou
 was read from it:
 
 ```markdown
-**Input:** Ardour handoff — ritchies / settings · draft (11 questions open)
-**Input:** Ardour developer check — ritchies / settings-log-out-label · 9 statements
-**Input:** Ardour sizing request — harbour-street-bakeries / nightly-sales · 6 rows, in days
+**Input:** Ardour handoff — acme / saved-filters · draft (3 questions open)
+**Input:** Ardour developer check — acme / log-out-label · 9 statements
+**Input:** Ardour sizing request — acme / saved-filters · 6 rows, in days
 **Input:** Ardour handoff — named in the request, file not opened
 ```
 
-The **Model** line always starts with a model name (`sonnet` or `opus`, or `fable` when the request
+The **Writes** line starts with the word `none` when nothing will be changed, otherwise it names what is
+written. The **Model** line always starts with a model name (`sonnet` or `opus`, or `fable` when the user
 asked for it), then the reason. The **Route** line names the command, agent or methodology file the
 way the Step 3 table writes it (`adapted/feature-investigate.md`, not "investigate first"), so the
 reader can open it.
 
 **Ask** (one AskUserQuestion, all open points batched) when any of:
 - intent confidence is `low`;
-- the request names an Ardour feature folder that holds more than one of its outputs (Step 0);
 - the target is ambiguous (Step 2.4);
 - the route **writes** and the request did not clearly ask for a change — e.g. it came in as a
   question but matched `build`.
@@ -250,6 +263,9 @@ never stop for confirmation — the survey is cheaper than the question.
   reimplement it. Only if the Skill tool is not available in this session, read
   `$AUTOFEATURE_HOME/skills/<name>/SKILL.md` and follow it with the remaining request as its
   arguments.
+- **Say whether a fix is wanted.** An audit command goes on to fix what it finds when the request or the
+  owner file says so (`orchestrator/decisions.md` section 3). When the user's own words were a question or
+  asked for a look, add `report only` to its arguments.
 - **Five commands only the user can start:** `/autofeature:award-map`, `/autofeature:award-close`,
   `/autofeature:award-drift`, `/autofeature:fullrun` and `/autofeature:ritchies`. They push, merge
   or reach production, so the Skill tool refuses them. When the route is one of these, print the
@@ -264,6 +280,7 @@ never stop for confirmation — the survey is cheaper than the question.
   only if `.autofeature/` already exists there; don't create the directory in someone's app repo for a
   question.
 
-**After a report**, offer the suggested next steps with `AskUserQuestion` (each option a
+**After a report**, `orchestrator/decisions.md` section 3 decides. A question that has been answered stops there,
+with at most one line saying how to have it fixed. Otherwise offer the suggested next steps with `AskUserQuestion` (each option a
 ready-to-run prompt, plus "Nothing for now"). Picking one re-enters this router with that prompt, so
 it's triaged like any other request.

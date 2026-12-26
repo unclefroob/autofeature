@@ -1,6 +1,6 @@
 ---
 status: CUSTOM
-description: Model and effort policy for the autofeature agent fleet. Sonnet is the workhorse and Opus is the top of the automatic ladder. Fable runs only when the request asks for it, and then only for the judgement steps. Every agent header, every spawn, every Explore or Plan call, every workflow agent() call and every command header names a model, so nothing falls through to the session's model. Read by autofeature.md and the review/market/seo/test/copy commands when fanning out.
+description: Model and effort policy for the autofeature agent fleet. Sonnet is the workhorse and Opus is the top of the automatic ladder. Fable runs only when the user asks for it, and then only for the judgement steps. Every agent header, every spawn, every Explore or Plan call, every workflow agent() call and every command header names a model, so nothing falls through to the session's model. Read by autofeature.md and the review/market/seo/test/copy commands when fanning out.
 ---
 
 # Model Tiers — cost/quality policy for the fleet
@@ -20,7 +20,7 @@ table and the agent headers, nothing else.
 | `mechanical` | `sonnet` | `low` | Running tests and parsing the output, surface maps, citation re-fetch, smoke runs |
 | `workhorse` | `sonnet` | `medium` | Design, implementation, review passes, analysis, surveys |
 | `judgement` | `opus` | `high` | Fixed pins and anything an escalation rule raises |
-| `asked-only` | `fable` | `high` | The judgement steps, **only** when the request says `model: fable` |
+| `asked-only` | `fable` | `high` | The judgement steps, **only** when the user asks (`model: fable`, plain words, or the owner file) |
 
 **Floor: Sonnet.** No agent runs below Sonnet. A request or override that names `haiku` is treated as
 `sonnet`: the mechanical outputs feed reviews and gates, and a missed failure costs more than the
@@ -162,8 +162,7 @@ retry. Spawn a new agent only when:
 
 - the model has to change (design ran on Opus under a rule and implementation is Sonnet, or the
   second retry steps up to Opus);
-- your environment says the session is on a Fable model and the request did not say
-  `model: fable`. A continued agent answers through a finished notice, which starts a new turn on
+- your environment says the session is on a Fable model and the user did not ask for Fable. A continued agent answers through a finished notice, which starts a new turn on
   the session's model, so continuing would move the orchestration onto Fable. Spawn a new agent
   in the foreground and point it at the design in the Feature Brief. It scans the repo again on
   Sonnet, which costs far less than the main loop on Fable;
@@ -175,7 +174,7 @@ retry. Spawn a new agent only when:
 
 ## Fable only when asked
 
-Fable runs in exactly two cases, and both are the user asking.
+Fable runs in exactly three cases, and all are the user asking.
 
 1. **The request says `model: fable`.** The run is `balanced`, except that the judgement steps run
    on Fable: **Plan**, the **`design` row of every task an escalation rule raised** (architects,
@@ -183,7 +182,11 @@ Fable runs in exactly two cases, and both are the user asking.
    Fable even when no rule fired, because the user asked. Everything else stays where `balanced`
    puts it: implementers, test-runner, surface maps, analysts and the other review passes stay on
    Sonnet, and the fixed Opus pins stay on Opus.
-2. **The user picks "Try once on Fable"** after a step has failed on Opus (failure escalation,
+2. **The user says so in plain words, or in the owner file.** "Use fable for all subagents making code
+   changes" puts it on exactly that work: the implementers. "Use fable" with nothing more, or
+   `agents-model: fable` in the owner file, means the same as `model: fable`. The latest thing the user said
+   wins, and a later "use opus" takes it back.
+3. **The user picks "Try once on Fable"** after a step has failed on Opus (failure escalation,
    step 3). One task, one attempt.
 
 Nothing else reaches it. `model: quality` tops out at Opus. Being launched from a Fable session is

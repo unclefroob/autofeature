@@ -97,14 +97,22 @@ The script is `workflow-scripts/award-clause-audit.js` in the plugin. `skills/aw
 starts it by path; that call has to live in the command file, because the plugin folder's path is only
 filled in there. **Workflow scripts have no database access and no shell**, so the enumeration, the
 citation index and the partition are built first by `af-award-clauses <CODE>`, which writes everything
-under `.autofeature/awards/<CODE>/clause-audit/` in the service, including `workflow-args.json`. The
-command reads that file and passes its content as `args`, a JSON object, not a string.
+under `.autofeature/awards/<CODE>/clause-audit/` in the service, including `workflow-args.json`. Then
+`af-award-run-file award-clause-audit <that file> --copy <that folder>` copies the folder into a new
+run folder, points the group paths at the copies, and writes `run.js`, the script with the args inside
+it, which the command starts by path. The next `af-award-clauses` overwrites the group files; the run
+folder keeps the ones the audit actually read.
 
 **Inputs** (`args`):
 
 - `award`, `service` (the absolute service path), `suites` (the path of `suites.tsv`).
 - `groups`: `[ { sections: ["15","16"], clauses: ["15","15.1",...], file: ".../g3.json" } ]`. The
   clause ids are small and are what the script checks the verdicts against; the text is in the file.
+- `appDoes`: what the calling app does itself, one duty a line, from `.autofeature/awards/app-does.txt`
+  in the service. Every auditor is told, and judges a duty met there by the coverage note that says
+  so; with no such note, it is a gap (the note is missing). Without the list, an auditor reports "the
+  app does this" as a gap, and the reverse mistake is worse: a note claiming the engine does what the
+  app does read as covered on Hospitality until the audit opened the code.
 - `maxGroups` (optional, default 80): a safety limit, not a sample. Groups past it are not audited, and
   their clauses are logged and returned as `cutByLimit`.
 

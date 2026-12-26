@@ -19,14 +19,17 @@ The ones that bite most often:
 After each clause:
 
 ```bash
-npm run rules:load && npm run closure -- <CODE> && npm test
+af-award-build <CODE> && af-award-db local -- npm run closure -- <CODE>
 ```
 
-Run it in the limited, logged form from Step 0 (`timeout`, output to a log, `exit=` printed).
+and the tests that read the clause. Then the whole suite before each push, in the
+logged JSON form from Step 0, compared with `af-award-failures`. It takes about 15
+minutes. An earlier loop ran only the load and closure and pushed a commit with five
+failing tests, because closure was green and nobody re-read the suite.
 
-`npm test` is in that chain deliberately. An earlier loop ran only
-`rules:load && closure` and pushed a commit with five failing tests, because
-closure was green and nobody re-read the suite count.
+**A clause is not closed until a person can use it.** If it needs an input, a record
+or a choice, name the screen that carries it (`award-map` Step 7.7). And check the
+other awards for the same words: `af-award-compare` lists them.
 
 ### The other awards may not move
 

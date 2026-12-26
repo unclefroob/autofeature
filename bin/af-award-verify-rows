@@ -5,7 +5,10 @@
 
 Runs awards/verify-rows.sql through af-award-db (local, or production with --prod) and writes, under
 the service's .autofeature/awards/<CODE>/:
-  verify-args.json      {award, rows}: the Workflow's args object, ready to pass as it stands
+  verify-args.json      {award, service, rows, choices}: the Workflow's args object. Make the run file
+                        from it with af-award-run-file award-verify <it>, which keeps a copy per run.
+                        choices are the open questions each customer answers for themselves, which only
+                        the reviewer of a disagreement is shown
   verify-excluded.json  every counted row not in rows, with the reason
 
 Then prints a short summary and the gate the command relies on:
@@ -45,6 +48,42 @@ def take(args, name):
         del args[i:i + 2]
         return val
     return ""
+
+
+def workflow_vocabulary():
+    """The closed lists the workflow hands its readers, read out of the script itself.
+
+    {table: {field: set of values}}. Empty when the script cannot be read, and then the check is
+    reported as not run instead of passing.
+    """
+    try:
+        src = open(os.path.join(ROOT, "workflow-scripts", "award-verify.js")).read()
+    except OSError:
+        return {}
+
+    def array(name):
+        m = re.search(r"const %s = \[(.*?)\n\]" % name, src, re.S) or \
+            re.search(r"const %s = \[(.*?)\]" % name, src, re.S)
+        return set(re.findall(r"'([a-z_]+)'", m.group(1))) if m else set()
+
+    out = {}
+    for tbl, field, name in (("rule_roster", "kind", "ROSTER_KINDS"),
+                             ("rule_break_placement", "kind", "BREAK_PLACEMENT_KINDS"),
+                             ("rule_allowance", "unit", "ALLOWANCE_UNITS")):
+        values = array(name)
+        if values:
+            out.setdefault(tbl, {})[field] = values
+    return out
+
+
+def customer_choices(svc, award):
+    """The award's open questions, from the service's own list. None when they cannot be read."""
+    code = ('import{readingsForAward}from"./src/rules/readings";'
+            'console.log("AF"+JSON.stringify(readingsForAward(%s).filter(r=>r.choice).map(r=>({clause:r.clause,'
+            'question:r.question,suggested:r.suggested,options:r.options.map(o=>o.key+": "+o.label)}))))' % json.dumps(award))
+    run = subprocess.run(["npx", "--no-install", "tsx", "-e", code], cwd=svc, capture_output=True, text=True)
+    line = next((x for x in run.stdout.splitlines() if x.startswith("AF[")), None)
+    return json.loads(line[2:]) if line else None
 
 
 def lit(s):
@@ -124,10 +163,11 @@ def main():
     outdir = os.path.join(svc, ".autofeature", "awards", award)
     os.makedirs(outdir, exist_ok=True)
     ensure_ignored(svc, os.path.join(outdir, "x"))
+    choices = customer_choices(svc, award)
     args_path = os.path.join(outdir, "verify-args.json")
     excl_path = os.path.join(outdir, "verify-excluded.json")
     with open(args_path, "w") as f:
-        json.dump({"award": award, "rows": rows}, f)
+        json.dump({"award": award, "service": svc, "rows": rows, "choices": choices or []}, f)
     with open(excl_path, "w") as f:
         json.dump(excluded, f, indent=1)
 
@@ -145,12 +185,29 @@ def main():
     print("COUNTED=%d PULLED=%d EXCLUDED=%d (unreadable %d, superseded %d)"
           % (counted, len(rows), len(excluded), len(unreadable), len(superseded)))
     print("rows per table: " + (", ".join("%s %d" % kv for kv in sorted(by_table.items())) or "none"))
-    print("distinct (table, clause text) groups: %d, so about %d readers plus a skeptic per disagreement"
-          % (len(groups), 2 * len(groups)))
+    print("distinct (table, clause text) groups: %d, so %s"
+          % (len(groups), "batched by default (above 40): 8 readers and one skeptic" if len(groups) > 40
+             else "about %d readers plus a skeptic per disagreement" % (2 * len(groups))))
     for e in excluded:
         print("  excluded\t%s\t%s\t%s" % (e["tbl"], e["clause"], e["reason"]))
 
+    # Gate 4. The readers pick from closed lists kept in the workflow script, which are copies of
+    # the service's own. A row whose value is missing from a list cannot be re-derived: both readers
+    # are forced to answer something else and the row comes back as a defect it is not. The lists
+    # went stale twice (24 of 46 roster kinds, 5 of 11 break placement kinds) with no check saying so.
+    vocab = workflow_vocabulary()
+    beyond = {}
+    for r in rows:
+        for field, known in vocab.get(r["tbl"], {}).items():
+            value = r["predicate"].get(field)
+            if value is not None and value not in known:
+                beyond.setdefault((r["tbl"], field), set()).add(str(value))
+
     failed = []
+    for (tbl, field), values in sorted(beyond.items()):
+        failed.append("%s.%s holds %s, which workflow-scripts/award-verify.js does not list. Add it "
+                      "there (with what its value holds) before running, or every such row reads as "
+                      "a defect." % (tbl, field, ", ".join(sorted(values))))
     if predicate and predicate != sql_tables:
         failed.append("tables differ. In verify-rows.sql only: %s. In PREDICATE_TABLES only: %s."
                       % (sorted(sql_tables - predicate) or "none", sorted(predicate - sql_tables) or "none"))
@@ -167,12 +224,18 @@ def main():
           % ("not run" if not predicate else ("PASS" if predicate == sql_tables else "FAIL")))
     print("check: COUNTED = PULLED + EXCLUDED: %s" % ("PASS" if counted == len(rows) + len(excluded) else "FAIL"))
     print("check: no COUNTED BUT UNREADABLE rows: %s" % ("FAIL" if unreadable else "PASS"))
+    print("check: every kind and unit the rows use is in the workflow's lists: %s"
+          % ("not run" if not vocab else ("FAIL" if beyond else "PASS")))
+    print("customer choices handed to the reviewer: %s" % (
+        "COULD NOT READ src/rules/readings, so a deliberate choice may come back as a defect"
+        if choices is None else len(choices)))
     print("args file: %s" % args_path)
     if failed:
         for f in failed:
             print("GATE FAILED: " + f)
         sys.exit(3)
     print("GATE PASSED")
+    print("next: af-award-run-file award-verify %s" % args_path)
 
 
 if __name__ == "__main__":

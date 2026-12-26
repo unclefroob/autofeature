@@ -290,9 +290,17 @@ cannot see.
 
 - **API:** run the jest suite (base test-runner) — it must be green; typecheck + build too (that's the CI gate).
 - **Web:** `npm run typecheck` + `npm run lint` (0 errors) + `npm test` (vitest) + `vite build` — all four, locally; SWA CI only builds.
-- **iOS: run `/autofeature:ritchies-ios-test`.** This machine has no Xcode and never will, so iOS verification is a hand-off to a Claude session on the Mac; that skill covers picking the right session (**by machine name, never by project name**), what to send, demanding the compile result before anything else, and the simulator pass. It ends in one of four verdicts and forbids warming one into another.
+- **iOS: run `/autofeature:ritchies-ios-test`.** Where this machine has no Xcode (`xcodebuild -version` fails), iOS verification is a hand-off to a Claude session on the Mac. On a Mac it runs here; that skill covers picking the right session (**by machine name, never by project name**), what to send, demanding the compile result before anything else, and the simulator pass. It ends in one of four verdicts and forbids warming one into another.
 
   The wait for the Mac session's reply has a 20-minute deadline (`orchestrator/run-limits.md` section 2); `/autofeature:ritchies-ios-test` (its Learnings section) says what to do when it passes.
 
   If no Mac is reachable, fall back to `swiftc -typecheck` and report **"compile-checked only"** — never "tested on simulator". Be aware `swiftc` is blind to the project file, so a newly added file that never made it into the target still passes. Default to **"never compiled"** when no compiler ran at all; that is an accurate gap, and it is worth more than a confident guess.
 - **Android:** this environment **can** build — try `:app:assembleDebug` with SDK + JDK17 + gradle-8.9 (toolchain details are in `ritchies/conventions.md`, Android section). If the toolchain isn't present, say "compile-checked only / NOT built." Never inflate. A Gradle build is a slow command: follow `orchestrator/run-limits.md` section 1 (20-minute limit, output to a log file, `run_in_background: true` or `timeout: 600000` on the Bash call, exit code as the verdict, stop the daemon you started).
+
+### Then finish the pipeline's own step
+
+This file replaces 8a to 8d of the pipeline's Step 8. Two parts of `${CLAUDE_PLUGIN_ROOT}/skills/autofeature/steps/08-verification.md`
+still run, after everything above: **8e** (the weakened-test check, in every repo) and **8f** (drive the real app
+as each kind of user, fix what it shows, go round until a round is clean). When a design was ingested, Step 10.6
+(`10-6-design-parity.md`) is part of each 8f round. For an iOS client on a machine without Xcode, the Mac session
+does the driving, and what it has not reported is "not tested".

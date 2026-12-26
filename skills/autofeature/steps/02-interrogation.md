@@ -29,6 +29,15 @@ tool, the base branch and why, the sibling repos with their branch and whether t
 uncommitted changes, and whether the repo has a `.autofeature/patterns.md`. Copy its output into
 the Feature Brief under `## Context`.
 
+**Look at the current code, not last week's.** Run `git fetch origin --quiet` in the repo first (it
+changes no file). If the checkout is behind `origin/<base>`, the Explore brief says so and tells the
+agent to search `origin/<base>` as well (`git grep <term> origin/<base>`). A feature that is already
+there is found now, and not after it has been built twice.
+
+**Sign-ins.** Run `af-signins`. It checks the tools the project file says a release needs, and finds an
+expired one while the user is still here. Name any that is not signed in, with the command to run, and
+carry on: only the release waits for it.
+
 Then, for what a script cannot know, spawn Explore. Don't grep and glob in main context:
 
 ```
@@ -74,9 +83,16 @@ From the `af-detect` output, record:
 
 ### 2c. Interrogation questions
 
-**AUTOMATED:** Answer interrogation questions from the Explore context. State assumptions in Feature Brief.
+**Both modes:** answer from what is already there: the request, the conversation it came out of, the
+Trello card, an approved design, the owner and project files, the Explore results. When the request is
+"build it" or "all of it", the conversation is the brief: read back what was agreed and take the whole
+of it.
 
-**CHECKPOINT:** Ask the 6 builder questions interactively. Then:
+**AUTOMATED:** Answer what is still open yourself and write each answer under `### Assumptions` in the
+brief, with what would change it.
+
+**CHECKPOINT:** Of the 6 builder questions, ask only the ones nothing above answers, with your recommended
+answer first. Then:
 
 > Feature Brief:
 > [content]

@@ -73,7 +73,7 @@ def setup():
 def base_env(scope=None):
     env = {k: v for k, v in os.environ.items()
            if k.lower() not in ("claude_plugin_option_hooks", "claude_plugin_option_checks", "af_hooks")}
-    env.update(AF_STATE_DIR=STATE, AF_HOOK_BIN=BIN, STUB_CALLS=CALLS, STUB_DIFF_OUT=DIFF_OUT)
+    env.update(AF_OWNER_FILE=os.path.join(TMP, "no-owner.md"), AF_STATE_DIR=STATE, AF_HOOK_BIN=BIN, STUB_CALLS=CALLS, STUB_DIFF_OUT=DIFF_OUT)
     if scope:
         env["AF_HOOKS"] = scope
     return env
@@ -263,6 +263,183 @@ def test_spawn_guard():
     check("another skill does not mark a run", spawn(nsid) == "")
 
 
+def test_fable_words():
+    for words in ("no questions, model: fable", "No rush, use fable", "don't ask me again, use fable",
+                  "use fable for all subagents making code changes", "Use Fable", "fable for the agents please",
+                  "run every agent on fable"):
+        sid = new_session()
+        hook(ev(sid, "UserPromptSubmit", prompt=words))
+        start_run(sid)
+        check("plain words, said before the run, allow Fable: %r" % words, spawn(sid, model="fable") == "")
+    for words in ("don't use fable for this", "why did it use fable", "never use fable for agents",
+                  "is this session on fable", "write a fable for kids"):
+        sid = new_session()
+        start_run(sid)
+        hook(ev(sid, "UserPromptSubmit", prompt=words))
+        check("not asking for Fable: %r" % words, denied(spawn(sid, model="fable")))
+    sid = new_session()
+    start_run(sid, "/autofeature:do model: fable build it")
+    hook(ev(sid, "UserPromptSubmit", prompt="stop, do not use fable any more"))
+    check("taking it back stops Fable", denied(spawn(sid, model="fable")))
+    hook(ev(sid, "UserPromptSubmit", prompt="use fable"))
+    hook(ev(sid, "UserPromptSubmit", prompt="use opus for the agents"))
+    check("naming another model later stops Fable", denied(spawn(sid, model="fable")))
+    sid = new_session()
+    start_run(sid)
+    for value, want in (("fable", False), ("quality", True)):
+        env = base_env()
+        env["AF_OWNER_FILE"] = os.path.join(TMP, "owner-%s.md" % value)
+        with open(env["AF_OWNER_FILE"], "w") as f:
+            f.write("# Owner\n\n- agents-model: %s\n" % value)
+        out = hook(ev(sid, "PreToolUse", tool_name="Agent", tool_input={"prompt": "x", "model": "fable"}), env=env)[1]
+        check("agents-model: %s in the owner file: Fable %s" % (value, "denied" if want else "allowed"), denied(out) == want)
+
+
+def test_shell_edits():
+    sid = new_session()
+    start_run(sid)
+    bash_ok(sid, "npm test")
+    bash_ok(sid, "cat > notes.md <<'EOF'\nx\nEOF")
+    bash_ok(sid, "grep -n foo src/a.ts > out.txt; python3 -c \"print(open('src/a.ts').read())\"")
+    for cmd in ("git show origin/main:src/a.ts > \"$TMPDIR/old.ts\"", "npm run report > report.html",
+                "python3 -c \"import sys;s=open('src/a.ts').read();sys.stdout.write(s)\"",
+                "python3 - <<'EOF'\ns=open('src/a.ts').read()\nopen('out.json','w').write(s)\nEOF",
+                "gh pr create --body \"moved x > src/app.ts\"", "cat > n.md <<'EOF'\n<code>src/app.ts</code>\nx > src/b.ts\nEOF",
+                "sed -n 1,5p src/a.ts", "git apply --check x.patch", "cp src/a.ts /tmp/a.ts", "echo it's"):
+        bash_ok(sid, cmd)
+        check("not a code edit: %r" % cmd[:50], not blocked(stop(sid, "All tests pass.")))
+    for cmd in ("sed -i 's|a|b|' src/a.ts", "perl -pi -e 's/a/b/' src/a.kt", "cp other.ts src/a.ts", "git apply x.patch",
+                "python3 - <<'EOF'\nfor p in ('src/a.ts','src/b.ts'):\n    s=open(p).read()\n    open(p,'w').write(s)\nEOF",
+                "python3 - <<'EOF'\np='/w/src/a.ts'; s=open(p).read()\ns=s.replace('a','b'); open(p,'w').write(s)\nEOF",
+                "node -e \"fs.writeFileSync('src/a.ts', x)\"",
+                "cat > src/a.ts <<'EOF'\nx\nEOF", "sed -i '' 's/a/b/' src/a.swift",
+                "python3 - <<'EOF'\np='x'\nopen('src/a.kt','w').write(p)\nEOF"):
+        sid = new_session()
+        start_run(sid)
+        bash_ok(sid, "npm test")
+        bash_ok(sid, cmd)
+        check("a shell edit after the tests counts: %r" % cmd[:24], blocked(stop(sid, "All tests pass.")))
+        bash_ok(sid, cmd + "\nnpm test")
+        check("an edit and a test run in one command is fine: %r" % cmd[:24], not blocked(stop(sid, "All tests pass.")))
+
+
+def test_ship_claims():
+    loader = importlib.machinery.SourceFileLoader("af_hook2", HOOK)
+    spec = importlib.util.spec_from_loader("af_hook2", loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    for text, want in (
+            ("Merged to main.", "merged"), ("The pull request is merged into `main`.", "merged"),
+            ("Deployed to dev.", "live"), ("Released 2.4.0 to TestFlight.", "live"), ("It is now live.", "live"),
+            ("Nothing is merged to main or deployed to dev.", None), ("It is ready to be deployed to dev.", None),
+            ("Not merged to main.", None), ("Shall I say it is live?", None),
+            ("When it is merged to main the site deploys.", None), ("You merged that to main last week.", None),
+            ("It will be released to the store on Monday.", None), ("I merged the two lists.", None),
+            ("Photos are uploaded to S3 through the new route.", None), ("The lock is released on unmount.", None),
+            ("The form is submitted on blur.", None), ("Search results are live.", None), ("It is live data.", None),
+            ("Uploaded build 41 to TestFlight.", "live"), ("The site is live.", "live"),
+            ("The old version was deployed to dev.", None), ("Opened the pull request.", None)):
+        check("ship claim %r -> %s" % (text[:44], want), mod.claims_shipped(text) == want, str(mod.claims_shipped(text)))
+    sid = new_session()
+    start_run(sid)
+    check("merged with nothing behind it: sent back", blocked(stop(sid, "Merged to main.")))
+    check("the same claim is sent back once only", not blocked(stop(sid, "Merged to main.")))
+    sid = new_session()
+    start_run(sid)
+    bash_ok(sid, "gh pr merge 12 --squash")
+    check("merged after gh pr merge: accepted", not blocked(stop(sid, "Merged to main.")))
+    bash_ok(sid, "cd /w && git push origin main && curl -s http://127.0.0.1:3000/health")
+    hook(ev(sid, "PostToolUse", tool_name="mcp__x__navigate", tool_input={"url": "http://localhost:3000/"}, tool_response={}))
+    check("live after only a push and this machine's own address: sent back", blocked(stop(sid, "Deployed to dev and it is live.")))
+    sid = new_session()
+    start_run(sid)
+    bash_ok(sid, "cat > n.md <<'EOF'\ncurl it later\nEOF")
+    check("a command only written into a file is not a look", blocked(stop(sid, "It is now live.")))
+    sid = new_session()
+    start_run(sid)
+    bash_ok(sid, "curl -sS -o /dev/null https://dev.example.com/health")
+    check("live after looking: accepted", not blocked(stop(sid, "It is now live.")))
+    sid = new_session()
+    start_run(sid)
+    hook(ev(sid, "PostToolUse", tool_name="mcp__railway__list-deployments", tool_input={}, tool_response=[]))
+    check("live after a hosting connector: accepted", not blocked(stop(sid, "Deployed to production.")))
+    sid = new_session()
+    start_run(sid)
+    bash_ok(sid, "git fetch origin && gh pr create --base main --title x")
+    check("a fetch and opening the pull request do not show a merge", blocked(stop(sid, "Merged to main.")))
+    sid = new_session()
+    start_run(sid)
+    hook(ev(sid, "PostToolUse", tool_name="mcp__x__navigate", tool_input={"url": "https://dev.example.com/"}, tool_response={}))
+    check("live after opening the real address: accepted", not blocked(stop(sid, "The site is live.")))
+    sid = new_session()
+    start_run(sid, "/autofeature:review")
+    check("a command that only reports is not checked", not blocked(stop(sid, "The app is live.")))
+    sid = new_session()
+    check("outside a run: not checked", not blocked(stop(sid, "Merged to main.")))
+
+
+def test_run_ends():
+    def compact(sid, cwd):
+        return (hook(ev(sid, "PreCompact", trigger="auto", cwd=cwd))[1],
+                hook(ev(sid, "SessionStart", source="compact", cwd=cwd))[1])
+
+    def folder(name):
+        d = os.path.join(TMP, name)
+        os.makedirs(d)
+        return d
+    sid, d = new_session(), folder("audit")
+    start_run(sid, "/autofeature:product-review")
+    check("an audit still working is in progress", all(compact(sid, d)))
+    stop(sid, "Here is the report.")
+    hook(ev(sid, "UserPromptSubmit", prompt="<task-notification>done</task-notification>"))
+    check("a finished notice does not end it", all(compact(sid, d)))
+    stop(sid, "Here is the report.")
+    hook(ev(sid, "UserPromptSubmit", prompt="thanks, now look at something else"))
+    d2 = folder("audit-after")
+    check("the user moving on ends an audit", compact(sid, d2) == ("", "") and not os.listdir(d2))
+    check("the checks stay on after it ends", denied(spawn(sid)))
+
+    sid, d = new_session(), folder("grows")
+    start_run(sid, "/autofeature:do build everything")
+    hook(ev(sid, "PreToolUse", tool_name="Skill",
+            tool_input={"skill": "autofeature:autofeature", "args": "triaged: build everything"}))
+    hook(ev(sid, "PreToolUse", tool_name="Skill", tool_input={"skill": "autofeature:patterns", "args": "check"}))
+    stop(sid, "Which one?")
+    hook(ev(sid, "UserPromptSubmit", prompt="the first"))
+    check("a build that calls its own reviews stays a build", all(compact(sid, d)))
+    check("and is named as the build", state_of(sid)["run"]["command"] == "autofeature:autofeature", str(state_of(sid)["run"]))
+    bash_ok(sid, "cat x.md | grep 'Status: SHIPPED'")
+    check("reading the word SHIPPED ends nothing", all(compact(sid, d)))
+    bash_ok(sid, "cat >> .autofeature/checkpoints/a.md << 'EOF'\n\nStatus: SHIPPED\nEOF")
+    check("writing Status: SHIPPED ends the build", compact(sid, d) == ("", ""))
+    start_run(sid, "/autofeature build the next one")
+    check("a new command starts a new run", all(compact(sid, d)))
+
+    sid, d = new_session(), folder("stale")
+    start_run(sid, "/autofeature build it")
+    path = os.path.join(STATE, "sessions", sid + ".json")
+    with open(path) as f:
+        st = json.load(f)
+    st["run"]["at"] = st["run"]["since"] = int(time.time()) - 13 * 3600
+    with open(path, "w") as f:
+        json.dump(st, f)
+    check("a run untouched for 13 hours is over", compact(sid, d) == ("", ""))
+
+
+def test_checkpoint_kept_out_of_git():
+    d = os.path.join(TMP, "gitrepo")
+    os.makedirs(d)
+    subprocess.run(["git", "init", "-q", d], check=True)
+    sid = new_session()
+    start_run(sid, "/autofeature build it")
+    for _ in range(2):
+        hook(ev(sid, "PreCompact", trigger="auto", cwd=d))
+    out = subprocess.run(["git", "-C", d, "status", "--porcelain", "-uall"], capture_output=True, text=True).stdout
+    with open(os.path.join(d, ".git", "info", "exclude")) as f:
+        n = f.read().count("/.autofeature/checkpoints/")
+    check("the plugin's checkpoint does not show up as a new file", out == "" and n == 1, "%r, %d lines" % (out, n))
+
+
 def transcript(model):
     p = os.path.join(TMP, "t-%s.jsonl" % model)
     lines = [
@@ -412,6 +589,17 @@ def test_precompact():
           and text.startswith("# Checkpoint written by the plugin before the conversation was summarised"), text[:200])
     check("the checkpoint copies the Limits block", "fix attempts: 2 of 3" in text and "## Other" not in text)
     check("PreCompact prints the keep-in-summary line", "07-implement.md" in out and wt in out, out)
+    sid2 = new_session()
+    start_run(sid2)
+    hook(ev(sid2, "PostToolUse", tool_name="Bash", tool_input={"command": "git log -- /p/skills/award-map/steps/06-author.md"},
+            tool_response={"stdout": ""}))
+    check("a step file named in a command that does not read it is not counted",
+          not state_of(sid2).get("last_step"), state_of(sid2).get("last_step"))
+    hook(ev(sid2, "PostToolUse", tool_name="Bash",
+            tool_input={"command": "cd /x || exit 1; cat -n /p/skills/award-map/steps/06-author.md | head"},
+            tool_response={"stdout": "..."}))
+    check("a step file read through the shell counts as read", state_of(sid2).get("last_step") == "/p/skills/award-map/steps/06-author.md",
+          state_of(sid2).get("last_step"))
 
     sid2 = new_session()
     cwd = os.path.join(TMP, "plain")
@@ -528,6 +716,11 @@ def main():
         test_files()
         test_claim_matcher()
         test_spawn_guard()
+        test_fable_words()
+        test_shell_edits()
+        test_ship_claims()
+        test_run_ends()
+        test_checkpoint_kept_out_of_git()
         test_fork()
         test_breaker()
         test_tests_pass()

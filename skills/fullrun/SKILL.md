@@ -19,6 +19,7 @@ allowed-tools:
   - WebSearch
   - Agent
   - SendMessage
+  - ListAgents
   - Workflow
   - Skill
   - TaskCreate
@@ -27,20 +28,23 @@ allowed-tools:
   - TaskStop
   - PushNotification
   - mcp__trello__get_card
+  - mcp__trello__getCard
   - mcp__trello__get_acceptance_criteria
   - mcp__trello__get_checklist_items
   - mcp__trello__add_comment
+  - mcp__trello__addComment
+  - mcp__trello__getLists
+  - mcp__trello__moveCard
   - mcp__railway__check_railway_status
   - mcp__railway__list_projects
   - mcp__railway__list_services
   - mcp__railway__get_logs
-  - mcp__railway__deploy
   - mcp__railway__list_variables
   - mcp__netlify__netlify-project-services-reader
   - mcp__netlify__netlify-deploy-services-reader
 ---
 
-**Models.** Every agent this command spawns names its model and passes `run_in_background: false`, per `${CLAUDE_PLUGIN_ROOT}/orchestrator/model-tiers.md`. Fable is used only when the request says `model: fable`. If your environment says you are running on a Fable model, say once: "This session is on Fable, so the orchestration follows Fable after this turn. Agents stay on Sonnet and Opus." Then carry on.
+**Models.** Every agent this command spawns names its model and passes `run_in_background: false`, per `${CLAUDE_PLUGIN_ROOT}/orchestrator/model-tiers.md`. Fable is used only when the user asks for it (`model: fable`, plain words such as "use fable", or `agents-model: fable` in their owner file). If your environment says you are running on a Fable model, say once: "This session is on Fable, so the orchestration follows Fable after this turn. Agents stay on Sonnet and Opus." Then carry on.
 
 # AutoFeature FullRun — With Deploy Verification
 
@@ -84,7 +88,7 @@ never paste a placeholder into a shell command.
 
 | Setting | Value | Fallback when unset |
 |---------|-------|---------------------|
-| Default mode | `${user_config.default_mode}` | ask, as Step 1 of the pipeline says |
+| Default mode | `${user_config.default_mode}` | the owner file's `mode:`, else ask, as Step 1 of the pipeline says |
 | Repos folder | `${user_config.repos_folder}` | the folder that holds the current repo, then `~/dev` |
 | Ardour workspace | `${user_config.ardour_workspace}` | ask once, when a request names an Ardour handoff that can't be found |
 
@@ -112,7 +116,7 @@ This command is the autofeature pipeline plus three additions. Every step not li
 | 1 | Task list addition: add Task 11 for deploy verification | `steps/01-task-list.md` |
 | 2 | Platform detection: match the repo to a Netlify site and a Railway service | `steps/02-platform-detection.md` |
 | 10 | PR body addition: a `## Preview` placeholder section | `steps/10-pr-preview.md` |
-| 10.6 | Deploy verification: wait for preview deploys, E2E smoke against real URLs. **Updates the pull request.** | `steps/10-6-deploy-verify.md` |
+| 10.6 | Deploy verification: wait for preview deploys, E2E smoke against real URLs. **Updates the pull request.** Runs before the pipeline's Step 10.7, whose release question reports what it found. | `steps/10-6-deploy-verify.md` |
 
 ## Final Output Addition
 

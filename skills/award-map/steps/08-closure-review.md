@@ -1,17 +1,84 @@
 ## Step 8: Closure run and review pack — HARD CHECKPOINT
 
+(In `mode:unattended` the checks below run in full and the decisions go into the review pack. See Args in the main file.)
+
 ```bash
-af-run --kind tests --log .autofeature/logs/step8-closure.log -- bash -c \
-  'npm run rules:load && npm run verify && npm run closure -- <CODE> \
-  && npm run closure -- MA000004 && npm test && npm run typecheck'
+af-award-build <CODE>
+af-award-db local -- npm run verify
+af-award-db local -- npm run closure -- <CODE>     # and for every other mapped award
+af-award-compare <CODE>
+npm run typecheck
+# then the whole suite, in a checkout and on a database of its own (below), compared by name:
+af-award-failures .autofeature/logs/baseline-test.json .autofeature/logs/suite-<short sha>.json
 ```
 
-Handle any verdict other than `af-run: PASSED` as `orchestrator/run-limits.md` says. Run it with
-`timeout: 600000`, or in the background if it is likely to take longer.
+Run the suite with `timeout: 600000`, or in the background if it is likely to take longer. A run that
+timed out or went silent is handled as `orchestrator/run-limits.md` says; one that finished with
+failures is judged by `af-award-failures`. A test renamed or replaced on purpose is explained, one
+line each, in `.autofeature/awards/<CODE>-gone.tsv` and passed with `--gone`; a new failure is fixed.
 
-Every axis zero, retail still accounted, the suite green and no fewer tests than
-the Step 0 baseline. **Anything else is not done**, and the report says which
-axis is open rather than describing the run as nearly finished.
+**The whole suite runs in a checkout of its own, on a database of its own, on the commit being
+shipped.** The suite takes most of an hour on an award this size, and run in the working checkout it
+reads files that change under it and a database the next build replaces. So:
+
+```bash
+af-worktree new <code>-suite --repo <service> --from HEAD --branch award/<code>-suite --link data/raw
+# a copy of the seed database for it alone, named for the commit
+af-award-db local -- psql_query "CREATE DATABASE award_suite_<short sha> TEMPLATE <the test seed database>"
+# in that checkout, with DATABASE_URL naming that copy in the SAME Bash call, through the test lock:
+flock <service>/.autofeature/run-state/test.lock af-run --kind tests --cwd <suite checkout> \
+  --log .autofeature/logs/suite-<short sha>.log -- npx vitest run --reporter=default \
+  --reporter=json --outputFile.json=<service>/.autofeature/logs/suite-<short sha>.json
+af-award-failures .autofeature/logs/baseline-test.json .autofeature/logs/suite-<short sha>.json --gone .autofeature/awards/<CODE>-gone.tsv
+```
+
+`af-award-failures` compares by test name, so the checkout's path does not matter. It prints three
+lists: new failures, tests in the baseline that did not run now (a renamed test needs its line in the
+`--gone` file, saying what replaced it), and the ones fixed. Every commit after a run invalidates it:
+the run that counts is the one on the last commit, so run it again there, and say in the review pack
+which commit it ran on.
+
+**Done is all of these, on the commit being shipped. Anything else is not done**, and the report says
+which one is open rather than describing the run as nearly finished:
+
+| Check | Done |
+|---|---|
+| `closure`, coverage | `IMPLEMENTED` |
+| `closure`, correctness | `VERIFIED`, every predicate row, 0 real findings open |
+| `closure`, audit | `AUDITED`, every clause of the award, 0 gaps, 0 mismodelled |
+| `award-scenarios` | 0 engine defects; each ambiguous one explained |
+| `af-award-compare` | `ALL SETTLED`, each line with its reason |
+| Step 7.7's table | no empty cell; the screens driven and pictured |
+| the suite | `GATE PASSED` by name, in the engine, the app and the manager |
+| every other mapped award | `closure` word for word as at Step 5, and no snapshot moved unexplained |
+
+Until 23 December 2026 this step asked for closure, the wording check and the suite. Fast Food met
+that, and was then found to underpay in three places and to lack most of its labels and records.
+
+### Recorded files this award joins
+
+Each is written from the committed rule files, and each has a test that goes stale without it:
+`npm run snapshot -- <CODE>`; the pay samples (`npm run au:record`, after adding the award to
+`test/au-regression/corpus.ts`; it records only from a clean checkout and goes in a commit titled "AU
+CHANGE"); and the seed.
+
+**Recording the pay samples again re-records every award already shipped**, and the new award's
+shared work moves a lot of their wording (a note now names each award's clause). Before committing:
+
+```bash
+af-award-au-diff            # from the service folder, after npm run au:record
+```
+
+It sorts every field that moved into money, wording, stamp (a version hash) and other, prints an
+example of each money and other line, and exits 3 if any money moved or a case went. Commit the
+re-recording **on its own**, with the tool's last line in the message ("No dollar figure moved: ...")
+and one sentence on each `other` line. A money line is not committed with the re-recording at all: it
+is a change to what an award in production pays, and goes back to Step 8's snapshot rule, with its
+cause and its own commit. On Hospitality 1,413 cases moved, all of them wording or stamps but one new
+customer-choice record on General Retail, and the statement was what made the commit reviewable. The committed seed has no text for this award, so its new source is a dump of
+the Step 1 base: `npm run seed:regenerate -- --source <dump of the base> --dump
+db/seed/award-snapshot.dump`, into an empty database, with PostgreSQL 16's tools. A test that used this
+award as its example of one never mapped or never audited needs a different example.
 
 ### The already-shipped awards must price exactly what they priced at Step 0
 
@@ -45,9 +112,9 @@ precisely so it can be read rather than counted, and a snapshot regenerated
 without reading it is worse than no snapshot, because it launders the change
 into the baseline.
 
-**`closure` now exits 1 while any `Pending:` remains, so the chain above stops
-here on an unimplemented award. That is the gate working, not a failure of the
-command.**
+**`closure` exits 1 while any `Pending:` remains, or while the wording check is
+missing or out of date. That is the gate working, not a failure of the command.
+It does not exit 1 for a missing clause audit: read its `audit` line.**
 
 IMPLEMENTED is the outcome. ACCOUNTED is a step — it tells you the backlog you
 are holding is complete rather than a floor, which is worth knowing and is not a
@@ -128,7 +195,7 @@ expensive to reconstruct months later.
 Then emit `.autofeature/awards/<CODE>-review.md`, for a person who knows the
 award and not SQL:
 
-- the closure table, all eight axes at zero
+- the table of eight checks above, each with its result, then the closure table
 - **every rule row, with its clause reference and the award's own words beside
   it**, grouped by clause, so the whole reading can be reviewed by reading one
   column
@@ -148,11 +215,26 @@ award and not SQL:
   goes first: it is the only part of the backlog that cannot be burned down
   inside the compliance service. See `awards/data-requirements.md`
 - the refusal ledger from Step 4, meaning what this award cannot say and why
+- Step 7.7's table of what each input is entered on, with the screenshots
+- every customer choice this award offers, the answer it starts from, and what
+  the other answer does
+- what `af-award-compare` found that was settled rather than built, with reasons
 - what is `derived` rather than `published`, with the clause that justifies it
 - source provenance: award text URL, retrieval date, compilation date, checksums,
   and the workbook release
 - the assumptions, in the `notes` style the service already uses, each stating
   which direction it errs in
+- **shared changes that reach the awards already shipped**: each change to shared code, schema or a
+  sibling's file this run made, the awards it reaches, and whether money moves on any of them (from
+  the snapshot and `af-award-au-diff`, not from reading the change)
+- **reloads owed**: every award whose rules must be loaded again in production for this release, with
+  the migration or file that needs it (Step 9.5 does them; this is the list it works from)
+- **defaults the owner must confirm for this award**: every customer choice's starting answer and every
+  assumption a person has to agree to before a customer relies on it
+- **faults left open**, by clause: each medium or low real fault from Step 7.5 not fixed, and each
+  shared-code suspicion from Step 4 not yet run, with who it underpays or "nobody"
+- **inputs with no screen yet**, by name, from Step 7.7a, each with what the engine does without it.
+  Say plainly that these are not entered anywhere today
 
 **Stop and present the review pack to the user.** This is a hard checkpoint in
 `mode:automated` too — closure and a passing suite are evidence a mapping is

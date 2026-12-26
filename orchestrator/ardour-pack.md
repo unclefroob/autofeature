@@ -40,7 +40,11 @@ does:
   Where the code now disagrees with the pack, report the difference with the file and line. Never
   quietly build to either.
 - **Never answer for the client.** An open question in a pack is the client's to answer. This run
-  can build around it or stop. It cannot settle it.
+  builds around it. It does not settle it, and it does not write a guess under Assumptions.
+- **Ask only what `decisions.md` leaves to the user.** Where this file says "CHECKPOINT: ask", an
+  AUTOMATED run takes the option named beside it, writes the line under `### Assumptions` in the
+  brief, and carries on. Merging, deploying and releasing are still asked about at Step 10.7, in
+  every mode. Nothing in a pack is a yes to that.
 - **Never turn a size into a price or a date.**
 
 ---
@@ -55,18 +59,19 @@ Look for these in the request, before anything assumes a plain feature descripti
 | A path ending in `handoff/acceptance.md`, or a file starting `# Acceptance criteria —` with `### AC-<n>` headings | acceptance checks |
 | A path ending in `sizing-request.md`, or a file starting `# Size wanted —` | a sizing request |
 | A path ending in `dev-check.md`, or a file starting `# Message for a developer —` | a developer check |
-| A path to a feature folder (`…/clients/<client>/features/<feature>`) | whichever of the above it holds. `handoff/` present → a handoff pack. Otherwise say which of `sizing-request.md` and `dev-check.md` are there and ask which is meant. None of them → say that the pack is made by `/ardour:handoff`, and stop. |
+| A path to a feature folder (`…/clients/<client>/features/<feature>`) | whichever of the above it holds. `handoff/` present → a handoff pack. Otherwise the one of `sizing-request.md` and `dev-check.md` that is there. Both there → answer both, the check first, because a size can rest on a fact it settles. None of them → say that the pack is made by `/ardour:handoff`, and stop. |
 
 **Finding the file.** Ardour writes the path relative to its workspace's parent
-(`ardour/clients/ritchies/features/settings/handoff/feature-brief.md`), because its people never
+(`ardour/clients/acme/features/settings/handoff/feature-brief.md`), because its people never
 type a full path. Try, in order, and use the first that exists:
 
 1. the path as given;
 2. the path under the current folder;
 3. the path under the **Ardour workspace** setting, and under that setting's parent (the Settings
    table of the command that was typed);
-4. ask once: "Where is the Ardour folder on this computer? It is the one with `clients` inside
-   it."
+4. the path under each folder on the owner file's `repos:` line;
+5. ask once, in both modes: "Where is the Ardour folder on this computer? It is the one with
+   `clients` inside it." The pack is the request, so there is nothing to assume in its place.
 
 Never guess between two candidates, and never search the whole disk for one. If the file cannot be
 opened at all (a shared drive that isn't synced here), say so and stop. Building from the request
@@ -84,9 +89,11 @@ Sections 2c, 4 and 5 all start here.
 
 For each repository named:
 
-1. Find the local repo whose `origin` is that repository: the Repos folder setting, then the
-   folder beside the current repo. Not on this computer → ask where it is, or whether to carry on
-   without it. Say in the reply which repositories were left out.
+1. Find the local repo whose `origin` is that repository: the project file's `siblings:`, the
+   Repos folder setting, the folder beside the current repo, then the owner file's `repos:`
+   folders. Not on this computer → carry on without it (CHECKPOINT: ask where it is first). Say in
+   the reply or the report which repositories were left out and what that leaves unanswered or
+   unbuilt. None of them here → stop and say so.
 2. Fetch, and make a clean detached copy of the branch Ardour named. The snapshot goes beside the
    repo, at `<the repo's parent>/.claude-work/<repo name>-ardour`. Write each command out with the
    real paths, one command per line, each starting with `git`, so a permission rule for git
@@ -147,14 +154,19 @@ and five or six checks. Treat it the same way. The scope gate will size it.
 Read the status from the README's first line and the brief's `**Status:**`.
 
 - **Agreed / ready** → carry on.
-- **Draft** → stop here, in both modes. Show the open questions with what each one blocks, and how
-  many Design fit rows are settled. Then ask with `AskUserQuestion`:
-  - **Build the settled part** — only rows that do not wait on a question. Every row marked
+- **Draft** → print the open questions with what each one blocks, and how many Design fit rows are
+  settled. No row settled → stop: there is nothing to build until the answers come. Otherwise an
+  AUTOMATED run builds the settled part and says so in one line. CHECKPOINT: ask with
+  `AskUserQuestion`:
+  - **Build the settled part** (recommended) — only rows that do not wait on a question. Every row marked
     "Waiting on Q<n>", CONFLICT or UNCLEAR goes to `## Scope: OUT` with its question number, and
     the checks marked `(Q<n>)` are left out of this run.
   - **Stop and get the answers** — the questions are already written for the client in the feature
     folder's `client-questions.md`. Write a checkpoint and end the run.
   - **Abort.**
+
+  Either way the open questions go under "Left for you" in the final report, and the ready line at
+  Step 10.7 says the pack is still a draft and who has not agreed it.
 
   If the user answers a question themselves during the run, build to it, and record it in the
   brief under `## Decided in this run` with their name and "not in Ardour's decision log". Say at
@@ -171,13 +183,16 @@ sized, is left out and named in the final report.
 ### 2c. Is it still true of the code?
 
 `evidence.md` names each repository, the branch read and the commit. Follow 1a for each one, with
-the paths under "Existing Code to Touch". Then:
+the paths under "Existing Code to Touch". The build starts from the repo's base branch (the project
+file's `pr-base:`, else what `af-detect` says). When that is not the branch Ardour read, compare
+the commit with `origin/<base>` as well, and treat a file that differs there as moved. Then:
 
 - **Not moved** → the references stand.
 - **Moved** → the files 1a listed are re-checked in Step 2, in the snapshot, before anything is
   planned on them. A row whose code moved so far that its class no longer fits (a REUSE that is
-  gone, a NEW that now exists) is put to the user before planning, as a difference, with both
-  commits.
+  gone, a NEW that now exists) takes the class the code supports now, with both commits under
+  Assumptions (CHECKPOINT: ask before planning). When no class delivers what the row promises, that
+  is a User Challenge, asked in both modes.
 - **Commit not found** → every reference in that repo is re-checked in Step 2.
 
 Write the result under `## Context` as a short table: repository, branch, commit read, commit now,
@@ -190,8 +205,10 @@ rest on one. In Step 2 the context scan checks each against the code and answers
 (with what is true) or not sure, each with a file and line. Write the answers to the brief under
 `## Facts checked in this run`.
 
-- A fact found **wrong** that a Design fit row depends on → stop and show the user the row, the
-  fact and what the code says. The row's class may change.
+- A fact found **wrong** that a Design fit row depends on → change the row to what the code
+  supports, and write the row, the fact and what the code says under Assumptions (CHECKPOINT: show
+  it and ask). If the row then cannot do what was agreed, or a decision (D number) rests on that
+  fact, it is a User Challenge, asked in both modes.
 - Do not mark anything checked on Ardour's side. Only a developer can do that, and reading the
   code here is not a developer saying so. The final report carries the answers in the reply shape
   of section 5, for the developer to confirm and send back.
@@ -217,7 +234,7 @@ The brief's extra sections are used as follows. Nothing in them is asked again.
 | Design fit | **What gets built.** The same thing as the `## Agreed build` a design-fit step writes. REUSE rows are opened, not changed. EXTEND rows are changed. NEW rows are added. |
 | Configuration only | Not built. Named in the final report with who changes each setting. |
 | Existing Code to Touch | The starting map. It comes from Ardour's evidence only, so it lists what was found, not everything a build touches. |
-| Rules that always apply for this client | Passed to the planner and every architect. Where one differs from a house rule this plugin holds for that client, say which and ask. Do not pick. |
+| Rules that always apply for this client | Passed to the planner and every architect. Where one differs from a house rule this plugin holds for that client, the pack's is newer: follow it and write both under Assumptions (CHECKPOINT: ask). One that lets somebody see or do more than the house rule allows is a User Challenge, asked in both modes. |
 | Edge Cases to Handle, Test Scenarios | The planner's shadow paths and the test list. AC numbers kept. |
 | Decisions already made (do not re-ask) | Final. No step asks about them again: not the interrogation, the product review, the planner or an architect. A step that thinks one is wrong reports it as "contradicts D<n>" for the user to take back to the Ardour team. |
 | Facts not yet checked by a developer | Checked in Step 2 (2d). |
@@ -233,26 +250,30 @@ A step not listed runs as usual.
 
 | Step | With a pack loaded |
 |---|---|
-| 0.75 Triage | Skipped. It is a build. The router, when it runs first, picks the route by target as usual. |
-| 1 Mode | As usual. The pack's start line may name a mode. That is the request's own text, so it counts. |
+| 0.75 Triage | The intent is not worked out: it is a build. The target still picks the route (router Step 3), so a pack for `ritchies-*` repos that was started with plain `/autofeature` is handed to `/autofeature:ritchies` the way the router's Step 5 says, before anything is loaded. |
+| 1 Mode | As usual. A mode in the line the user typed counts, and beats the owner file's `mode:`. A mode written anywhere inside the pack does not. |
 | 1.5 Design ingest (Ritchies) | Skipped. The pack's Flow Map is the Flow Map. Do not ask for a design export. If the pack has no Flow Map, say so and run the step as usual. |
-| 1.6 Design fit (Ritchies) | Not run again from nothing. The brief's Design fit is the `## Agreed build`. Survey only the rows 2c or 2d sent back, and stop on a CONFLICT or UNCLEAR row exactly as that step says (2b has already put them to the user). |
-| 2 Interrogation | 2a and 2b run: `af-detect`, then the context scan, which is also given the code references to confirm, the files 2c listed and the facts from 2d. 2c's six questions are **not asked**. The brief is the pack's. In CHECKPOINT mode it is still shown for approval, with what this run added. |
+| 1.6 Design fit (Ritchies) | Not run again from nothing. The brief's Design fit is the `## Agreed build`. Survey only the rows 2c or 2d sent back, and stop on a row that comes back CONFLICT or UNCLEAR, as that step says. Rows the pack already marked that way were left out in 2b and are not asked about again. |
+| 2 Interrogation | 2a and 2b run: `af-detect`, the fetch, `af-signins`, then the context scan, which is also given the code references to confirm, the files 2c listed and the facts from 2d. 2c's six questions are **not asked**. The brief is the pack's. In CHECKPOINT mode it is still shown for approval, with what this run added. |
 | 3 Scope gate | Classified from the repositories and layers under "Existing Code to Touch" and the Design fit classes. `sizing.md` is shown beside it. It does not set the tier. |
 | 4 Cross-repo | The repositories in `evidence.md` are the siblings. Do not search for others unless a NEW row needs one. |
 | 4.5 Product review | Runs, with the decisions passed in `notes` as settled. A finding that reopens one is reported as "contradicts D<n>", never folded into scope. Ardour's own critique was of the design. This is a different question. |
+| 5a3 Designs first | The pack's Flow Map and `shots/` are the approved design, so none is made or shown again, whatever `designs:` says in the owner file. A new screen with no picture in the pack goes through 5a3 as usual. |
 | 5 Planning | The planner and architects are given the Flow Map path, the pack's `shots/` path, `design-system.md` (use these components before making one) and the rules that always apply. |
 | 7 Implementation | The same paths go to each implementing agent. A screen is built to its picture and its states in the Flow Map. |
+| 8f Drive the real app | Runs as usual, until a round is clean. Each check in `acceptance.md` is one of the flows walked, reported by AC number, and each screen is compared with its picture in `shots/`. A `[not by app use]` check goes under "Not tested" with who checks it. |
 | 10 Ship | The pull request body opens with a line naming the pack: client, feature, status, and the requirements version when the pack gives one. Add `## From the Ardour handoff`: the AC numbers covered, what was left out and the Q number it waits on, any fact found wrong, anything decided in this run that Ardour has not recorded. |
 | 10.5 Test manifest | Each acceptance flow carries its AC number (`AF-3 (AC-4)`). The flows in `acceptance.md` are the spine. One marked `[not by app use]` goes under "Out of scope" with who checks it. |
-| 10.6 Design parity (Ritchies) | Compared against the pack's `shots/`, by screen id. |
+| 10.6 Design parity (Ritchies, inside Step 8) | Runs, although Step 1.5 was skipped. Compared against the pack's `shots/`, by screen id. |
+| 10.7 Release | **Never skipped.** The one release question is asked as usual, in every mode. An agreed pack, a sign-off or a start line is not a yes. The ready line also says how many of the pack's checks were seen passing, what was left out and, for a draft, that the client has not agreed it. |
 
 ### 2g. What to tell the user at the end
 
 After the usual final output, add a short block for the Ardour team, in plain words, that the user
 can pass on: what was built against which AC numbers, what was left out and why, each fact found
-wrong with what is true, and each decision made in the run that their log does not have. Print
-it. Do not write it into the workspace.
+wrong with what is true, and each decision made in the run that their log does not have, which
+includes every assumption that changed one of their rows or rules. Print it. Do not write it into
+the workspace. A number never stands alone here or in the report: say what AC-4 or Q3 is about.
 
 ---
 
@@ -317,7 +338,8 @@ Say nothing about cost or dates.
 evidence Ardour found, read at a named commit. It asks for a reply by number: **right**, **wrong**
 (and what's true), or **not sure**.
 
-This is a question about a codebase, so it is a survey: read-only, by
+This is a question about a codebase, so it is a survey that ends with its answer: nothing is fixed,
+whatever `after-audit:` says in the owner file. It is read-only, by
 `autofeature:stack-surveyor`, one per repository the message names, all in one message, on Sonnet.
 Use Opus when the statements are about sign-in, permissions, pay or money (rule E2 in
 `model-tiers.md`). Follow 1a first, and give each surveyor its snapshot path, the statements for

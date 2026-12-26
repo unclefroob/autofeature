@@ -16,6 +16,16 @@ into one of three buckets.
 - **Refuse** — modelling it faithfully is not possible, or the award defers to
   something outside the system. Write the refusal, cite the clause, move on.
 
+**This file explains the tables people get wrong. The database is the list.** On 23
+December 2026 there were 38 and this file named 18. Before saying a clause needs a
+capability, read what exists, with each table's own description, and every closed
+list as it stands:
+
+```bash
+af-award-db local -- psql_query "SELECT c.relname || ': ' || coalesce(obj_description(c.oid), '(no description)') FROM pg_class c WHERE c.relkind = 'r' AND c.relname LIKE 'rule\\_%' ORDER BY 1"
+af-award-db local -- psql_query "SELECT conrelid::regclass || ' ' || pg_get_constraintdef(oid) FROM pg_constraint WHERE contype = 'c' AND conrelid::regclass::text LIKE 'rule\\_%' AND pg_get_constraintdef(oid) LIKE '%ARRAY%' ORDER BY 1"
+```
+
 A concept the data model has no field for has **no interpretation, right or
 wrong, and will never produce a finding**. That is why the ledger of what cannot
 be expressed matters as much as the rules that can.
@@ -108,18 +118,10 @@ some levels. Falling back to the adult rate invents a rate.
 kind that does not exist is refused rather than approximated. Adding one is a
 code change with a test, never a configuration change.
 
-Kinds implemented today:
-
-```
-min_engagement            max_daily_hours            meal_break_after
-rest_between_shifts       max_consecutive_days       max_days_per_week
-consecutive_days_off      max_days_per_cycle         ordinary_hours_continuous
-transport_reimbursement   part_time_ordinary_ceiling sunday_days_off
-shiftwork_public_holiday_avoidance                   roster_change_notice
-no_mixed_shiftwork        roster_period_max          shift_hours_continuous
-recall_minimum            outside_agreed_pattern     excess_travel_costs
-travelling_time           moving_expenses
-```
+The kinds implemented today are the `rule_roster` line of the second query above (47 on 23 December
+2026; a list kept here fell to half of them). What each `value` holds is in
+`src/engine/roster/types.ts` and, for the less obvious, `ROSTER_KIND_NOTES` in
+`workflow-scripts/award-verify.js`.
 
 Every rule declares `window_days`, the surrounding roster it needs either side.
 Given less, the engine reports `unevaluated`, never compliant.
@@ -130,15 +132,19 @@ converts its excess through `rule_overtime_threshold` and a second path to the
 same conversion would double-count it. **Only a rule that can NAME the breaching
 day may carry a pay consequence.**
 
+Concepts that were missing once and now exist, so check them before asking for a
+capability: split shifts (`max_split_spread`, and the `allowance.split_shift` term),
+annualised wages (`rule_annualised_wage`), rostered days off (`rdo_minimum`,
+`rdo_notice`, `rdo_continuous_hours`, `cycle_ordinary_hours`), time off instead of
+overtime (`rule_toil` and the app's ledger), and from Hospitality a meal break the employee asks for
+(`elective_meal_break`), a class of employee who may not be put on shiftwork (`no_shiftwork`) and
+remote catering cycles (`remote_catering_cycle_hours`).
+
 Common concepts with **no kind today**, which a new award may need. Each is a
 capability decision, not a configuration one:
 
-- broken shifts and split shifts (a day worked in two or more separate periods)
 - sleepovers and on-call or standby periods
 - 24-hour care and other whole-of-day engagements
-- annualised salary arrangements and their reconciliation
-- rostered days off as a work-cycle mechanism rather than as leave
-- time off in lieu ledgers, where the award allows accrual instead of payment
 - minimum breaks between roster cycles rather than between shifts
 
 ### `rule_break_entitlement` — what a shift of a given length is OWED
@@ -167,8 +173,8 @@ these back `unevaluated`.
 The amounts stay in the Commission's tables. This says what triggers one.
 
 `trigger` is closed: `employee_attribute`, `location_attribute`, `shift_event`,
-`claim`. `unit` is closed: `per_hour`, `per_shift`, `per_week`, `per_occasion`,
-`per_km`.
+`claim`. `unit` is closed: `per_hour`, `per_shift`, `per_day`, `per_week`,
+`per_occasion`, `per_km`.
 
 **Nothing is inferred.** Whether somebody holds a first aid certificate is a fact
 about them that the service has no way to know and no business guessing.
@@ -199,6 +205,28 @@ of rostered hours.
 `rule_job_search` cover termination, mostly from the NES with the award's uplift
 where it has one. `rule_pay_cycle` and `rule_superannuation` cover pay
 administration. `rule_supported_wage` covers the Supported Wage System.
+
+## Tables an award is easily shipped without
+
+Closure asks about none of these. `af-award-compare` does.
+
+| Table | Holds |
+|---|---|
+| `rule_clause_label` | the clause this award gives each thing the engine checks. Every finding, refusal and screen reads its citation here |
+| `rule_figure` | the figures the engine applies that are not rates: days of notice, weeks, percentages. Marked as the award's or as Rosterio's assumption |
+| `rule_award_term` | how one of this award's clauses is built, read by key: overtime meals, split shifts, leave in advance, short notice deductions, accident pay |
+| `rule_evidence_kind` | the name of each record and when it applies |
+| `rule_allowance_relation` | allowances paid together, as alternatives, or one instead of another |
+| `rule_toil`, `rule_higher_duties`, `rule_leave_loading` | time off for overtime, higher duties, and leave loading |
+| `rule_apprentice_table`, `rule_classification`, `rule_annualised_wage`, `rule_flexibility_term`, `rule_span_limb` | only where the award has the clause |
+| `rule_termination_variation`, `rule_supported_wage` | redundancy variations and the Supported Wage System schedule |
+
+`rule_reference_figure` is for places with no Australian award. `rule_adjustment` is the customer's
+own changes, never written by a mapping. `rule_load`, `rule_key_move` and `rule_consequence_cutover`
+are the service's own records.
+
+Outside the database: the customer's choices (`src/rules/readings/`), the questions it asks
+(`src/rules/facts/`), and which rule controls each clause (`src/rules/clause-control.json`).
 
 ## Procedural obligations
 

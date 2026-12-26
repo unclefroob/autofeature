@@ -196,8 +196,11 @@ def test_links():
     check("links: git add -A stages nothing (the link is not picked up)", g(wt, "diff", "--cached", "--name-only") == "",
           g(wt, "diff", "--cached", "--name-only"))
     check("links: the exclude line is the exact path with no trailing slash",
-          "/node_modules" in exclude_lines(repo) and not any(x.rstrip().endswith("/") for x in exclude_lines(repo)),
+          "/node_modules" in exclude_lines(repo) and "/web/node_modules" in exclude_lines(repo)
+          and not any(x.rstrip().endswith("node_modules/") for x in exclude_lines(repo)),
           str(exclude_lines(repo)))
+    check("the run's checkpoints and coordination file are kept out of git",
+          {"/.autofeature/checkpoints/", "/.autofeature/coordination.md"} <= set(exclude_lines(repo)), str(exclude_lines(repo)))
     check("links: web/node_modules (tracked package.json, one level down) is linked",
           os.path.islink(os.path.join(wt, "web", "node_modules")))
     check("links: docs/node_modules (no package.json there) is not linked",
@@ -343,6 +346,26 @@ def test_existing_branch():
 
 # --- remove ----------------------------------------------------------------------------------
 
+def test_from():
+    repo = make_repo("from")
+    g(repo, "checkout", "-q", "-b", "award/x")
+    put(os.path.join(repo, "src", "unpushed.txt"), "not on origin\n")
+    g(repo, "add", "-A")
+    g(repo, "commit", "-q", "-m", "unpushed")
+    head = g(repo, "rev-parse", "HEAD")
+    rc, out, _ = af(repo, "new", "f1", "--from", "HEAD", "--branch", "award/x-part1")
+    path = ready_path(out)
+    check("from: starts at exactly the commit given, with the unpushed work",
+          rc == 0 and path and g(path, "rev-parse", "HEAD") == head and os.path.exists(os.path.join(path, "src", "unpushed.txt")),
+          "rc=%s %s" % (rc, out))
+    check("from: node_modules and .env are linked there too",
+          path and os.path.islink(os.path.join(path, "node_modules")) and os.path.islink(os.path.join(path, ".env")), out)
+    rc, out, _ = af(repo, "new", "f2", "--from", "no-such-ref")
+    check("from: a commit that does not exist is refused", rc == 1 and "NO SUCH COMMIT" in out, "rc=%s %s" % (rc, out))
+    rc, out, _ = af(repo, "new", "f3", "--from", "HEAD", "--base", "main")
+    check("from: not together with --base", rc == 2, "rc=%s %s" % (rc, out))
+
+
 def test_remove():
     repo = make_repo("remove")
     put(os.path.join(repo, ".autofeature", "checkpoints", "old.md"), "repo copy, newer\n")
@@ -401,7 +424,7 @@ def test_remove():
 def main():
     try:
         for t in (test_basic, test_uncommitted, test_links, test_papers, test_reuse_list, test_origin,
-                  test_existing_branch, test_remove):
+                  test_existing_branch, test_from, test_remove):
             try:
                 t()
             except Exception as e:  # a crashed test is a failed test, not a silent pass

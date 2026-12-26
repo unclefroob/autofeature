@@ -36,6 +36,14 @@ why for every missing row" was addressed to whoever was reading, and nobody was,
    a hole in the verification with a row inside it. The fix is upstream: `npm run award:load` if the
    award text was never loaded, or writing the transcription into the row. Then run Step 2 again.
 
+4. **Every kind and unit the rows use is in the workflow's own lists.** The readers choose from
+   closed lists kept in `workflow-scripts/award-verify.js` (`ROSTER_KINDS`, `BREAK_PLACEMENT_KINDS`,
+   `ALLOWANCE_UNITS`), which are copies of the service's. A row whose kind is missing from a list
+   cannot be re-derived, so both readers answer something else and a correct row reads as a defect.
+   The lists went stale twice, at 24 of 46 roster kinds and 5 of 11 break placement kinds, and
+   nothing said so. Add the missing value to the script, with what its `value` holds, then run Step 2
+   again.
+
 `superseded` rows are a legitimate exclusion and are still named, which keeps "legitimate" from quietly
 absorbing case 3. Both numbers go in the report and in the `--note` in Step 5 (`verified 77 of 92
 predicate rows, 15 superseded`), so that "verified 77 rows" can never be read as "verified the award".

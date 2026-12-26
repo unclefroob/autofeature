@@ -43,65 +43,86 @@ the image already running tolerates it; the new image cannot run without it.
 Reversed, the service raises `column ... does not exist` on every request between
 the two steps.
 
-1. **Apply the migrations, by hand, first.** Nothing applies them for you:
-   `schema-load.sh` sees `instrument` and exits 0 with "Nothing to build", and
-   `rules:load` only touches `rule_*` rows. Every capability approved at Step 4
-   has a file in `db/migrations/` and this is where it lands.
+**Rehearse all of it first, on a copy of production.** Take a read-only `pg_dump`
+through the proxy, restore it into a local database, point `DATABASE_URL` at that,
+and run steps 1 to 6 there with `af-award-db local`. Write down every count it prints. The real run
+must print the same ones; if it does not, stop, because production's rows are not
+the ones this was tested against. A local database built from the files cannot
+show this: production has years of dated rows and the files have none.
+
+Work from a clean checkout of the merged commit. The loader records the commit
+and refuses uncommitted rule files (`LOAD_UNCOMMITTED`).
+
+1. **A backup**: `af-award-db prod -- ./scripts/backup.sh`.
+
+2. **The migrations**: `af-award-db prod -- npm run migrate`. Each is applied once
+   and recorded. Skipping this is the near-miss that produced the rule: five
+   schema changes, three with no migration, a green suite locally, and a
+   production database that would have failed on the first priced shift.
+
+3. **The award's own words**: `af-award-db prod -- npm run award:load`, with the
+   text pinned in `data/raw/CHECKSUMS.txt`. Production has never held this award's
+   text, and without it no citation can be checked. It replaces the text of **every**
+   award that has a file in `data/raw`, so run it from a checkout whose `data/raw`
+   holds this award's file and no other.
+
+   **Not `npm run db:remote`.** That builds a new, empty database. It loads every
+   award with `--initial`, which production refuses because it already has rules
+   (`LOAD_NOT_INITIAL`).
+
+4. **The rules.** This award has none there yet, so its first load is `--initial`:
 
    ```bash
-   af-award-db prod -c 'for f in db/migrations/*.sql; do echo "-- $f"; apply_sql "$f"; done'
+   af-award-db prod -- npm run rules:load -- --award <CODE> --initial \
+     --reason "<why, in plain words>" --by "<the person promoting>" --dry-run
    ```
 
-   Skipping this is the near-miss that produced the rule: five schema changes,
-   three with no migration, a green suite locally, and a production database that
-   would have failed on the first priced shift.
+   Read the dry run: rows opened, none closed. Then the same line without
+   `--dry-run`. An award that already has rules there (after `award-close`, or a
+   fix to a shared clause on another award) is a dated load instead: `--from
+   <today, or the day after its last load if that is later>`, dry run first,
+   every row in the output accounted for. A fix takes effect the day it is
+   released; do not ask anybody to pick a date for one.
 
-2. `npm run db:remote` — schema (skips, correctly), migrations, workbooks, award
-   text, NES text, then every award's rules. This is a long script:
-   `af-award-db prod -- af-run --kind build --limit 20 --log .autofeature/logs/db-remote.log -- npm run db:remote`,
-   with `timeout: 600000` or `run_in_background: true` on the call and the log read afterwards, per
-   `orchestrator/run-limits.md`. If it times out, report it and do not run it again blind.
+5. **Are the rules in force the ones that were tested?**
 
-   **Not `rules:load` alone.** `award-text.sql` replaces each rule's hand-typed
-   `clause_text` with the award's own words out of `fwc_clause`, and `fwc_clause`
-   is populated by `award:load`. A remote database that has never seen this award
-   has no text for it, so `rules:load` on its own leaves every transcription
-   unverified and `verify` reports a category it does not report locally.
+   ```bash
+   af-award-db prod -- npm run rules:same -- --other <the tested local database> --award <CODE>
+   ```
 
-   Each award's file deletes only its own instrument's rows (per
-   `service-conventions.md`'s versioning doctrine), so this does not disturb any
-   other award or any employer's `rate_override`/`declaration` data.
-2. `npm run verify` — must be clean against the remote database, same as
-   local. A pass locally is not evidence of a pass remotely; the workbooks or
-   award text loaded there may not be what was tested against. Run it as
-   `af-award-db prod -- npm run verify`.
-3. `/autofeature:award-verify <CODE>` — re-run against the remote database.
-   Not optional and not assumed-same-as-local: this is the same "don't trust,
-   check" principle applied to the promotion boundary itself. Tell it, when you
-   run it, that this is a PRODUCTION run: every database call it makes uses
-   `af-award-db prod` (and `af-award-verify-rows <CODE> --prod`) in place of
-   `local`, and its output must show the `PRODUCTION step` host line with
-   `127.0.0.1:55433`. A run whose output
-   shows any other host, or no host line, did not check production and does not
-   count.
-4. `npm run closure -- MA000004` (and any other previously-mapped award) —
-   confirm nothing else regressed. The remote database may be on a different
-   workbook release than local. Run each as `af-award-db prod -- npm run closure -- <AWARD>`.
+   It must answer `SAME`, for this award and for each other award loaded in this
+   release. This is what makes the local verification and audit true of
+   production. They do not have to be run again there, and `closure` alone cannot
+   say so: its fingerprint includes each row's dates, so it reads `STALE` after
+   a dated load whatever the rows say. After `SAME`, where `closure` says stale,
+   record the run against production with `npm run verified -- <CODE> ...
+   --no-manifest`, saying in `--note` that `rules:same` answered `SAME`.
 
-5. **Deploy the image**, last, per `docs/deploy.md`. Wait for it with a counted
+6. **Verify and closure, there**: `af-award-db prod -- npm run verify`, and
+   `af-award-db prod -- npm run closure -- <AWARD>` for this award and every other
+   mapped one. The others must read as they did before step 1.
+
+7. **Deploy the image**, per `docs/deploy.md`, keeping every environment variable
+   the running revision has. Read them first: a release-date variable of an
+   earlier change must keep its value. Wait with a counted
    loop of at most 10 minutes, not an open-ended one (`orchestrator/run-limits.md`
    section 2). Any capability from Step 4
    is engine code, and until this runs the deployed service is the previous one —
    reading new rows with old logic, which is exactly the direction that is safe
-   and exactly why the order is this way round.
+   and exactly why the order is this way round. Note the revision it replaces; that
+   is the way back.
 
-6. **Smoke-test the deployed service against the new award**, with payloads taken
+8. **Smoke-test the deployed service against the new award**, with payloads taken
    from `test/api.test.ts` rather than written from memory. Routes are `/v1/...`
    and the bodies are flat; a smoke test that 404s tells you nothing about the
-   deploy. Price one shift on the new award and one on the award already in
-   production — the second is the regression check that matters.
+   deploy. Price one shift on the new award and one on each award already in
+   production — the second is the regression check that matters. Then the app,
+   then the manager, each checked the same way.
 
-**Stop and present the remote verify + closure + award-verify results to the
-user before this is called done.** Only after they confirm does this award
-count as live. Record the promotion — who, when, which git commit — in
+Merging and deploying each need the user's own yes. One is not the other, and a
+yes to an earlier release is not a yes to this one.
+
+**Stop and present the rehearsal's counts beside production's, and the remote
+`rules:same`, verify and closure results, to the user before this is called done.**
+Only after they confirm does this award count as live. Record the promotion — who, when, which git commit — in
 `.autofeature/awards/<CODE>-map.md`.

@@ -13,7 +13,7 @@ allowed-tools:
   - Workflow
 ---
 
-**Models.** Every agent this command spawns names its model and passes `run_in_background: false`, per `${CLAUDE_PLUGIN_ROOT}/orchestrator/model-tiers.md`. Fable is used only when the request says `model: fable`. If your environment says you are running on a Fable model, say once: "This session is on Fable, so the orchestration follows Fable after this turn. Agents stay on Sonnet and Opus." Then carry on.
+**Models.** Every agent this command spawns names its model and passes `run_in_background: false`, per `${CLAUDE_PLUGIN_ROOT}/orchestrator/model-tiers.md`. Fable is used only when the user asks for it (`model: fable`, plain words such as "use fable", or `agents-model: fable` in their owner file). If your environment says you are running on a Fable model, say once: "This session is on Fable, so the orchestration follows Fable after this turn. Agents stay on Sonnet and Opus." Then carry on.
 
 # AutoFeature — Award Clause Audit
 
@@ -117,7 +117,7 @@ else and run nothing.
 | 2 to 4 | Enumerate, index and partition, in one script | `steps/02-enumerate.md` |
 | 5 | Run the Workflow | `steps/05-workflow-and-report.md` |
 | 6 | Report | `steps/05-workflow-and-report.md` |
-| 7 | Record the run, which there is currently nowhere to do | `steps/07-record.md` |
+| 7 | Record the run, which is not optional | `steps/07-record.md` |
 
 ## Step 1: Resolve the service and connect
 

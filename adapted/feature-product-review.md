@@ -141,15 +141,17 @@ Found [N] product issues ([C] critical, [H] high).
 
 Then ask with `AskUserQuestion` (same reason as above), one question with these choices:
 
-- **Build the top fixes** — spin the highest-value gaps into `/autofeature` runs
+- **Fix everything found** (recommended)
 - **Fix one gap** — pick from the numbered list
 - **Create Trello cards** — one card per significant gap
 - **Report only** — no changes
 
-- **Build the top fixes / Fix one gap:** For each chosen gap, hand its `recommendation` (and `recommendedNextFeatures` entry)
-  to the autofeature pipeline as a feature request. **Append `[skip-product-review]`** to that
-  request so the pre-build review (Step 4.5) doesn't recurse on a fix it just generated. Run
-  sequentially (one feature at a time) unless the user asks to batch.
+Whether to ask at all, and what "everything" covers, is in `orchestrator/decisions.md` section 3.
+
+- **Fix everything found / Fix one gap:** Hand the `recommendation` of each finding (and its
+  `recommendedNextFeatures` entry) to the autofeature pipeline as one request, one run on one branch.
+  **Append `[skip-product-review]`** to it so the pre-build review (Step 4.5) doesn't recurse on a fix it just
+  generated.
 - **Create Trello cards:** Ask which list (`mcp__trello__get_lists`), then one `mcp__trello__add_card_to_list` per
   gap — title = the gap, description = where + recommendation + severity, footer links the saved
   report.
