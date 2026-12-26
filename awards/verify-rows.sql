@@ -118,7 +118,9 @@ WITH base AS (
                             'pay_stream', to_jsonb(rule_break_placement)->'pay_stream',
                             -- break_kind: the kind of break the rule tests where the clause names one
                             -- (rest or meal); null where it tests every break.
-                            'break_kind', to_jsonb(rule_break_placement)->'break_kind')
+                            'break_kind', to_jsonb(rule_break_placement)->'break_kind',
+                            'other_columns', jsonb_strip_nulls(to_jsonb(rule_break_placement) - ARRAY['id','instrument_id','clauses','clause_text','operative_from','operative_to','note','notes','created_at','updated_at','load_id','description','label','rule_key','key','source_note','clause_group_id']
+                              - ARRAY['kind','value','pay_stream','break_kind']))
     FROM rule_break_placement
    WHERE instrument_id = :'award'
 
@@ -132,7 +134,9 @@ WITH base AS (
                              -- columns existed still answers (null). Without them two bands starting at the
                              -- same hours for different employment types read as a contradiction.
                              'applies_to', to_jsonb(rule_break_entitlement)->'applies_to',
-                             'pay_stream', to_jsonb(rule_break_entitlement)->'pay_stream')
+                             'pay_stream', to_jsonb(rule_break_entitlement)->'pay_stream',
+                             'other_columns', jsonb_strip_nulls(to_jsonb(rule_break_entitlement) - ARRAY['id','instrument_id','clauses','clause_text','operative_from','operative_to','note','notes','created_at','updated_at','load_id','description','label','rule_key','key','source_note','clause_group_id']
+                               - ARRAY['hours_from','hours_from_exclusive','hours_to','paid_rest_breaks','rest_minutes','unpaid_meal_breaks','meal_minutes_min','meal_minutes_max','applies_to','pay_stream']))
     FROM rule_break_entitlement
    WHERE instrument_id = :'award'
 ),

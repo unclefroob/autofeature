@@ -82,6 +82,7 @@ const ROSTER_KINDS = [
   'saturday_overtime_minimum',
   'consecutive_days_off_occasions',
   'sunday_off_per_cycle','roster_notice_in_advance',
+  'weekend_off_per_cycle','shiftworker_shifts_per_day','public_holiday_overtime_minimum',
 ]
 
 // What each later kind's `value` holds. The first 24 kinds are named after what they measure; these
@@ -121,6 +122,9 @@ const ROSTER_KIND_NOTES = {
   consecutive_days_off_occasions: "a run of consecutive days off that must happen a number of times in a period; value = the days in each run, value_secondary = how many occasions, window_days = the period in days",
   sunday_off_per_cycle: "Sundays that must be free of ordinary hours in a period; value = how many Sundays off, window_days = the period in days",
   roster_notice_in_advance: "how far ahead a written roster must be given; value = the days in advance",
+  weekend_off_per_cycle: "consecutive days off including a Saturday and Sunday that must be given in a period; value = the consecutive days off, window_days = the period in days",
+  shiftworker_shifts_per_day: "the most shifts a shiftworker may be required to work in 24 hours; value = the number of shifts, window_days = 1",
+  public_holiday_overtime_minimum: "a minimum payment for overtime worked on a public holiday; value = the fewest hours paid",
 }
 
 // rule_break_placement.kind, from the CHECK in db/schema.sql. MA000119 cl 16 added the last six.
@@ -128,7 +132,7 @@ const BREAK_PLACEMENT_KINDS = [
   'no_break_in_first_hour','no_break_in_last_hour','no_combined_breaks','max_hours_before_meal',
   'rest_breaks_split','unpaid_meal_break_not_before','meal_break_within_first_hours',
   'paid_meal_break_not_before','paid_meal_break_within','rest_break_after_meal_run',
-  'rest_break_after_overtime','rest_break_in_longer_period',
+  'rest_break_after_overtime','rest_break_in_longer_period','rest_break_in_first_half',
 ]
 
 // rule_allowance.unit, from rule_allowance_unit_check_v2. per_day came with MA000119 cl 21.4(a).
@@ -277,7 +281,8 @@ const SCHEMAS = {
       'paid_meal_break_within = a paid meal break is taken within the first N hours, ' +
       'rest_break_after_meal_run = a stretch of more than N hours after the meal break earns a rest break, ' +
       'rest_break_after_overtime = more than N hours of overtime past the rostered finish earns a rest break, ' +
-      'rest_break_in_longer_period = a single rest break must fall in the longer of the two work periods either side of the meal break; no meaningful value), ' +
+      'rest_break_in_longer_period = a single rest break must fall in the longer of the two work periods either side of the meal break; no meaningful value, ' +
+      'rest_break_in_first_half = the rest break must be taken in the first half of the day or shift; no meaningful value), ' +
       'value (hours or minutes — read which the clause states; ' +
       'no_break_in_first_hour/last_hour and max_hours_before_meal are HOURS, no_combined_breaks is MINUTES ' +
       'of contiguity, rest_breaks_split has no meaningful value beyond a placeholder), ' +
