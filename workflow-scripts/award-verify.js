@@ -133,7 +133,7 @@ const BREAK_PLACEMENT_KINDS = [
   'rest_breaks_split','unpaid_meal_break_not_before','meal_break_within_first_hours',
   'paid_meal_break_not_before','paid_meal_break_within','rest_break_after_meal_run',
   'rest_break_after_overtime','rest_break_in_longer_period','rest_break_in_first_half',
-  'rest_break_in_day_overtime',
+  'rest_break_in_day_overtime','no_rest_break_after_meal_resume',
 ]
 
 // rule_allowance.unit, from rule_allowance_unit_check_v2. per_day came with MA000119 cl 21.4(a).
@@ -284,7 +284,8 @@ const SCHEMAS = {
       'rest_break_after_overtime = more than N hours of overtime past the rostered finish earns a rest break, ' +
       'rest_break_in_longer_period = a single rest break must fall in the longer of the two work periods either side of the meal break; no meaningful value, ' +
       'rest_break_in_first_half = the rest break must be taken in the first half of the day or shift; no meaningful value, ' +
-      'rest_break_in_day_overtime = more than N hours of overtime on named days, in a shift starting before a stated time, earns a paid rest break; value = the hours), ' +
+      'rest_break_in_day_overtime = more than N hours of overtime on named days, in a shift starting before a stated time, earns a paid rest break; value = the hours, ' +
+      'no_rest_break_after_meal_resume = a rest break may not be taken within N minutes or hours of resuming work after the meal break; read which the clause states), ' +
       'value (hours or minutes — read which the clause states; ' +
       'no_break_in_first_hour/last_hour and max_hours_before_meal are HOURS, no_combined_breaks is MINUTES ' +
       'of contiguity, rest_breaks_split has no meaningful value beyond a placeholder), ' +
