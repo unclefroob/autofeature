@@ -11,6 +11,11 @@ Runs the multi-agent product-review **Workflow**; its findings feed the plan.
 
 Mark Task 4 completed and proceed to Step 5 in those cases.
 
+**Started from an Ardour handoff?** Run it, and put the brief's "Decisions already made" into
+`notes` as settled. A finding that reopens one is reported as "contradicts D<n>" for the user to
+take back to the Ardour team. It is never folded into scope
+(`${CLAUDE_PLUGIN_ROOT}/orchestrator/ardour-pack.md`, section 2f).
+
 **Otherwise:**
 
 Follow `${CLAUDE_PLUGIN_ROOT}/adapted/feature-product-review.md` in **`feature` mode**. Call the

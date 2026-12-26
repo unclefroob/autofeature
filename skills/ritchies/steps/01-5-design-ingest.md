@@ -1,5 +1,9 @@
 ## New Step 1.5: Design Ingestion (run BEFORE interrogation)
 
+**Started from an Ardour handoff (Step 0.6 of the pipeline, `skills/autofeature/steps/00-6-ardour.md`)?**
+Skip this step and do not ask for a design export: the pack's `flow-map.md` is the Flow Map and its
+`shots/` are the screenshots. Only when the pack has no Flow Map, say so and run this step as written.
+
 Ritchies features arrive as **Claude-design HTML exports**, and the flows are only legible when the HTML is **rendered**, not read as text. **Read `${CLAUDE_PLUGIN_ROOT}/ritchies/design-ingest.md` and follow its Phase 1** before Step 2:
 
 - **Ask every run:** "Path to the design export for this feature? (a file or the folder of `.dc.html` screens)". If the user provides nothing, note that ingest is skipped and proceed from their text description only.

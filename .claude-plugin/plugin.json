@@ -1,6 +1,6 @@
 {
   "name": "autofeature",
-  "version": "2.5.0",
+  "version": "2.6.0",
   "description": "Build a feature end-to-end from a single prompt — interrogate, plan, implement, test, review, ship — with requests triaged first so a question doesn't trigger a full pipeline.\nIncludes review lenses, live acceptance testing across web/iOS/Android, backend-standards enforcement, and a per-repo coding-pattern canon.\nPlus a cross-repo Ritchies platform builder and Australian modern-award interpretation, model-tiered for cost.",
   "author": {
     "name": "unclefroob",
@@ -17,6 +17,11 @@
       "type": "string",
       "title": "Repos folder",
       "description": "Folder that holds your repos, used to find sibling repos (an API next to its app). Leave empty to look beside the current repo, then in ~/dev."
+    },
+    "ardour_workspace": {
+      "type": "string",
+      "title": "Ardour workspace",
+      "description": "Folder where your team keeps Ardour's client notes (the one with clients inside it), used to find a handoff pack, sizing request or developer check named in a request. Leave empty to be asked when one can't be found."
     },
     "mac_session_name": {
       "type": "string",

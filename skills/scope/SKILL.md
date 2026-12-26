@@ -2,9 +2,9 @@
 name: scope
 description: |
   Classify a feature's scope tier without running the full pipeline. Runs only the scope-gate step: micro | single-layer | cross-stack | cross-repo.
-  Use it to preview how /autofeature would size a feature, decide how many specialists a change needs, or sanity-check before a full run.
+  Use it to preview how /autofeature would size a feature, decide how many specialists a change needs, or sanity-check before a full run. Also answers a sizing request from the Ardour plugin, row by row.
 model: sonnet
-argument-hint: "<feature description>"
+argument-hint: "<feature description | path to an Ardour sizing-request.md>"
 allowed-tools:
   - Bash
   - Read
@@ -38,6 +38,17 @@ that instead.
 af-context build 2>/dev/null || echo "(af-context did not run. Collect these facts in the first step.)"
 ```
 
+## Settings
+
+Set per user with `/plugin configure autofeature`. A value that still shows as a `${user_config...}`
+placeholder has not been set: use the fallback beside it. Refer to these by name in the steps and
+never paste a placeholder into a shell command.
+
+| Setting | Value | Fallback when unset |
+|---------|-------|---------------------|
+| Repos folder | `${user_config.repos_folder}` | the folder that holds the current repo, then `~/dev` |
+| Ardour workspace | `${user_config.ardour_workspace}` | ask once, when a request names an Ardour file that can't be found |
+
 **`--steps`.** If the arguments are exactly `--steps`, print this command's step headings, one per
 line, and stop. Read nothing else and run nothing.
 
@@ -46,6 +57,14 @@ line, and stop. Read nothing else and run nothing.
 `FEATURE_REQUEST` = everything after `/autofeature:scope` in the user's message.
 
 If empty, ask the user for a one-line feature description and stop until they answer.
+
+**An Ardour sizing request.** If the input is a path ending in `sizing-request.md`, a file that
+starts `# Size wanted —`, or an Ardour feature folder that holds one, this is the design and
+requirements team asking how big each part of a feature is. Read
+`${CLAUDE_PLUGIN_ROOT}/orchestrator/ardour-pack.md` sections 1 and 4 and follow section 4 in place
+of Steps 2 to 4 below: size each row in the unit asked, name the risks, answer its three closing
+questions, and print the reply for a developer to confirm. Nothing is written to the Ardour
+folder, and no price or date is given.
 
 ## Step 2: Light context scan (optional, for accuracy)
 

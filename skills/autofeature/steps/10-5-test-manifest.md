@@ -20,6 +20,11 @@ fresh investigation:
 - **Setup** + **Out of scope** → from the brief's auth/seed/feature-flag needs and anything the plan
   deferred to fast-follow / cut.
 
+**Started from an Ardour handoff?** The flows in the pack's `acceptance.md` are the spine, and each
+acceptance flow keeps its AC number (`AF-3 (AC-4)`). A check marked `[not by app use]` goes under
+"Out of scope" with who checks it. A check left out because its question is open is listed there
+too, with the Q number.
+
 For cross-repo runs, emit one manifest per repo touched (or one manifest with a Surfaces block per
 repo), matching the split in `.autofeature/coordination.md`.
 

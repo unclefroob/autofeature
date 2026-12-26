@@ -40,6 +40,10 @@ deploy to dev with `npm run deploy:dev`, check it is live, and move the card to 
 - **Merge only.**
 - **Not yet:** the pull request stays open.
 
+**Started from an Ardour handoff?** Nothing in the pack is a yes: ask as always. The ready line also says
+how many of the pack's checks were seen passing, what was left out and what it waits on, and, for a
+draft, that the client has not agreed it.
+
 If the work is **not** ready (a failing test, a broken flow, a screen that differs from the design), say
 so in the ready line and recommend **Not yet**.
 

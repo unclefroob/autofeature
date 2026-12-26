@@ -112,7 +112,7 @@ variable, so write the path out in any shell command that needs it.
 Layout:
 - `${CLAUDE_PLUGIN_ROOT}/adapted/` — methodology files (interrogation, plan, investigate, review, ship, design check, devex check)
 - `${CLAUDE_PLUGIN_ROOT}/agents/` — the registered specialist agents (spawned as `autofeature:<name>`, never read into this conversation)
-- `${CLAUDE_PLUGIN_ROOT}/orchestrator/` — scope-gate, cross-repo-detect, skill-wiring, decisions, project-file
+- `${CLAUDE_PLUGIN_ROOT}/orchestrator/` — scope-gate, cross-repo-detect, skill-wiring, decisions, project-file, ardour-pack (what the Ardour plugin hands over)
 - `${CLAUDE_PLUGIN_ROOT}/source/` — gstack reference (do not edit)
 
 If `${CLAUDE_PLUGIN_ROOT}/adapted/` cannot be read, stop with: `AutoFeature methodology files not found. They ship with the plugin, so reinstall it.`
@@ -149,13 +149,14 @@ never paste a placeholder into a shell command.
 |---------|-------|---------------------|
 | Default mode | `${user_config.default_mode}` | the owner file's `mode:`, else ask, as Step 1 says |
 | Repos folder | `${user_config.repos_folder}` | the folder that holds the current repo, then `~/dev` |
+| Ardour workspace | `${user_config.ardour_workspace}` | ask once, when a request names an Ardour handoff that can't be found |
 
 ---
 
 ## Pipeline
 
 ```
-resume? → [trello?] → triage (non-build → routed elsewhere) → interrogate → scope-gate → product-review (pre-build) → plan → branch → cross-repo-coord →
+resume? → [trello?] → [ardour handoff?] → triage (non-build → routed elsewhere) → interrogate → scope-gate → product-review (pre-build) → plan → branch → cross-repo-coord →
   implement (parallel specialists) → verify (tests, then drive the real app) → review (parallel + skills) →
   ship (pull request) → test-manifest → release (one question: merge, deploy, upload, card)
 ```
@@ -175,6 +176,7 @@ else and run nothing.
 |------|--------------|------|
 | 0 | Resume or start | (this file) |
 | 0.5 | Trello card detection (if URL present). Posts a comment to the card if approved. | `steps/00-5-trello.md` |
+| 0.6 | Ardour handoff detection (if the request names one). Loads the pack as the Feature Brief and Flow Map. Of a draft, only the settled part is built. **Checkpoint** (draft pack). | `steps/00-6-ardour.md` |
 | 0.75 | Intent triage. A non-build request is routed elsewhere and this pipeline stops. | `steps/00-75-triage.md` |
 | 1 | Parse input and select mode | `steps/01-mode.md` |
 | 2 | Feature interrogation. **Checkpoint** (brief approval). | `steps/02-interrogation.md` |
@@ -265,3 +267,5 @@ Test Manifest: .autofeature/tests/[slug]-[date].md (/autofeature:test drives it 
   that matters under "Not tested", it is NOT READY.
 - **Leftovers are done, not listed.** Before writing the report, go through what would go under "Not
   tested" and "Left for you" and do every one the run can do itself.
+- **Started from an Ardour handoff:** what was left out goes under "Left for you" with the question it waits
+  on, and the block for the Ardour team (`orchestrator/ardour-pack.md` section 2g) is printed after the details.

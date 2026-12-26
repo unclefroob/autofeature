@@ -45,6 +45,17 @@ show an unfilled `CLAUDE_PLUGIN_ROOT` placeholder. Both mean the path above. Nei
 variable, so write the path out in any shell command that needs it.
 
 
+## Settings
+
+Set per user with `/plugin configure autofeature`. A value that still shows as a `${user_config...}`
+placeholder has not been set: use the fallback beside it. Refer to these by name in the steps and
+never paste a placeholder into a shell command.
+
+| Setting | Value | Fallback when unset |
+|---------|-------|---------------------|
+| Repos folder | `${user_config.repos_folder}` | the folder that holds the current repo, then `~/dev` |
+| Ardour workspace | `${user_config.ardour_workspace}` | ask once, when a request names an Ardour file that can't be found |
+
 **`--steps`.** If the arguments are exactly `--steps`, print this command's step headings, one per
 line, and stop. Read nothing else and run nothing.
 

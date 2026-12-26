@@ -106,6 +106,10 @@ Passing tests and clean code are not a working feature. Start the app and use it
 5. **Stop when a whole round finds nothing,** or at 3 rounds (run-limits section 3). Where the same area
    breaks in two rounds, stop reading it and write a test that tries many random orders and values.
 
+**Started from an Ardour handoff?** The checks in the pack's `acceptance.md` are among the flows to walk,
+reported by AC number, and the pack's `shots/` are the approved design to compare with. A check marked
+`[not by app use]` goes under "Not tested" with who checks it. One waiting on an open question is left out.
+
 Write one line per flow into the checkpoint: which user, which platform, what was seen, which build.
 A flow that could not be driven (no device, no login, no mail) goes under "Not tested" with the
 reason. First try the cheap ways round it: a seeded account, a stand-in service, the session that has

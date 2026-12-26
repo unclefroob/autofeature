@@ -88,5 +88,11 @@ changed for the user first.
 1. [...]
 ```
 
+**Started from an Ardour handoff?** Open the body with one line naming the pack (client, feature,
+ready or draft, and the requirements version when the pack gives one) and add a
+`## From the Ardour handoff` section: the AC numbers covered, what was left out and the Q number it
+waits on, any fact found wrong with what is true, and anything decided in this run that Ardour has
+not recorded (`${CLAUDE_PLUGIN_ROOT}/orchestrator/ardour-pack.md`, sections 2f and 2g).
+
 Output the PR URL(s). The run is not over: Step 10.5 writes the test manifest and Step 10.7 asks about
 the release.

@@ -95,6 +95,7 @@ never paste a placeholder into a shell command.
 | Repos folder | `${user_config.repos_folder}` | the folder that holds the current repo, then `~/dev` |
 | Mac session name | `${user_config.mac_session_name}` | pick by machine name, as Step 2 of `/autofeature:ritchies-ios-test` says |
 | JDK 17 path | `${user_config.jdk_path}` | the path in `ritchies/conventions.md` |
+| Ardour workspace | `${user_config.ardour_workspace}` | ask once, when a request names an Ardour handoff that can't be found |
 
 ## Steps
 
@@ -120,6 +121,12 @@ pipeline's own step file in `${CLAUDE_PLUGIN_ROOT}/skills/autofeature/steps/`, u
 | 10.6 | New: design parity, only if a design was ingested. **Runs inside Step 8, before review and ship,** and the run is not ready until it is clean | adds to Step 8f (`steps/08-verification.md`) | `steps/10-6-design-parity.md` |
 
 ## Everything else
+
+A request that names an Ardour handoff is loaded by the pipeline's Step 0.6
+(`${CLAUDE_PLUGIN_ROOT}/skills/autofeature/steps/00-6-ardour.md`) before Step 1.5. Ardour's notes on
+how the Ritchies apps work are newer than `ritchies/conventions.md` in places. Where the pack's
+"Rules that always apply" and that file differ, section 2e of `${CLAUDE_PLUGIN_ROOT}/orchestrator/ardour-pack.md`
+says which one to follow.
 
 When Step 1.6 ran, Step 2 copies the Flow Map's `## Agreed build` into the Feature Brief under `## Design fit` and does not ask again about anything decided there; the Step 4.5 product review, the planner and the contract broker read it from the Brief.
 

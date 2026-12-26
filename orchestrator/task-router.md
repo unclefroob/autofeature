@@ -2,7 +2,7 @@
 name: task-router
 purpose: Triage a free-form request to the right intent, target repo, command/skill/specialist and model tier — before anything assumes it is a feature build
 status: CUSTOM
-description: Read by /autofeature (Step 0.75) and /autofeature:do. Classifies the request's INTENT (plan, design, build, fix, investigate, audit, test, review, award), resolves the TARGET (which repo and surface "the ios app" means), picks the ROUTE from a table of existing commands and specialists, and assigns a MODEL per orchestrator/model-tiers.md. Emits a Route Card, then dispatches. Investigate requests go to the read-only stack-surveyor agent rather than the build pipeline.
+description: Read by /autofeature (Step 0.75) and /autofeature:do. Recognises what the Ardour plugin hands to developers before anything else. Classifies the request's INTENT (plan, design, build, fix, investigate, audit, test, review, award), resolves the TARGET (which repo and surface "the ios app" means), picks the ROUTE from a table of existing commands and specialists, and assigns a MODEL per orchestrator/model-tiers.md. Emits a Route Card, then dispatches. Investigate requests go to the read-only stack-surveyor agent rather than the build pipeline.
 ---
 
 # Task Router
@@ -18,6 +18,31 @@ methodology or agent that already exists.
 
 ---
 
+## Step 0: Is it something Ardour wrote?
+
+Ardour is the plugin the design and requirements team uses. Four of its files are written for a
+developer, and each already says what kind of work it is. Check the request for one **before**
+reading its verbs: "have a look at this handoff" is still a build request, and a developer check
+is a survey however it is worded.
+
+| The request names | Intent | Route |
+|---|---|---|
+| A handoff pack (`…/handoff`, `handoff/feature-brief.md`, "from the Ardour handoff at…") | `build` | As Step 3 picks for a build (`/autofeature:ritchies` for a Ritchies pack, else the `/autofeature` pipeline). Its Step 0.6 loads the pack. |
+| A pack's `acceptance.md`, with a request to test | `test` | As Step 3 picks for a test, with the checks as the plan |
+| `sizing-request.md` | `plan` | `/autofeature:scope` |
+| `dev-check.md` | `investigate` | Specialist survey (3a), one per repository the message names, answering each statement. It ends with the answers: no fix is made or offered |
+
+`${CLAUDE_PLUGIN_ROOT}/orchestrator/ardour-pack.md` section 1 has the full signals and how the file
+is found. Sections 3 to 5 say how each of the last three is answered: pass the matching section's
+rules to whatever the route starts. Steps 2 and 4 still apply (target and model). The card gets an
+`**Input:**` line (Step 5).
+
+A pack is read here only far enough to fill the card: client, feature, ready or draft, and the
+repositories in `evidence.md` (they are the target). If the file can't be opened, classify from the
+request's words and say so on the card.
+
+---
+
 ## Step 1: Intent
 
 Pick the **one** intent that best fits. Read the verb and the deliverable the user expects, not the
@@ -27,7 +52,7 @@ nouns — "look at the styles" and "restyle the app" share nouns and nothing els
 |--------|-----------------------|---------|
 | `plan` | Thinking, written down. **No code, no branch** | think about, how could we, what would it take, plan, scope it, "don't build yet", ideas for, what else could |
 | `design` | Screens to look at, before any code | wireframe, mock up, design me, show me what it would look like, rethink this screen |
-| `build` | A PR with new behaviour | add, build, implement, create, support, let users…; a Trello card |
+| `build` | A PR with new behaviour | add, build, implement, create, support, let users…; a Trello card; an Ardour handoff pack (Step 0) |
 | `fix` | A PR that corrects behaviour | broken, bug, crash, doesn't work, wrong, regression, error text |
 | `investigate` | A **report** — how something is, today | have a look, see how, how does, what are, where is, explain, map out, understand, is there |
 | `audit` | A report **against a standard**, ranked findings | audit, check against, is it consistent, what's wrong with, clean up (before any edits) |
@@ -204,6 +229,16 @@ Emit before dispatching:
 **Model:** sonnet — single-stack survey (base tier)
 **Writes:** none — report only
 **Next:** offered after the report (e.g. a `/autofeature` run to converge on the tokens)
+```
+
+When Step 0 matched, add an `**Input:**` line under **Intent**, naming the Ardour output and what
+was read from it:
+
+```markdown
+**Input:** Ardour handoff — acme / saved-filters · draft (3 questions open)
+**Input:** Ardour developer check — acme / log-out-label · 9 statements
+**Input:** Ardour sizing request — acme / saved-filters · 6 rows, in days
+**Input:** Ardour handoff — named in the request, file not opened
 ```
 
 The **Writes** line starts with the word `none` when nothing will be changed, otherwise it names what is
