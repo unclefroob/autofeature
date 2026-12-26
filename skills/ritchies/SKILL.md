@@ -16,6 +16,7 @@ allowed-tools:
   - WebSearch
   - Agent
   - SendMessage
+  - ListAgents
   - Workflow
   - Skill
   - TaskCreate
@@ -24,9 +25,13 @@ allowed-tools:
   - TaskStop
   - PushNotification
   - mcp__trello__get_card
+  - mcp__trello__getCard
   - mcp__trello__get_acceptance_criteria
   - mcp__trello__get_checklist_items
   - mcp__trello__add_comment
+  - mcp__trello__addComment
+  - mcp__trello__getLists
+  - mcp__trello__moveCard
   - mcp__chrome-devtools__new_page
   - mcp__chrome-devtools__navigate_page
   - mcp__chrome-devtools__emulate
@@ -38,7 +43,7 @@ allowed-tools:
   - mcp__chrome-devtools__close_page
 ---
 
-**Models.** Every agent this command spawns names its model and passes `run_in_background: false`, per `${CLAUDE_PLUGIN_ROOT}/orchestrator/model-tiers.md`. Fable is used only when the request says `model: fable`. If your environment says you are running on a Fable model, say once: "This session is on Fable, so the orchestration follows Fable after this turn. Agents stay on Sonnet and Opus." Then carry on.
+**Models.** Every agent this command spawns names its model and passes `run_in_background: false`, per `${CLAUDE_PLUGIN_ROOT}/orchestrator/model-tiers.md`. Fable is used only when the user asks for it (`model: fable`, plain words such as "use fable", or `agents-model: fable` in their owner file). If your environment says you are running on a Fable model, say once: "This session is on Fable, so the orchestration follows Fable after this turn. Agents stay on Sonnet and Opus." Then carry on.
 
 # AutoFeature — Ritchies Platform Orchestrator
 
@@ -86,7 +91,7 @@ never paste a placeholder into a shell command.
 
 | Setting | Value | Fallback when unset |
 |---------|-------|---------------------|
-| Default mode | `${user_config.default_mode}` | ask, as Step 1 of the pipeline says |
+| Default mode | `${user_config.default_mode}` | the owner file's `mode:`, else ask, as Step 1 of the pipeline says |
 | Repos folder | `${user_config.repos_folder}` | the folder that holds the current repo, then `~/dev` |
 | Mac session name | `${user_config.mac_session_name}` | pick by machine name, as Step 2 of `/autofeature:ritchies-ios-test` says |
 | JDK 17 path | `${user_config.jdk_path}` | the path in `ritchies/conventions.md` |
@@ -112,7 +117,7 @@ pipeline's own step file in `${CLAUDE_PLUGIN_ROOT}/skills/autofeature/steps/`, u
 | 6 | Override: branches. **Merging to `main` deploys the API and web; on iOS it starts an App Store Connect build, so iOS is never merged on ship.** | replaces Step 6 (`steps/06-branches.md`) and governs the merges in Step 10 (`steps/10-ship.md`) | `steps/06-branches.md` |
 | 7b | Override: implementation, per architect, parallel | replaces Step 7b inside Step 7 (`steps/07-implementation.md`) | `steps/07-implementation.md` |
 | 8 | Override: verification, honest, per repo. Drive the feature first. | replaces Step 8 (`steps/08-verification.md`) | `steps/08-verification.md` |
-| 10.6 | New: design parity, after ship, only if a design was ingested | adds after Step 10.5 (`steps/10-5-test-manifest.md`) | `steps/10-6-design-parity.md` |
+| 10.6 | New: design parity, only if a design was ingested. **Runs inside Step 8, before review and ship,** and the run is not ready until it is clean | adds to Step 8f (`steps/08-verification.md`) | `steps/10-6-design-parity.md` |
 
 ## Everything else
 

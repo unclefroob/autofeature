@@ -25,7 +25,11 @@ complementary; this one never runs the unit suite.
 
 ## Step 1: Resolve target & scope
 
-Parse from the command arguments (all optional — ask only when genuinely ambiguous):
+Parse from the command arguments (all optional — ask only when genuinely ambiguous). What the arguments
+leave out comes from the project file next (`dev-url`, `ios-scheme`, `ios-device`, `android-avd`,
+`test-logins`, shown under "Where things stand"), then the defaults below. Test as each kind of user the
+flow has, not only the first. When this run had to find one of those facts out, add it to the project file
+(`${CLAUDE_PLUGIN_ROOT}/orchestrator/project-file.md`).
 
 | Intent | Args (any form) | Default if absent |
 |--------|-----------------|-------------------|

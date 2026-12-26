@@ -21,10 +21,12 @@ allowed-tools:
   - TaskCreate
   - TaskUpdate
   - mcp__trello__get_lists
+  - mcp__trello__getLists
   - mcp__trello__add_card_to_list
+  - mcp__trello__addCard
 ---
 
-**Models.** Every agent this command spawns names its model and passes `run_in_background: false`, per `${CLAUDE_PLUGIN_ROOT}/orchestrator/model-tiers.md`. Fable is used only when the request says `model: fable`. If your environment says you are running on a Fable model, say once: "This session is on Fable, so the orchestration follows Fable after this turn. Agents stay on Sonnet and Opus." Then carry on.
+**Models.** Every agent this command spawns names its model and passes `run_in_background: false`, per `${CLAUDE_PLUGIN_ROOT}/orchestrator/model-tiers.md`. Fable is used only when the user asks for it (`model: fable`, plain words such as "use fable", or `agents-model: fable` in their owner file). If your environment says you are running on a Fable model, say once: "This session is on Fable, so the orchestration follows Fable after this turn. Agents stay on Sonnet and Opus." Then carry on.
 
 # AutoFeature Product Review — Find Gaps & Broken Flows
 
@@ -113,7 +115,11 @@ returns a structured synthesis plus a finished `report`. Do **not** re-run the a
 Print the returned `report` as it is. In `product` mode, save it to
 `.autofeature/product-review-[YYYY-MM-DD].md`.
 
-Then offer next steps. Print this lead-in first, with the numbers from the returned `counts`:
+First settle what happens next by `${CLAUDE_PLUGIN_ROOT}/orchestrator/decisions.md` section 3. A request
+that asked for a report only, or that was a question, stops at the report. A request that said to fix,
+or an owner file with `after-audit: fix`, goes straight to **Fix everything found** without asking.
+
+Otherwise offer next steps. Print this lead-in first, with the numbers from the returned `counts`:
 
 ```
 Found [N] product issues ([C] critical, [H] high).
@@ -121,12 +127,12 @@ Found [N] product issues ([C] critical, [H] high).
 
 Then ask with `AskUserQuestion`, not a typed menu: a typed menu ends the turn and hands the run to the session's model. One question, four choices:
 
-- **Build the top fixes** (recommended if C > 0): build the top fixes now.
+- **Fix everything found** (recommended): every gap that code can close, worst first.
 - **Fix one gap**: pick a gap from the numbered list.
 - **Create Trello cards**: one card per significant gap.
 - **Report only**: no changes.
 
-- **Build the top fixes / Fix one gap:** set `FIX_REQUEST` from the chosen finding(s)' `recommendation` and proceed to Step 5.
+- **Fix everything found / Fix one gap:** set `FIX_REQUEST` from the finding(s)' `recommendation` and proceed to Step 5. A gap that needs a product choice takes the recommended choice, listed under Assumptions.
 - **Create Trello cards:** ask which list (`mcp__trello__get_lists`), then `mcp__trello__add_card_to_list` per gap
   (title = gap, body = where + recommendation + severity, footer links the saved report). Exit.
 - **Report only:** print the report path and exit.
@@ -144,8 +150,11 @@ Its step files are in `${CLAUDE_PLUGIN_ROOT}/skills/autofeature/steps/`. Read ea
   (Step 4.5 of the autofeature pipeline, `skills/autofeature/steps/04-5-product-review.md`) does **not** recurse on a fix this review just generated.
 - If a saved product-review report exists, pass its path so the Feature Brief can reference it under
   `## Product Review`.
-- For multiple chosen gaps, run them **one feature at a time** (sequential autofeature runs) unless
-  the user explicitly asks to batch into one.
+- Several gaps go into **one run on one branch**, split into commits, so there is one pull request and one
+  release question. Split them into separate runs only when they land in different repos that do not
+  depend on each other, or when one is large enough to be a feature of its own. Say which was done.
+- This review read the code. It did not use the app. The run's Step 8f does, as every kind of user, and
+  what it finds is fixed in the same run.
 
 Everything else (scope gate, planning, implement, test, review, ship) runs exactly as standard
 `/autofeature`.
@@ -160,4 +169,4 @@ Everything else (scope gate, planning, implement, test, review, ship) runs exact
 | `adapted/feature-product-review.md` | The methodology: inputs, phases, returned fields, report format |
 | `agents/product-strategist.md` | The reviewer personas — what the CEO, PM, and flow-walker lenses each own, severity rubric, output contract |
 
-This command never branches or ships on its own. It only builds when you choose a fix in Step 4.
+This command never branches or ships on its own. It only builds when the request, the owner file or your answer in Step 4 says to fix.

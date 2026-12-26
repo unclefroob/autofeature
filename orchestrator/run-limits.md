@@ -193,6 +193,8 @@ reset them. A run with no checkpoint file yet creates one for this.
 - failed_hypotheses: 1 of 3
 - review_rounds: 0 of 2
 - simplify_rounds: 0 of 1
+- drive_rounds: 1 of 3
+- paid_calls: 7 of 20 (agreed: US$2)
 - fix_rounds_this_run: 1 of 6
 - agents_started: 7 of 40
 ```
@@ -203,6 +205,7 @@ reset them. A run with no checkpoint file yet creates one for this.
 | Failed hypotheses while investigating one failure | 3 |
 | Review, fix, re-test | 2 rounds |
 | Simplify, re-test | 1 round |
+| Drive the app, fix what it shows, drive again (Step 8f) | 3 rounds |
 | Fix rounds in a whole run | 6 |
 | Agents started in a whole run | 40 |
 
@@ -234,16 +237,33 @@ tool is there) with one line on what stopped, then ask with `AskUserQuestion`.
 ## 5. What the plugin checks by itself
 
 The plugin ships hooks (`hooks/hooks.json`) that hold these rules even when a step forgets them.
-They act only in a session where an autofeature command has started (the `checks` setting, set
+They act from the moment an autofeature command has started in a session, typed or loaded by Claude (the `checks` setting, set
 with `/plugin configure autofeature`, can make that `always` or `off`); stopping leftovers always happens.
 
 | Check | When | What happens |
 |-------|------|--------------|
-| A spawned agent names no model, or names Fable when the request did not say `model: fable` | before the spawn | refused, with the reason |
+| A spawned agent names no model, or names Fable when the user never asked for it | before the spawn | refused, with the reason |
 | The same command failed the same way three times | before the fourth run | refused until a person speaks |
 | A reply says tests pass with no test run since the last code edit, or the last run failed | when the agent or the session finishes | sent back once to run them or say where they ran |
+| A reply says something was merged to a main branch, or is deployed, released or live, and nothing in the session did that or looked | when the session finishes | sent back once to check the real thing |
 | Tests from before the run deleted, skipped or cut down, and not named | when the session finishes | sent back once |
 | The conversation is about to be summarised | before the summary | a checkpoint is written and the step file and checkpoint are named in the summary |
 | An agent or the session ends, or the session is killed | after | what it started with `af-serve` is stopped |
 
 Each refusal says why. None is a reason to find a way round it.
+
+A run counts as finished when a build has written `Status: SHIPPED` to its checkpoint, when the user has
+moved on after a command that only reports, or after 12 hours with nothing happening in it. From then on
+the plugin no longer says that a run is in progress. The checks stay on until the session ends.
+
+## 6. Spending the user's money
+
+Some calls cost money each time: an AI model, a paid data source, SMS, email, maps, a cloud build.
+
+- **Before any loop, batch or test suite that makes them,** say how many calls it will make and what that
+  costs, and get a yes to a cap. A yes to "about seven calls" is a yes to about seven.
+- **Use a test key** with its own limit, never the live one. Without one, ask for it. A stand-in that
+  answers from recorded replies is better still, and is what the automated tests use.
+- **Count them** in `paid_calls` in the checkpoint, before each batch and not after. Print the count as it
+  goes. At the cap, stop and ask.
+- A retry is a call. Never retry a paid call in a loop.

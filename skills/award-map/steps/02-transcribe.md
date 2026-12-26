@@ -1,5 +1,7 @@
 ## Step 2: Transcribe the enumeration — HARD CHECKPOINT
 
+(In `mode:unattended` the checks below run in full and the decisions go into the review pack. See Args in the main file.)
+
 The two axes that cannot be derived mechanically. This is the artefact every
 later check depends on, so getting it wrong is the only way the closure run can
 lie to you.

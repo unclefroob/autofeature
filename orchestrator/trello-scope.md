@@ -6,7 +6,20 @@ Called by the main orchestrator when a `trello.com/c/` URL is detected in the fe
 
 ## Step 1: Check MCP Availability
 
-Verify the Trello MCP tools are available in this session. Look for `mcp__trello__get_card` in the tool list.
+Verify that a Trello server is connected in this session. Servers name the same tools differently, so
+look for any of these and use the names you find, here and wherever another file names a Trello tool:
+
+| To do this | Names it goes by |
+|---|---|
+| read a card | `mcp__trello__get_card`, `mcp__trello__getCard` |
+| read its checklists | `mcp__trello__get_acceptance_criteria`, `mcp__trello__get_checklist_items`, or inside the card itself |
+| list the board's lists | `mcp__trello__get_lists`, `mcp__trello__getLists` |
+| add a comment | `mcp__trello__add_comment`, `mcp__trello__addComment` |
+| add a card | `mcp__trello__add_card_to_list`, `mcp__trello__addCard` |
+| move a card | `mcp__trello__move_card`, `mcp__trello__moveCard` |
+
+They may be deferred: search for them with ToolSearch before deciding they are missing. The server may
+also carry a longer name than `trello`.
 
 If not available:
 > ⚠️ Trello MCP server is not connected.
@@ -59,7 +72,7 @@ Return `TRELLO_ACTIVE = false`.
 ## Step 4: Fetch Acceptance Criteria
 
 Call `mcp__trello__get_acceptance_criteria` with `{ cardId: "<card ID from Step 3>" }`. It returns the
-items of the checklist named "Acceptance Criteria". For a checklist with another name, call
+items of the checklist named "Acceptance Criteria". Where the server has no such tool, the checklists are in the card from Step 3. For a checklist with another name, call
 `mcp__trello__get_checklist_items` with `{ name: "<checklist name>", cardId: "<card ID>" }`.
 
 Extract checklist items as a flat list of strings:
@@ -132,7 +145,10 @@ Assemble the comment string:
 
 ## Step 7: Checkpoint — Show Preview + Options
 
-Present to the user:
+**In AUTOMATED mode do not ask.** Use the card as the request, post nothing (a comment is read by other
+people), put the scope analysis in the Feature Brief, and go to Step 9.
+
+In CHECKPOINT mode present to the user:
 
 ```
 Trello Card: [card name]
@@ -191,3 +207,16 @@ Acceptance Criteria:
 ```
 
 The orchestrator uses `FEATURE_REQUEST` as the input to Step 1 (Mode Selection) and Step 2 (Feature Interrogation) in place of the user's raw prompt.
+
+---
+
+## Step 10: After a release
+
+Called from Step 10.7 of the pipeline, on the yes that named it.
+
+- Move the card to the list the project file's `cards:` line names. With no such line, look at the
+  board's lists: when exactly one plainly means "ready to be tested", the release question may offer it.
+  Otherwise leave the card and say so in the report.
+- Move every card the work covers, not only the one in the request.
+- Comment only when the comment tells a tester something they need: where to look, which login, what
+  changed. Never comment on the state of a pull request or a merge.

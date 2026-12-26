@@ -60,7 +60,14 @@ The `report` already contains this lead-in, so do not print it twice:
 Pattern census done: [N] dimensions with a clear canon, [M] ⚖ decisions open, [K] drift findings (🔴 [a] / 🟡 [b] / 🟢 [c]).
 ```
 
-Then ask with `AskUserQuestion`, not a typed menu: a typed menu ends the turn and hands the run to the session's model. One question, four choices:
+First settle what happens next by `${CLAUDE_PLUGIN_ROOT}/orchestrator/decisions.md` section 3. A request
+that asked for a report only, or that was a question, stops at the report. A request that said to fix,
+or an owner file with `after-audit: fix`, goes straight to **Fix everything found** without asking.
+
+Here "everything" is **Establish now**, with its one question about the ⚖ decisions (they set the rules for all
+later code, so they are the user's), and then converging every drift area, one commit each.
+
+Otherwise ask with `AskUserQuestion`, not a typed menu: a typed menu ends the turn and hands the run to the session's model. One question, four choices:
 
 - **Establish now** (recommended): resolve the ⚖ decisions and activate the canon.
 - **Converge a drift area**: pick one area to fix via `/autofeature`.

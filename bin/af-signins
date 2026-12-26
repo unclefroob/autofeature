@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""af-signins: are the command-line tools this repo ships with signed in?
+
+    af-signins [TOOL ...]
+    af-signins --list
+
+With no TOOL it checks the ones on the `signins:` line of .autofeature/project.md. A sign-in that
+has run out is found at the start of a run this way, not halfway through a release.
+
+It prints one line per tool and the command that fixes a missing one. The checks only read, run
+side by side, and stop at 20 seconds each. What a tool prints is never shown, because some of the
+checks answer with a token.
+
+Exit code: 0 all signed in or nothing to check, 1 at least one is not, 2 a tool it does not know.
+"""
+import concurrent.futures
+import json
+import os
+import shutil
+import subprocess
+import sys
+
+# Fixed commands. A project file names a tool. It never supplies a command to run here.
+TOOLS = {
+    "gh": (["gh", "auth", "status"], "gh auth login"),
+    "az": (["az", "account", "get-access-token"], "az login"),
+    "gcloud": (["gcloud", "auth", "print-access-token"], "gcloud auth login"),
+    "firebase": (["firebase", "projects:list"], "firebase login --reauth"),
+    "netlify": (["netlify", "api", "getCurrentUser"], "netlify login"),
+    "railway": (["railway", "whoami"], "railway login"),
+    "eas": (["eas", "whoami"], "eas login"),
+    "vercel": (["vercel", "whoami"], "vercel login"),
+    "aws": (["aws", "sts", "get-caller-identity"], "aws sso login"),
+    "npm": (["npm", "whoami"], "npm login"),
+}
+LIMIT = float(os.environ.get("AF_SIGNINS_LIMIT") or 20)
+
+
+def state(tool):
+    cmd, fix = TOOLS[tool]
+    if not shutil.which(cmd[0]):
+        return "NOT INSTALLED", ""
+    env = dict(os.environ, CI="1", NO_COLOR="1")
+    try:
+        r = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=LIMIT, env=env)
+    except subprocess.TimeoutExpired:
+        return "NO ANSWER in %g seconds" % LIMIT, fix
+    except OSError:
+        return "COULD NOT RUN", ""
+    return ("signed in", "") if r.returncode == 0 else ("NOT SIGNED IN", fix)
+
+
+def from_project():
+    here = os.path.dirname(os.path.realpath(__file__))
+    try:
+        r = subprocess.run([sys.executable, os.path.join(here, "af-detect"), "--field", "project"],
+                           capture_output=True, text=True, timeout=30)
+        line = json.loads(r.stdout or "{}").get("signins", "")
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return []
+    return [t.strip().strip("`").lower() for t in line.split(",") if t.strip()]
+
+
+def main():
+    args = sys.argv[1:]
+    if "-h" in args or "--help" in args:
+        print(__doc__)
+        return 0
+    if "--list" in args:
+        print(", ".join(TOOLS))
+        return 0
+    tools = list(dict.fromkeys(a.lower() for a in args)) or list(dict.fromkeys(from_project()))
+    if not tools:
+        print("af-signins: nothing to check (no `signins:` line in .autofeature/project.md)")
+        return 0
+    known = [t for t in tools if t in TOOLS]
+    code = 0
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(TOOLS)) as pool:
+        for tool, (what, fix) in zip(known, pool.map(state, known)):
+            print("af-signins: %s %s%s" % (tool, what, " (the user runs: %s)" % fix if fix else ""))
+            if what != "signed in":
+                code = 1
+    for t in tools:
+        if t not in TOOLS:
+            print("af-signins: %s is not one it can check (it knows %s)" % (t, ", ".join(TOOLS)))
+            code = code or 2
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

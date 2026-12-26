@@ -22,7 +22,7 @@ allowed-tools:
   - Monitor
 ---
 
-**Models.** Every agent this command spawns names its model and passes `run_in_background: false`, per `${CLAUDE_PLUGIN_ROOT}/orchestrator/model-tiers.md`. Fable is used only when the request says `model: fable`. If your environment says you are running on a Fable model, say once: "This session is on Fable, so the orchestration follows Fable after this turn. Agents stay on Sonnet and Opus." Then carry on.
+**Models.** Every agent this command spawns names its model and passes `run_in_background: false`, per `${CLAUDE_PLUGIN_ROOT}/orchestrator/model-tiers.md`. Fable is used only when the user asks for it (`model: fable`, plain words such as "use fable", or `agents-model: fable` in their owner file). If your environment says you are running on a Fable model, say once: "This session is on Fable, so the orchestration follows Fable after this turn. Agents stay on Sonnet and Opus." Then carry on.
 
 # AutoFeature — Backend API Skills
 
@@ -94,7 +94,7 @@ Parse the first token:
 | `create <domain>` | **create** | One domain slice into the existing backend. |
 | `fix` / `fix <domain>` / `fix all` | **fix** | Behaviour-preserving refactor of drift. |
 
-With no argument, run the audit and then **offer** the fix — never refactor on an unqualified invocation. Default mode is **checkpoint** (pause after each domain's verify); `mode:automated` runs straight through.
+With no argument, run the audit, then go on or ask as `${CLAUDE_PLUGIN_ROOT}/orchestrator/decisions.md` section 3 says. The mode is the one the request names, else `mode:` in the owner file, else **checkpoint** (pause after each domain's verify). `mode:automated` runs straight through.
 
 ## Steps
 
@@ -120,4 +120,4 @@ else and run nothing.
 
 Run the base pre-ship review (parallel review fan-out + the `simplify` skill — for `fix` mode its reuse/dead-code lens is especially apt). If `.autofeature/patterns.md` exists, run `/autofeature:patterns check` on the diff.
 
-Ship per Step 10 of the autofeature pipeline (`skills/autofeature/steps/10-ship.md`): a branch (`refactor/backend-api-<domain-or-all>` for fix, `feat/backend-<domain>` for create) off the default branch, one commit per domain, and a PR body listing the domains touched, the services reused or extracted, and the before/after gate results. Save a checkpoint in `.autofeature/checkpoints/`.
+Ship per Step 10 of the autofeature pipeline (`skills/autofeature/steps/10-ship.md`): a branch (`refactor/backend-api-<domain-or-all>` for fix, `feat/backend-<domain>` for create) off the default branch, one commit per domain, and a PR body listing the domains touched, the services reused or extracted, and the before/after gate results. Then ask about the release as Step 10.7 of the pipeline does (`skills/autofeature/steps/10-7-release.md`). Save a checkpoint in `.autofeature/checkpoints/`.

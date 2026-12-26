@@ -1,6 +1,6 @@
 {
   "name": "autofeature",
-  "version": "2.4.0",
+  "version": "2.5.0",
   "description": "Build a feature end-to-end from a single prompt — interrogate, plan, implement, test, review, ship — with requests triaged first so a question doesn't trigger a full pipeline.\nIncludes review lenses, live acceptance testing across web/iOS/Android, backend-standards enforcement, and a per-repo coding-pattern canon.\nPlus a cross-repo Ritchies platform builder and Australian modern-award interpretation, model-tiered for cost.",
   "author": {
     "name": "unclefroob",
@@ -21,7 +21,7 @@
     "mac_session_name": {
       "type": "string",
       "title": "Mac session name",
-      "description": "Name of the Claude session on your Mac that iOS builds and simulator tests are handed to. Leave empty to pick by machine name."
+      "description": "Name of the Claude session on your Mac that iOS builds and simulator tests are handed to. Several names, separated by commas, are tried in order. Leave empty to pick by machine name."
     },
     "jdk_path": {
       "type": "string",

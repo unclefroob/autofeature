@@ -8,10 +8,14 @@ first step and nobody spends a turn collecting them. It only reads. It never fet
 changes a file, and always exits 0, because a load-time command that fails stops the whole
 command from loading.
 
-  build     (default) af-detect for DIR, the changed files, the newest checkpoints, the run
-            working copies beside the repo, and anything still running that af-serve started
+  build     (default) the owner's own file, af-detect for DIR, the repo's lessons, the changed
+            files, the newest checkpoints, the repo's other working copies, and anything still
+            running that af-serve started
   ritchies  the same, plus which Ritchies repos are on this machine and their state
   award     the same for the compliance service, plus each award's mapping state file
+
+The owner's file is ~/.autofeature/owner.md (or AF_OWNER_FILE). It lives outside every repo and is
+never committed. orchestrator/project-file.md says what goes in it.
 
 DIR defaults to the current folder. Output is capped so a huge working copy cannot flood the page.
 """
@@ -22,6 +26,8 @@ import sys
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 MAX_LIST = 10
+MAX_OWNER = 60
+MAX_LESSONS = 20
 
 
 def run(cmd, cwd=None, timeout=20):
@@ -48,6 +54,42 @@ def repo_line(path):
     _, changed = git(path, "status", "--porcelain")
     n = len([l for l in changed.split("\n") if l.strip()])
     return "%s | on %s | %s" % (path, branch or "(no branch)", "clean" if n == 0 else "%d files changed" % n)
+
+
+def read_text(path):
+    try:
+        with open(path, errors="replace") as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def section_owner():
+    """What the person who runs this machine wants every run to know, in their own words."""
+    path = os.environ.get("AF_OWNER_FILE") or os.path.expanduser("~/.autofeature/owner.md")
+    lines = [l.rstrip() for l in read_text(path).splitlines() if l.strip()]
+    if not lines:
+        return
+    print("owner file (%s), standing instructions from the user:" % path)
+    for l in lines[:MAX_OWNER]:
+        print("  " + l[:300])
+    if len(lines) > MAX_OWNER:
+        print("  ... %d more lines, read the file" % (len(lines) - MAX_OWNER))
+
+
+def section_lessons(d):
+    text = read_text(os.path.join(top_of(d) or d, ".autofeature", "project.md"))
+    lines, on = [], False
+    for l in text.splitlines():
+        if l.startswith("#"):
+            on = l.lstrip("# ").strip().lower().startswith("lessons")
+        elif on and l.strip():
+            lines.append(l.rstrip())
+    if not lines:
+        return
+    print("lessons from earlier runs (%d, newest last):" % len(lines))
+    for l in lines[-MAX_LESSONS:]:
+        print("  " + l[:300])
 
 
 def section_detect(d):
@@ -78,37 +120,39 @@ def section_checkpoints(d):
         return
     print("checkpoints (newest last, %d in all):" % len(files))
     for f in files[-5:]:
-        step = ""
-        try:
-            with open(f, errors="replace") as fh:
-                for line in fh:
-                    if line.lower().startswith(("next_step", "**next_step", "next step")):
-                        step = " | " + line.strip()[:120]
-                        break
-        except OSError:
-            pass
-        print("  %s%s" % (os.path.relpath(f, top), step))
+        text = read_text(f)
+        step = next((" | " + l.strip()[:120] for l in text.splitlines()
+                     if l.lower().startswith(("next_step", "**next_step", "next step"))), "")
+        done = " | finished, not one to resume" if any(
+            l.strip() == "Status: SHIPPED" or l.lower().replace("*", "").startswith("next_step: done")
+            for l in text.splitlines()) else ""
+        print("  %s%s%s" % (os.path.relpath(f, top), step, done))
 
 
 def section_worktrees(d):
-    """Working copies af-worktree made for runs (under .claude-work/), so a resume can find them."""
+    """The repo's other working copies: the ones af-worktree made for runs (under .claude-work/), so
+    a resume can find them, and any the user keeps somewhere else."""
     top = top_of(d)
     if not top:
         return
     _, out = git(top, "worktree", "list", "--porcelain")
-    found, path = [], None
+    runs, others, path = [], [], None
     for line in out.split("\n"):
         if line.startswith("worktree "):
             path = line[len("worktree "):]
-        elif line.startswith("branch ") and path and "/.claude-work/" in path + "/":
-            found.append((path, line[len("branch refs/heads/"):]))
-    if not found:
-        return
-    print("run working copies (%d):" % len(found))
-    for path, branch in found[:MAX_LIST]:
-        cps = sorted(glob.glob(os.path.join(path, ".autofeature", "checkpoints", "*.md")))
-        newest = " | newest checkpoint " + os.path.basename(cps[-1]) if cps else ""
-        print("  %s | %s%s" % (path, branch, newest))
+        elif line.startswith("branch ") and path and os.path.realpath(path) != os.path.realpath(top):
+            entry = (path, line[len("branch refs/heads/"):])
+            (runs if "/.claude-work/" in path + "/" else others).append(entry)
+    for title, found in (("run working copies", runs), ("other working copies of this repo", others)):
+        if not found:
+            continue
+        print("%s (%d):" % (title, len(found)))
+        for path, branch in found[:MAX_LIST]:
+            cps = sorted(glob.glob(os.path.join(path, ".autofeature", "checkpoints", "*.md")))
+            newest = " | newest checkpoint " + os.path.basename(cps[-1]) if cps else ""
+            print("  %s | %s%s" % (path, branch, newest))
+        if len(found) > MAX_LIST:
+            print("  ... and %d more (git worktree list)" % (len(found) - MAX_LIST))
 
 
 def section_started(d):
@@ -157,6 +201,11 @@ def section_award(d):
         print("compliance service: not found from here or in ~/dev")
         return
     print("compliance service: " + repo_line(path))
+    facts = [l.rstrip() for l in read_text(os.path.join(path, ".autofeature", "project.md")).splitlines() if l.strip()]
+    if facts:
+        print("project file (.autofeature/project.md):")
+        for l in facts[:MAX_OWNER]:
+            print("  " + l[:300])
     states = sorted(glob.glob(os.path.join(path, ".autofeature", "awards", "*-map.md")))
     if states:
         print("mapping state files:")
@@ -174,10 +223,12 @@ def main():
     if not os.path.isdir(d):
         print("af-context: %s is not a folder" % d)
         return
+    section_owner()
     if kind == "award":
         section_award(d)
         return
     section_detect(d)
+    section_lessons(d)
     section_changes(d)
     section_checkpoints(d)
     section_worktrees(d)

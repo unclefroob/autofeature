@@ -35,8 +35,8 @@ SendMessage({
 
 Spawn a **new** agent by name instead when the model changes (the design ran on Opus under a rule and
 implementation is Sonnet), when there was no design step for that layer, when the run was resumed
-in a new session, or when your environment says the session is on a Fable model and the request did
-not say `model: fable` (a continued agent answers through a finished notice, which would move this
+in a new session, or when your environment says the session is on a Fable model and the user did
+not ask for Fable (a continued agent answers through a finished notice, which would move this
 main loop onto Fable):
 
 ```

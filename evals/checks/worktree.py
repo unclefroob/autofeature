@@ -196,8 +196,11 @@ def test_links():
     check("links: git add -A stages nothing (the link is not picked up)", g(wt, "diff", "--cached", "--name-only") == "",
           g(wt, "diff", "--cached", "--name-only"))
     check("links: the exclude line is the exact path with no trailing slash",
-          "/node_modules" in exclude_lines(repo) and not any(x.rstrip().endswith("/") for x in exclude_lines(repo)),
+          "/node_modules" in exclude_lines(repo) and "/web/node_modules" in exclude_lines(repo)
+          and not any(x.rstrip().endswith("node_modules/") for x in exclude_lines(repo)),
           str(exclude_lines(repo)))
+    check("the run's checkpoints and coordination file are kept out of git",
+          {"/.autofeature/checkpoints/", "/.autofeature/coordination.md"} <= set(exclude_lines(repo)), str(exclude_lines(repo)))
     check("links: web/node_modules (tracked package.json, one level down) is linked",
           os.path.islink(os.path.join(wt, "web", "node_modules")))
     check("links: docs/node_modules (no package.json there) is not linked",

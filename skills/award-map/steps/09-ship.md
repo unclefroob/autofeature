@@ -9,7 +9,9 @@ One pull request per repo that changed (engine, app, manager), each naming the o
 they go out in: engine, then app, then manager. An older engine ignores fields it does not know, so
 that order leaves nothing broken in between.
 
-Do not merge. An award mapping nobody read is worth less than no mapping at all.
+Do not merge by yourself. An award mapping nobody read is worth less than no mapping at all. End the step by
+asking with `AskUserQuestion`: **Leave them for me to read** (recommended for a new award) or **Merge them now**.
+The yes covers these pull requests and nothing in Step 9.5.
 
 ## After it ships
 

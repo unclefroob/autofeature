@@ -87,6 +87,33 @@ checkpoint and the pull request with the reason it had to change. A finding nobo
 a failed attempt, counted like any other. The plugin's stop check runs the same script and sends
 the run back once when a finding is not named.
 
+### 8f. Drive the real app, until a round is clean
+
+Passing tests and clean code are not a working feature. Start the app and use it.
+
+1. **Start it** with `af-serve` (web, API) or in the simulator or emulator, with the addresses, device and
+   logins from the project file, on test data. Follow `${CLAUDE_PLUGIN_ROOT}/adapted/feature-test.md` for
+   driving and `browser-session.md` for signing in.
+2. **Walk every flow the feature touches, as each kind of user who can reach it** (a customer, a member of
+   staff, an admin, somebody signed out). The normal path first, then empty, wrong, denied, slow, back,
+   and twice in a row. Then the flows next to it that share a screen or data. Check that a write
+   landed in the data, not only on the screen.
+3. **Compare each screen with the approved design** when there is one (5a3, or one the user supplied):
+   the same elements, the same words, the same states. Something missing or reinterpreted is a finding.
+4. **Fix everything found** (`decisions.md` section 3), each with a test that fails without the fix.
+   Then drive again, **including the flows the fixes touched**: fixes cause a good share of the next
+   round's bugs.
+5. **Stop when a whole round finds nothing,** or at 3 rounds (run-limits section 3). Where the same area
+   breaks in two rounds, stop reading it and write a test that tries many random orders and values.
+
+Write one line per flow into the checkpoint: which user, which platform, what was seen, which build.
+A flow that could not be driven (no device, no login, no mail) goes under "Not tested" with the
+reason. First try the cheap ways round it: a seeded account, a stand-in service, the session that has
+the device (owner file, Sessions).
+
+**How much.** Match it to the change. A wording fix is one look at the one screen. `micro` tier with
+nothing a user can see skips this step. An API with no screen is driven with real requests.
+
 **Failure escalation:** when a fix is handed back to a specialist, follow the retry ladder in
 `orchestrator/model-tiers.md` (it matches run-limits section 3). 1st retry: **continue the same
 agent** with `SendMessage` and the failure evidence, so it keeps what it knows (on a Fable session

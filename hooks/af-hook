@@ -13,7 +13,8 @@ What it does, in short:
     not ask for it
   - refuses a command that has already failed the same way 3 times in a row
   - sends the model back to work when it says the tests pass but no passing run backs that
-    up, or when tests that existed before the run were removed, skipped or loosened
+    up, when it says something was merged, deployed or released and nothing in the session did
+    or looked at that, or when tests that existed before the run were removed, skipped or loosened
   - writes a checkpoint before the conversation is summarised, and points at it afterwards
   - stops what af-serve started when an agent or the session ends
 
@@ -22,6 +23,13 @@ from any environment variable whose lowercased name is claude_plugin_option_chec
   runs    the checks act only in a session where an autofeature command has loaded
   always  the checks act in every session
   off     nothing but the teardown (stopping what af-serve started)
+
+A run is over when a build writes `Status: SHIPPED` to its checkpoint, when the user moves on after a
+command that only reports, or when nothing has happened in it for 12 hours. After that no checkpoint is
+written for it and no "a run is in progress" line is printed. The checks stay on for the session.
+
+`agents-model: fable` in the owner file (~/.autofeature/owner.md, or AF_OWNER_FILE) counts as the
+user having asked for Fable.
 
 State folder: AF_STATE_DIR, else $XDG_STATE_HOME/autofeature, else ~/.local/state/autofeature.
 Sibling scripts (af-serve, af-test-diff) come from AF_HOOK_BIN if set, else ../bin beside this file.
@@ -52,8 +60,21 @@ NO_STEP = ("(none recorded. Re-read the command's main file, then its state file
 SERVE_LINE = re.compile(r"^af-serve: (?:STARTED|RECORDED) \S+ id=(\S+)", re.M)
 WORKTREE_LINE = re.compile(r"^af-worktree: (?:READY|REUSED) path=(\S+)", re.M)
 FABLE = re.compile(r"fable|mythos", re.I)
-FABLE_ASKED = re.compile(r"model:\s*fable", re.I)
-RUN_PROMPT = re.compile(r"^\s*/(autofeature(?::[\w-]+)?)(?=\s|$)")
+# `model: fable`, or the same thing in plain words ("use fable for all subagents").
+FABLE_ASKED = re.compile(
+    r"model:\s*fable\b|\buse fable\b|\brun\b[^.?\n]{0,40}\bon fable\b"
+    r"|\bfable for (?:all|the|every|each|everything|sub-?agents?|agents?)\b", re.I)
+FABLE_REFUSED = re.compile(
+    r"\b(?:not|never|without|stop|avoid|no|why|instead of)\b[^.,;:\n]{0,20}\bfable\b|n't\b[^.,;:\n]{0,20}\bfable\b", re.I)
+OTHER_MODEL = re.compile(r"\buse (?:opus|sonnet)\b", re.I)
+RUN_PROMPT = re.compile(r"^\s*/(autofeature(?::[\w-]+)?)(?=\s|$)(.*)", re.S)
+
+# Commands that end in a report. With one of the words below they change code, so they are builds.
+REPORTS = {"scope", "review", "feature-review", "product-review", "market-review", "seo", "copy", "patterns",
+           "backend-api-skills", "api-standards", "do", "award-audit", "ios-ui-test-lessons"}
+CHANGES = re.compile(r"\b(?:fix|create|establish|write)\b", re.I)
+RUN_IDLE = 12 * 3600
+SHIPPED = re.compile(r">.*^Status: SHIPPED\s*$", re.S | re.M)
 
 # "The tests pass" and its usual ways of being said.
 CLAIM = re.compile(
@@ -75,11 +96,46 @@ HEDGE = re.compile(
 )
 # "0 failed" inside a pass report is the pass itself, not a hedge.
 ZERO_FAILED = re.compile(r"\b(?:0|zero) (?:tests? )?(?:failed|failures?|failing)\b", re.I)
+# "Merged to main", "deployed to dev", "it is live": said flatly, as something that has happened. The
+# place has to be named, because "uploaded to S3" and "released on unmount" describe code.
+PLACE = (r"(?:dev|development|test|staging|production|prod|live|testflight|(?:the )?(?:app|play) store|google play"
+         r"|the store|railway|netlify|vercel|azure|cloud run|firebase hosting)\b")
+SHIP_CLAIMS = (
+    ("merged", re.compile(r"\bmerged\b[^.\n]{0,40}?\b(?:to|into)\s+[`*]*(?:origin/)?"
+                          r"(?:main|master|staging|production)\b", re.I)),
+    ("live", re.compile(r"\b(?:deployed|released|uploaded|submitted)\b(?:[^.\n]|\.(?=\d)){0,40}?\b(?:to|on)\s+[`*]*" + PLACE +
+                        r"|\b(?:it|this|that|which|everything|site|website|app|api|feature|fix|change|version|build|release)"
+                        r" (?:is|are) (?:now )?live\b(?! \w)", re.I)),
+)
+SHIP_HEDGE = re.compile(
+    r"\bnothing\b|\bnone\b|\bready\b|\bto be\b|\bbe\b|\bwhen\b|\bafter\b|\bbefore\b|\byet\b|\bwas\b|\bwere\b"
+    r"|\byou\b|\byour\b|\bearlier\b|\balready\b|\bafterwards\b|\bonly\b|\bgets?\b", re.I)
+# What counts as having done it, or having looked. A push does not show that anything is live, and
+# neither does this machine answering its own address.
+LOOKED = re.compile(r"\b(?:curl|wget)\b|\baf-wait\s+url\b")
+LOCAL = re.compile(r"https?://(?:localhost|127\.|0\.0\.0\.0|10\.0\.2\.2|\[::1\])\S*", re.I)
+ADDRESS = re.compile(r"https?://", re.I)
+EVIDENCE = {
+    "merged": re.compile(r"\bgh\s+pr\s+(?:merge|view|list)\b|\bgit\b.*\bmerge-base\b"
+                         r"|\bgit\b.*\bpush\b.*\b(?:main|master|staging|production)\b"),
+    "live": re.compile(r"\bgh\s+(?:run|workflow|release)\b|\b(?:ssh|kubectl|az|gcloud|firebase|netlify|vercel|railway|eas|"
+                       r"fastlane|altool|flyctl)\s|exportArchive|\bnpm\s+publish\b"),
+}
+
+
+def evidence(cmd):
+    """Which shipping claims this command could back up."""
+    found = [k for k, done in EVIDENCE.items() if done.search(cmd)]
+    if LOOKED.search(cmd) and ADDRESS.search(LOCAL.sub(" ", cmd)):
+        found.append("live")
+    return found
+
+
 SENTENCE_END = re.compile(r"(?<=[.!?])\s+|\n+")
 
 STATE_DEFAULT = {
     "run": None, "seq": 0, "last_test": None, "last_code_edit": None, "last_step": None,
-    "worktrees": [], "breaker": {}, "agents_started": 0, "told": [],
+    "worktrees": [], "breaker": {}, "agents_started": 0, "told": [], "fable_asked": None, "seen": [],
 }
 
 
@@ -224,6 +280,80 @@ def is_code(path):
     return not p.lower().endswith(NOT_CODE)
 
 
+CODE_EXT = r"\.(?:[cm]?[jt]sx?|swift|kts?|java|py|go|rs|rb|vue|svelte|s?css|sql|graphql|prisma)"
+CODE_PATH = re.compile(r"^[^\s'\"`;|&<>(){}$~]+" + CODE_EXT + "$", re.I)
+QUOTED_CODE = re.compile(r"""(\w+\s*=\s*|\w+\(\s*)?['"]([^\s'"`$~]+%s)['"]""" % CODE_EXT, re.I)
+SCRIPT_WRITES = re.compile(r"""open\(\s*([^,()]+?)\s*,\s*(?:mode\s*=\s*)?['"][wax]"""
+                           r"""|(?:Path\(\s*)?([\w.'"/-]+?)\)?\.write_text\(|writeFile(?:Sync)?\(\s*([^,()]+?)\s*,""")
+HEREDOC_OF = re.compile(r"""^([^\n]*)<<-?\s*\\?['"]*(\w+)['"]*([^\n]*)\n(.*?)^\s*\2\s*$""", re.S | re.M)
+INTERPRETER = re.compile(r"\b(?:python3?|node|ruby|perl)\b")
+
+
+def script_edit(body):
+    """The code file an inline script writes. A script that reads a.ts and writes out.json has not
+    edited a.ts, so the write has to lead back to the path."""
+    for m in SCRIPT_WRITES.finditer(body):
+        target = next(g for g in m.groups() if g).strip()
+        direct = target.strip("'\"")
+        if direct != target or "/" in direct:
+            if CODE_PATH.match(direct):
+                return direct
+            continue
+        named = re.search(r"\b%s\s*=\s*['\"]([^'\"]+)['\"]" % re.escape(direct), body)
+        if named:
+            if CODE_PATH.match(named.group(1)):
+                return named.group(1)
+            continue
+        # The name is a loop variable or a function's argument: the paths are quoted elsewhere.
+        other = QUOTED_CODE.search(body)
+        if other:
+            return other.group(2)
+    return None
+
+
+def shell_edit(cmd):
+    """The code file a shell command writes, or None. Agents in a working copy are told to edit this
+    way, so an edit made like that has to count as one. When in doubt it is not an edit."""
+    import shlex
+    found = []
+
+    def body(m):
+        if INTERPRETER.search(m.group(1)):
+            found.append(script_edit(m.group(4)))
+        return m.group(1) + m.group(3) + "\n"
+    lex = shlex.shlex(HEREDOC_OF.sub(body, cmd or ""), posix=True, punctuation_chars=";&|()<>\n")
+    lex.whitespace, lex.commenters = " \t\r", ""
+    group, groups = [], []
+    try:
+        for token in lex:
+            if token and not token.strip(";&|()\n"):
+                groups.append(group)
+                group = []
+            else:
+                group.append(token)
+    except ValueError:      # an unbalanced quote: not something to judge
+        return next((f for f in found if f), None)
+    for words in groups + [group]:
+        found += [words[i + 1] for i, w in enumerate(words[:-1]) if w in (">", ">>", ">|")]
+        plain = [w for w in words if not re.match(r"^\w+=", w)]
+        tool, rest = (os.path.basename(plain[0]), plain[1:]) if plain else ("", [])
+        if tool == "tee":
+            found += rest
+        elif tool in ("cp", "mv") and rest:
+            found.append(rest[-1])
+        elif tool in ("sed", "perl") and any(re.match(r"^-\w*i", w) for w in rest):
+            found += rest
+        elif tool == "patch" or (tool == "git" and "apply" in rest and "--check" not in rest):
+            return "(a patch)"
+        elif INTERPRETER.match(tool):
+            found += [script_edit(rest[i + 1]) for i, w in enumerate(rest[:-1]) if w in ("-c", "-e")]
+    for path in found:
+        if path and CODE_PATH.match(path) and is_code(path) and not path.startswith(
+                ("/tmp/", "/private/tmp/", "/var/folders/", "/private/var/", "/dev/")):
+            return path
+    return None
+
+
 def claims_pass(text):
     """True when some sentence of the message says the tests pass and nothing in that same
     sentence says the pass did not happen or is only expected."""
@@ -236,11 +366,62 @@ def claims_pass(text):
     return False
 
 
-def set_run(state, command, fable, cwd):
-    if not state.get("run"):
-        state["run"] = {"command": command, "fable_ok": False, "since": int(time.time()), "cwd": cwd}
-    if fable:
-        state["run"]["fable_ok"] = True
+def claims_shipped(text):
+    """The first of "merged" or "live" that some sentence says flatly has happened, or None."""
+    for sentence in SENTENCE_END.split(text or ""):
+        if sentence.rstrip().endswith("?") or HEDGE.search(sentence) or SHIP_HEDGE.search(sentence):
+            continue
+        for kind, said in SHIP_CLAIMS:
+            if said.search(sentence):
+                return kind
+    return None
+
+
+def asks_fable(text):
+    return bool(FABLE_ASKED.search(text or "")) and not FABLE_REFUSED.search(text or "")
+
+
+def owner_model():
+    try:
+        with open(os.environ.get("AF_OWNER_FILE") or os.path.expanduser("~/.autofeature/owner.md")) as f:
+            m = re.search(r"^\s*[-*]?\s*`?agents-model`?\s*:\s*`?(\w+)", f.read(), re.M)
+        return m.group(1).lower() if m else ""
+    except OSError:
+        return ""
+
+
+def fable_ok(state):
+    if state.get("fable_asked") is not None:        # said in this session, either way
+        return bool(state["fable_asked"])
+    return bool((state.get("run") or {}).get("fable_ok")) or owner_model() == "fable"
+
+
+def in_progress(state):
+    """The run, while it is still going. A finished one leaves the checks on and nothing else."""
+    run = state.get("run")
+    if not run or run.get("ended"):
+        return None
+    last = int(run.get("at") or run.get("since") or 0)
+    return run if time.time() - last < RUN_IDLE else None
+
+
+def touch(state):
+    if state.get("run"):
+        state["run"]["at"] = int(time.time())
+
+
+def set_run(state, command, args, cwd):
+    report = command.split(":")[-1] in REPORTS and not CHANGES.search(args or "")
+    now = int(time.time())
+    run = in_progress(state)
+    if not run:
+        state["run"] = {"command": command, "report": report, "since": now, "at": now, "cwd": cwd}
+        state["last_step"] = None
+    elif run.get("report") and not report:      # a review that went on to build
+        run.update(command=command, report=False, at=now, turn_over=False)
+        state["last_step"] = None
+    else:                                       # a build calling one of its own reviews stays a build
+        run.update(at=now, turn_over=False)
 
 
 def deny(reason):
@@ -268,14 +449,21 @@ def tick(state):
 def on_prompt(p, sid):
     prompt = p.get("prompt") or ""
     m = RUN_PROMPT.match(prompt)
-    fable = bool(FABLE_ASKED.search(prompt))
+    # A finished notice from background work arrives as a prompt too. It is not the user moving on.
+    notice = prompt.lstrip().startswith("<")
 
     def fn(state):
         state["breaker"] = {}
+        if not notice:      # the latest thing the user said wins
+            if re.search(r"model:\s*fable\b", prompt, re.I) or asks_fable(prompt):
+                state["fable_asked"] = True
+            elif FABLE_REFUSED.search(prompt) or OTHER_MODEL.search(prompt):
+                state["fable_asked"] = False
+        run = state.get("run")
+        if run and run.get("report") and run.get("turn_over") and not notice:
+            run["ended"] = True
         if m:
-            set_run(state, m.group(1), fable, p.get("cwd"))
-        elif fable and state.get("run"):
-            state["run"]["fable_ok"] = True
+            set_run(state, m.group(1), m.group(2), p.get("cwd"))
     change(sid, fn)
 
 
@@ -284,8 +472,13 @@ def skill_marks_run(p, sid):
     name = str(ti.get("skill") or "")
     if not (name == "autofeature" or name.startswith("autofeature:")):
         return
-    fable = bool(FABLE_ASKED.search(str(ti.get("args") or "")))
-    change(sid, lambda state: set_run(state, name, fable, p.get("cwd")))
+    args = str(ti.get("args") or "")
+
+    def fn(state):
+        if re.search(r"model:\s*fable\b", args, re.I):
+            state["fable_asked"] = True
+        set_run(state, name, args, p.get("cwd"))
+    change(sid, fn)
 
 
 def last_model(transcript):
@@ -307,10 +500,11 @@ def spawn_guard(p, state):
     ti = p.get("tool_input") or {}
     model = str(ti.get("model") or "").strip()
     kind = str(ti.get("subagent_type") or "").strip()
-    fable_ok = bool((state.get("run") or {}).get("fable_ok"))
-    if model and FABLE.search(model) and not fable_ok:
-        return deny("This run did not ask for Fable. Name `sonnet` or `opus` for this agent; "
-                    "Fable is used only when the request says `model: fable`.")
+    allowed = fable_ok(state)
+    if model and FABLE.search(model) and not allowed:
+        return deny("Nobody asked for Fable here. Name `sonnet` or `opus` for this agent. Fable is "
+                    "used when the user asks for it (`model: fable`, or plain words such as \"use "
+                    "fable\") or has `agents-model: fable` in the owner file.")
     if kind.startswith("autofeature:"):
         return None
     if kind == "fork":
@@ -318,7 +512,7 @@ def spawn_guard(p, state):
             seen = last_model(p.get("transcript_path") or "")
         except OSError:
             return None
-        if seen and FABLE.search(seen) and not fable_ok:
+        if seen and FABLE.search(seen) and not allowed:
             return deny("A fork runs on this session's own model, which is Fable, whatever model "
                         "it names. Start a named agent with `model: sonnet` or `opus` instead.")
         return None
@@ -365,16 +559,32 @@ def on_post(p, sid):
 
     def fn(state):
         seq = tick(state)
+        seen = state.setdefault("seen", [])
+        if tool not in ("Bash", "Edit", "Write", "NotebookEdit", "Read", "Skill", "Agent", "EnterWorktree"):
+            # A hosting connector is a look at the real thing. A browser is, when it opens an
+            # address that is not this machine.
+            hosting = re.search(r"railway|netlify|vercel", tool or "", re.I)
+            if (hosting or ADDRESS.search(LOCAL.sub(" ", json.dumps(ti)))) and "live" not in seen:
+                seen.append("live")
+            return
         if tool == "Bash":
             cmd = ti.get("command") or ""
             (state.get("breaker") or {}).pop(cmd_key(cmd), None)
+            wrote = shell_edit(cmd)
+            if wrote:       # noted before the test run, so "edit and test" in one command is fine
+                state["last_code_edit"] = {"seq": seq, "path": wrote}
             if is_test_run(cmd):
                 state["last_test"] = {"seq": seq, "ok": True, "cmd": norm_cmd(cmd)[:300]}
+            bare = HEREDOC.sub(" ", cmd)
+            seen += [k for k in evidence(bare) if k not in seen]
+            if SHIPPED.search(cmd) and state.get("run"):
+                state["run"]["ended"] = True
             out = str(resp.get("stdout") or "")
             if not p.get("agent_id"):
                 shown = STEP_IN_CMD.findall(cmd)
                 if shown and re.search(r"(^|[;&|(]\s*)(cat|sed|head|tail|less|bat)\s", cmd):
                     state["last_step"] = shown[-1]
+                    touch(state)
             if p.get("agent_id"):
                 stamp_ids.extend(SERVE_LINE.findall(out))
             for path in WORKTREE_LINE.findall(out):
@@ -387,8 +597,10 @@ def on_post(p, sid):
             path = ti.get("file_path") or ""
             if STEP_FILE.search(path.replace("\\", "/")):
                 state["last_step"] = path
+                touch(state)
         elif tool == "Agent":
             state["agents_started"] = int(state.get("agents_started") or 0) + 1
+            touch(state)
         elif tool == "EnterWorktree":
             add_worktree(state, resp.get("worktreePath"))
     change(sid, fn)
@@ -441,6 +653,20 @@ def tests_pass_check(message, state):
     return None
 
 
+def shipped_check(sid, state, message):
+    kind = claims_shipped(message)
+    key = "claimed-%s" % kind
+    if not kind or kind in (state.get("seen") or []) or key in (state.get("told") or []):
+        return None
+    change(sid, lambda s: s.setdefault("told", []).append(key))
+    if kind == "merged":
+        return ("You said something was merged, but nothing in this session merged it or looked. Check it "
+                "(`gh pr view <number> --json state,mergedAt`) and report what it says, or correct the report.")
+    return ("You said something is deployed, released or live, but nothing in this session did that or "
+            "looked. A push or a merge does not show it. Check the real thing (the address, the hosting "
+            "tool, the store) and report what it says, or say that it has not been checked.")
+
+
 def weakened_check(p, sid, state, message):
     run = state.get("run") or {}
     where = newest_dir(state, run.get("cwd") or p.get("cwd"))
@@ -479,10 +705,16 @@ def on_stop(p, sid, event):
     if scope() == "off" or p.get("stop_hook_active"):
         return None
     state = load(sid)
+    if event == "Stop" and (state.get("run") or {}).get("report"):
+        def over(s):
+            s["run"]["turn_over"] = True
+        change(sid, over)
     if not checks_on(state):
         return None
     message = p.get("last_assistant_message") or ""
     reason = tests_pass_check(message, state)
+    if not reason and event == "Stop" and not (state.get("run") or {}).get("report"):
+        reason = shipped_check(sid, state, message)
     if not reason and event == "Stop" and state.get("run"):
         reason = weakened_check(p, sid, state, message)
     return block(reason) if reason else None
@@ -513,7 +745,7 @@ def limits_block(folder, skip):
 
 def on_precompact(p, sid):
     state = load(sid)
-    if scope() == "off" or not state.get("run"):
+    if scope() == "off" or not in_progress(state):
         return None   # the checkpoint is about a run; with no run there is nothing to keep
     run = state["run"]
     d = newest_dir(state, p.get("cwd"))
@@ -556,8 +788,22 @@ def on_precompact(p, sid):
     with open(tmp, "w") as f:
         f.write("\n".join(lines) + "\n")
     os.replace(tmp, path)
+    keep_out_of_git(d)
     return ("An autofeature run is in progress. Keep in the summary: the step file `%s`, the "
             "checkpoint `%s`, the working copy `%s`." % (state.get("last_step") or NO_STEP, path, d))
+
+
+def keep_out_of_git(d):
+    """Checkpoints are scratch. If the repo does not already ignore them, its local exclude file does."""
+    rc, _ = call(["git", "-C", d, "check-ignore", "-q", ".autofeature/checkpoints/x"], 5)
+    if rc != 1:      # 0 = already ignored, 128 = not a repo
+        return
+    path = git_out(d, "rev-parse", "--git-path", "info/exclude")
+    if path:
+        path = os.path.join(d, path)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "a") as f:
+            f.write("/.autofeature/checkpoints/\n")
 
 
 def newest_checkpoint(d):
@@ -584,7 +830,7 @@ def on_session_start(p, sid):
     if p.get("source") != "compact" or scope() == "off":
         return None
     state = load(sid)
-    if not state.get("run"):
+    if not in_progress(state):
         return None
     d = newest_dir(state, p.get("cwd"))
     return ("An autofeature run is in progress in this session. Before anything else re-read `%s` "

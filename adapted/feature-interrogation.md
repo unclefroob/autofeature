@@ -34,7 +34,7 @@ Before asking anything, understand what already exists.
 
 ## Step 2: The Builder Conversation
 
-Ask these questions to build a complete understanding of the feature. In **automated mode**, make reasonable assumptions and state them. In **checkpoint mode**, ask interactively via AskUserQuestion.
+Ask these questions to build a complete understanding of the feature. In **automated mode**, make reasonable assumptions and state them. In **checkpoint mode**, ask interactively via AskUserQuestion, but only the ones that the request, the conversation, the card, the owner and project files or the code do not already answer.
 
 **Question 1: What problem does this solve?**
 What is someone currently unable to do, or doing poorly, that this feature fixes? Be specific about the before/after.
@@ -93,6 +93,9 @@ As a [user/system], I want to [action] so that [outcome].
 ## Test Scenarios
 - [scenario 1: what to test and expected outcome]
 - [scenario 2]
+
+### Assumptions
+- [what was open] → [what the run chose] (would change if: [...])
 
 ## Open Questions
 - [anything that needs a decision before or during implementation]

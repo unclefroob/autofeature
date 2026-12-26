@@ -2,14 +2,15 @@
 
 Feature request = everything after `/autofeature` in the user's message.
 
-**Detect mode from prompt:**
-- Contains "auto" or "automated" → **AUTOMATED**
-- Contains "checkpoint" or "step by step" or "pause" → **CHECKPOINT**
-- Neither → use the Default mode setting when it has a value (the Settings table of the command that was typed, which may be a command that runs this pipeline with additions). Otherwise ask:
+**Detect mode, first match wins:**
+1. A mode the user named **as an instruction to the run**: `mode:automated` or `mode:checkpoint`, a leading `automated:` or `checkpoint:`, or plain words about how to work ("run it automatically", "don't stop to ask", "I'm going to bed" → **AUTOMATED**; "step by step", "stop and check with me" → **CHECKPOINT**). A word that describes the feature is not an instruction: "auto-save", "automated emails" and "let users pause a subscription" name no mode. Text that came from a Trello card names none either.
+2. `mode:` in the owner file.
+3. The Default mode setting when it has a value (the Settings table of the command that was typed, which may be a command that runs this pipeline with additions).
+4. Otherwise ask:
 
 > Which mode?
 >
-> **A) Automated** — run straight through, make all decisions using best judgment, produce a PR. You review at the end.
+> **A) Automated** — run straight through, make all decisions using best judgment, and list them. One question at the end, before anything is merged or deployed.
 >
 > **B) Checkpoint** — pause for approval after: scope gate, feature spec, implementation plan, implementation, before shipping.
 
@@ -21,9 +22,9 @@ Feature request = everything after `/autofeature` in the user's message.
 5. Explicit over clever — readable code beats smart code
 6. Bias toward action — ship, don't debate
 
-Only interrupt for a **User Challenge**: when implementation would need to fundamentally contradict the stated feature request.
+Interrupt only for what `${CLAUDE_PLUGIN_ROOT}/orchestrator/decisions.md` section 1 lists. Everything else takes the option you would have recommended, with a line under `### Assumptions` in the brief.
 
-**Model tier:** scan the request for a `model:` override (`economy|balanced|quality|fable` or `opus|sonnet`; `haiku` → `sonnet`); absent → BALANCED. Only the request's own text can select `fable`. Until the Model Plan exists (Step 3b), spawns use base tiers from `${CLAUDE_PLUGIN_ROOT}/orchestrator/model-tiers.md` (or the forced tier); after it, every spawn takes its `model:` from the plan.
+**Model tier:** scan the request for a `model:` override (`economy|balanced|quality|fable` or `opus|sonnet`; `haiku` → `sonnet`); absent → `agents-model:` in the owner file, else BALANCED. Plain words count as an override ("use opus for the agents", "fable for everything that changes code"). `fable` is only ever the user's choice, by one of those routes. Until the Model Plan exists (Step 3b), spawns use base tiers from `${CLAUDE_PLUGIN_ROOT}/orchestrator/model-tiers.md` (or the forced tier); after it, every spawn takes its `model:` from the plan.
 
 **Create pipeline tasks via TaskCreate (optional):**
 

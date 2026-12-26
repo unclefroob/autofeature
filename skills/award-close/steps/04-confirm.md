@@ -57,3 +57,7 @@ Then the report, which is a decision for a person and not a summary:
    command builds and guards against regression. It does not re-derive a single
    predicate from the award's words — a rule closed here can be wired to the
    wrong day of the week and pass everything above.
+
+Then push the branch, open the pull request with that report as its body, and ask with `AskUserQuestion`:
+**Merge it** or **Leave it for me to read**. Neither answer covers promotion, which is `award-map` Step 9.5
+and has its own yes.

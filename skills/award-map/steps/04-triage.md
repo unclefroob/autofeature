@@ -1,5 +1,7 @@
 ## Step 4: Expressiveness triage — HARD CHECKPOINT
 
+(In `mode:unattended` the checks below run in full and the decisions go into the review pack. See Args in the main file.)
+
 Walk **every** clause and sub-clause in the enumeration and assign each one:
 
 | | |

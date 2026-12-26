@@ -49,4 +49,9 @@ Then a repo-level section: duplicated helpers across domains (V5), anything re-d
 
 **Separate bugs from violations.** If the scan finds a genuine defect — a rule that is *wrong*, not just misplaced — report it in its own section. Do not fold it into the refactor backlog; see the Guardrails.
 
-Present the report. In audit mode, stop here and ask whether to proceed to `fix`, and on which domains.
+Present the report, then settle what happens next by `${CLAUDE_PLUGIN_ROOT}/orchestrator/decisions.md`
+section 3. The argument `audit`, or a request that was a question, stops at the report. No argument with
+an owner file that says `after-audit: fix` goes on to `fix all`. Otherwise ask one question with **Fix
+everything found** (every domain, worst first) recommended. The defects reported apart from the
+violations are part of "everything": fix each in its own commit with its own test, never inside the
+refactor.

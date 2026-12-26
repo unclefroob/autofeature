@@ -19,7 +19,7 @@ allowed-tools:
   - Workflow
 ---
 
-**Models.** Every agent this command spawns names its model and passes `run_in_background: false`, per `${CLAUDE_PLUGIN_ROOT}/orchestrator/model-tiers.md`. Fable is used only when the request says `model: fable`. If your environment says you are running on a Fable model, say once: "This session is on Fable, so the orchestration follows Fable after this turn. Agents stay on Sonnet and Opus." Then carry on.
+**Models.** Every agent this command spawns names its model and passes `run_in_background: false`, per `${CLAUDE_PLUGIN_ROOT}/orchestrator/model-tiers.md`. Fable is used only when the user asks for it (`model: fable`, plain words such as "use fable", or `agents-model: fable` in their owner file). If your environment says you are running on a Fable model, say once: "This session is on Fable, so the orchestration follows Fable after this turn. Agents stay on Sonnet and Opus." Then carry on.
 
 # AutoFeature — Close an Award's Backlog
 
@@ -31,8 +31,9 @@ Only the user starts this command, by typing it. If you were not started by a ty
 
 ## Prohibitions
 
-- **Do not promote — but DO merge and push.** Promotion is the gated thing, not
-  version control. `award-map` Step 9.5 is the gated path to the one live
+- **Do not promote. Push, open the pull request, and ask about the merge.** Commit and push as the work
+  goes green, and end with one question: merge it, or leave it to be read (`orchestrator/decisions.md`
+  section 1). Promotion is a separate gate. `award-map` Step 9.5 is the gated path to the one live
   database, and it is gated because there is no staging tier and the first
   remote load is directly into what real customers price against.
   Leaving finished, green, committed work sitting on an unpushed branch is not
@@ -85,7 +86,7 @@ never paste a placeholder into a shell command.
 
 | Setting | Value | Fallback when unset |
 |---------|-------|---------------------|
-| Default mode | `${user_config.default_mode}` | `checkpoint` |
+| Default mode | `${user_config.default_mode}` | the owner file's `mode:`, else `checkpoint` |
 
 ## Args
 
