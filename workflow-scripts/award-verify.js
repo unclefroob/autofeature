@@ -77,6 +77,12 @@ const ROSTER_KINDS = [
   'pattern_change_record',
   // 24 December 2026: Hospitality cl 16.3, 18.3 and 15.3.
   'elective_meal_break','no_shiftwork','remote_catering_cycle_hours',
+  'max_shift_parts','sleepover_adjacent_work',
+  'sunday_minimum',
+  'saturday_overtime_minimum',
+  'consecutive_days_off_occasions',
+  'sunday_off_per_cycle','roster_notice_in_advance',
+  'weekend_off_per_cycle','shiftworker_shifts_per_day','public_holiday_overtime_minimum',
 ]
 
 // What each later kind's `value` holds. The first 24 kinds are named after what they measure; these
@@ -109,6 +115,16 @@ const ROSTER_KIND_NOTES = {
   elective_meal_break: "a meal break the employee may elect by a written request; value = the shift hours past which it may be asked for, value_secondary = the shift hours up to which",
   no_shiftwork: "a class of employee must not be required to work shiftwork; value is 0",
   remote_catering_cycle_hours: "the most ordinary hours in one week of a remote catering cycle, or its average; value = hours",
+  max_shift_parts: "a day's work broken into parts (a broken or split shift); value = the most parts a day may be broken into, value_secondary = the fewest hours the parts must add up to without meal breaks",
+  sleepover_adjacent_work: "work immediately before and after a sleepover; value = the most hours of work either side of it, value_secondary = the continuous hours a sleepover must be",
+  sunday_minimum: "a minimum payment for work on a Sunday; value = the fewest hours paid",
+  saturday_overtime_minimum: "a minimum payment for overtime worked on a Saturday; value = the fewest hours paid",
+  consecutive_days_off_occasions: "a run of consecutive days off that must happen a number of times in a period; value = the days in each run, value_secondary = how many occasions, window_days = the period in days",
+  sunday_off_per_cycle: "Sundays that must be free of ordinary hours in a period; value = how many Sundays off, window_days = the period in days",
+  roster_notice_in_advance: "how far ahead a written roster must be given; value = the days in advance",
+  weekend_off_per_cycle: "consecutive days off including a Saturday and Sunday that must be given in a period; value = the consecutive days off, window_days = the period in days",
+  shiftworker_shifts_per_day: "the most shifts a shiftworker may be required to work in 24 hours; value = the number of shifts, window_days = 1",
+  public_holiday_overtime_minimum: "a minimum payment for overtime worked on a public holiday; value = the fewest hours paid",
 }
 
 // rule_break_placement.kind, from the CHECK in db/schema.sql. MA000119 cl 16 added the last six.
@@ -116,7 +132,8 @@ const BREAK_PLACEMENT_KINDS = [
   'no_break_in_first_hour','no_break_in_last_hour','no_combined_breaks','max_hours_before_meal',
   'rest_breaks_split','unpaid_meal_break_not_before','meal_break_within_first_hours',
   'paid_meal_break_not_before','paid_meal_break_within','rest_break_after_meal_run',
-  'rest_break_after_overtime',
+  'rest_break_after_overtime','rest_break_in_longer_period','rest_break_in_first_half',
+  'rest_break_in_day_overtime','no_rest_break_after_meal_resume',
 ]
 
 // rule_allowance.unit, from rule_allowance_unit_check_v2. per_day came with MA000119 cl 21.4(a).
@@ -264,15 +281,24 @@ const SCHEMAS = {
       'paid_meal_break_not_before = a paid meal break may not start before N hours, ' +
       'paid_meal_break_within = a paid meal break is taken within the first N hours, ' +
       'rest_break_after_meal_run = a stretch of more than N hours after the meal break earns a rest break, ' +
-      'rest_break_after_overtime = more than N hours of overtime past the rostered finish earns a rest break), ' +
+      'rest_break_after_overtime = more than N hours of overtime past the rostered finish earns a rest break, ' +
+      'rest_break_in_longer_period = a single rest break must fall in the longer of the two work periods either side of the meal break; no meaningful value, ' +
+      'rest_break_in_first_half = the rest break must be taken in the first half of the day or shift; no meaningful value, ' +
+      'rest_break_in_day_overtime = more than N hours of overtime on named days, in a shift starting before a stated time, earns a paid rest break; value = the hours, ' +
+      'no_rest_break_after_meal_resume = a rest break may not be taken within N minutes or hours of resuming work after the meal break; read which the clause states), ' +
       'value (hours or minutes — read which the clause states; ' +
       'no_break_in_first_hour/last_hour and max_hours_before_meal are HOURS, no_combined_breaks is MINUTES ' +
-      'of contiguity, rest_breaks_split has no meaningful value beyond a placeholder)',
+      'of contiguity, rest_breaks_split has no meaningful value beyond a placeholder), ' +
+      'pay_stream (the named group of employees the rule is for where the award has separate streams, ' +
+      'such as exhibition employees; null where it is for every stream), ' +
+      'break_kind (rest or meal where the clause limits the rule to that kind of break; null where it covers every break)',
     schema: {
       type: 'object', required: ['kind', 'value', 'reasoning'],
       properties: {
         kind: { type: 'string', enum: BREAK_PLACEMENT_KINDS },
         value: { type: 'number' },
+        payStream: { type: ['string', 'null'] },
+        breakKind: { type: ['string', 'null'] },
         reasoning: { type: 'string' },
       },
     },
@@ -288,6 +314,9 @@ const SCHEMAS = {
       'earns THIS band, so the next one must start above 5), paid_rest_breaks (how many), ' +
       'rest_minutes (each, not the total), unpaid_meal_breaks (how many), ' +
       'meal_minutes_min / meal_minutes_max (the range the clause permits, null where it states none). ' +
+      'applies_to (array of full_time|part_time|casual the band is for, null where the clause gives it to ' +
+      'everyone), pay_stream (the named group of employees the band is for where the award has separate ' +
+      'streams, such as exhibition employees, null where it is for every stream). ' +
       'Enumerate one instance per band the clause states, including any band that earns NOTHING — ' +
       'a short shift with no entitlement is a row, not an absence.',
     schema: {
@@ -301,6 +330,8 @@ const SCHEMAS = {
         unpaidMealBreaks: { type: 'integer' },
         mealMinutesMin: { type: ['integer', 'null'] },
         mealMinutesMax: { type: ['integer', 'null'] },
+        appliesTo: { type: ['array', 'null'], items: { type: 'string' } },
+        payStream: { type: ['string', 'null'] },
         reasoning: { type: 'string' },
       },
     },
@@ -428,11 +459,11 @@ const FIELD_MAP = {
     ['workerType', 'worker_type'], ['accrualMethod', 'accrual_method'], ['weeksPerYear', 'weeks_per_year'],
     ['daysPerOccasion', 'days_per_occasion'], ['hoursPerOccasion', 'hours_per_occasion'],
     ['excessiveWeeks', 'excessive_weeks'], ['cumulative', 'cumulative']],
-  rule_break_placement: [['kind', 'kind'], ['value', 'value']],
+  rule_break_placement: [['kind', 'kind'], ['value', 'value'], ['payStream', 'pay_stream'], ['breakKind', 'break_kind']],
   rule_break_entitlement: [['hoursFrom', 'hours_from'], ['hoursFromExclusive', 'hours_from_exclusive'],
     ['hoursTo', 'hours_to'], ['paidRestBreaks', 'paid_rest_breaks'], ['restMinutes', 'rest_minutes'],
     ['unpaidMealBreaks', 'unpaid_meal_breaks'], ['mealMinutesMin', 'meal_minutes_min'],
-    ['mealMinutesMax', 'meal_minutes_max']],
+    ['mealMinutesMax', 'meal_minutes_max'], ['appliesTo', 'applies_to'], ['payStream', 'pay_stream']],
 }
 
 // How many of a candidate's fields disagree with the shipped row. Matching on field agreement
