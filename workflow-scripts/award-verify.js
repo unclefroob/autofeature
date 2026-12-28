@@ -84,7 +84,7 @@ const ROSTER_KINDS = [
   'sunday_off_per_cycle','roster_notice_in_advance',
   'weekend_off_per_cycle','shiftworker_shifts_per_day','public_holiday_overtime_minimum',
   // 28 December 2026: SCHADS (MA000100) cl 25.7(e) and 25.7(f).
-  'sleepover_work_minimum','sleepover_adjacent_minimum',
+  'sleepover_work_minimum','sleepover_adjacent_minimum','recall_meal_break',
 ]
 
 // What each later kind's `value` holds. The first 24 kinds are named after what they measure; these
@@ -129,6 +129,7 @@ const ROSTER_KIND_NOTES = {
   public_holiday_overtime_minimum: "a minimum payment for overtime worked on a public holiday; value = the fewest hours paid",
   sleepover_work_minimum: "a minimum payment each time an employee is required to work during a sleepover; value = the fewest hours paid",
   sleepover_adjacent_minimum: "work rostered immediately before or after a sleepover must be rostered or paid for a minimum on at least one side; value = the fewest hours",
+  recall_meal_break: "a paid meal break owed to an employee recalled to work overtime; value = the hours of recall work past which one is owed (and after each further run of that many hours), value_secondary = its length in minutes",
 }
 
 // rule_break_placement.kind, from the CHECK in db/schema.sql. MA000119 cl 16 added the last six.
