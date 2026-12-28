@@ -83,6 +83,8 @@ const ROSTER_KINDS = [
   'consecutive_days_off_occasions',
   'sunday_off_per_cycle','roster_notice_in_advance',
   'weekend_off_per_cycle','shiftworker_shifts_per_day','public_holiday_overtime_minimum',
+  // 28 December 2026: SCHADS (MA000100) cl 25.7(e) and 25.7(f).
+  'sleepover_work_minimum','sleepover_adjacent_minimum',
 ]
 
 // What each later kind's `value` holds. The first 24 kinds are named after what they measure; these
@@ -125,6 +127,8 @@ const ROSTER_KIND_NOTES = {
   weekend_off_per_cycle: "consecutive days off including a Saturday and Sunday that must be given in a period; value = the consecutive days off, window_days = the period in days",
   shiftworker_shifts_per_day: "the most shifts a shiftworker may be required to work in 24 hours; value = the number of shifts, window_days = 1",
   public_holiday_overtime_minimum: "a minimum payment for overtime worked on a public holiday; value = the fewest hours paid",
+  sleepover_work_minimum: "a minimum payment each time an employee is required to work during a sleepover; value = the fewest hours paid",
+  sleepover_adjacent_minimum: "work rostered immediately before or after a sleepover must be rostered or paid for a minimum on at least one side; value = the fewest hours",
 }
 
 // rule_break_placement.kind, from the CHECK in db/schema.sql. MA000119 cl 16 added the last six.
